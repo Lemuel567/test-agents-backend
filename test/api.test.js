@@ -54,6 +54,19 @@ test('calls to a server are not taken for addresses of one', async () => {
   assert.deepEqual(endpoints, ['GET /v1/help/:page no']);
 });
 
+test('a login check counts whatever its name is', async () => {
+  const app = (guard) => ({
+    'app.js': `const express = require('express');\nconst { gate } = require('./gate');\nconst { orderRoutes } = require('./orders');\nconst sessions = require('./sessions');\nconst app = express();\nconst inside = (req, res, next) => { req.user = sessions.userOf(req); next(req.user ? undefined : new HttpError(401, 'Sign in')); };\napp.use('/orders', ${guard}orderRoutes({ db }));\n`,
+    'gate.js': 'exports.gate = (req, res, next) => { if (!req.session.user) return res.status(401).end(); next(); };\nexports.slow = (req, res, next) => { setTimeout(next, 5); };\n',
+    'orders.js': "const express = require('express');\nexports.orderRoutes = ({ db }) => {\n  const router = express.Router();\n  router.delete('/all', async (req, res) => { await db.orders.deleteMany(); res.end(); });\n  return router;\n};\n",
+    'sessions.js': "exports.userOf = (req) => require('jsonwebtoken').verify(req.cookies.t, process.env.S);\n",
+  });
+  const fast = { dependencies: { ...pkg.dependencies, express: '^5.0.0' } };
+  assert.deepEqual((await check(app(''), { pkg: fast })).hits, ['no-login-check DELETE /orders/all likely']);
+  assert.deepEqual((await check(app('gate, '), { pkg: fast })).hits, []);
+  assert.deepEqual((await check(app('inside, '), { pkg: fast })).hits, []);
+});
+
 test('an ID that comes from the form needs an owner check too', async () => {
   const app = (body) => ({
     'server.js': `const express = require('express');\nconst { protect } = require('./auth');\nconst User = require('./user');\nconst app = express();\napp.post('/profile/edit', protect, async (req, res, next) => { try {\n${body}\n} catch (e) { next(e); } });\n`,

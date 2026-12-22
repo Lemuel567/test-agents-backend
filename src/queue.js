@@ -17,6 +17,7 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
 
   const waiting = [];
   const running = new Map();
+  const leaving = new Set();
   let isClosed = false;
 
   const next = () => {
@@ -28,6 +29,18 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
       start(waiting.splice(i, 1)[0]);
     }
   };
+
+  // The worker stops by itself when the line to it is cut, and closes its browser first. A stuck one is stopped from here.
+  function letGo(child) {
+    if (!child.connected) return;
+    leaving.add(child);
+    const timer = setTimeout(() => child.kill('SIGKILL'), 3000).unref();
+    child.once('exit', () => {
+      clearTimeout(timer);
+      leaving.delete(child);
+    });
+    child.disconnect();
+  }
 
   function start(entry) {
     const child = fork(workerFile, [], {
@@ -46,7 +59,7 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
       } catch (err) {
         console.error('A result could not be saved:', err);
       }
-      child.kill('SIGKILL');
+      letGo(child);
       if (entry.job.zip) rm(entry.job.zip, { force: true }).catch((err) => console.error('An upload could not be deleted:', err));
       running.delete(entry.id);
       next();
@@ -91,6 +104,7 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
     close() {
       isClosed = true;
       for (const run of running.values()) run.stop();
+      for (const child of leaving) child.kill('SIGKILL');
     },
   };
 }

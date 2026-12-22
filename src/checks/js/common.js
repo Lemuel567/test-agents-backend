@@ -40,6 +40,7 @@ export function commonRules({ src, taint, hit, side, file, text }) {
   function checkLocalhost(value, node) {
     const m = /^(https?|wss?|mongodb|postgres(?:ql)?|mysql|redis|amqp):\/\/(?:[^@/\s]*@)?(localhost|127\.0\.0\.1)(:\d+)?/i.exec(value);
     if (!m || file.isTest || file.isExample || isDevFile || isFallback(node)) return;
+    if (/address\(\)\.port/.test(src.getText(node))) return; // A helper that this program starts for itself.
     const property = node.parent.type === 'Property' ? keyName(node.parent) : node.parent.type === 'ArrayExpression' ? keyName(node.parent.parent) : null;
     if (/origin/i.test(property ?? '')) {
       if (node.parent.type === 'ArrayExpression' && node.parent.elements.length > 1) return;

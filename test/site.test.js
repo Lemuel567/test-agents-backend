@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import connection from '../src/checks/site/connection.js';
 import headers from '../src/checks/site/headers.js';
+import { hidesEverything } from '../src/checks/site/pages.js';
 import { openSite } from '../src/engine/site.js';
 import { scanApp } from '../src/engine/scan.js';
 import { buildReport } from '../src/engine/report.js';
@@ -82,4 +83,12 @@ test('content policies', async () => {
   assert.deepEqual(await check("default-src 'self' 'unsafe-inline'; frame-ancestors 'none'"), ['site-weak-csp']);
   assert.deepEqual(await check('script-src *', { 'x-frame-options': 'DENY' }), ['site-weak-csp']);
   assert.deepEqual(await check("img-src 'self'"), ['site-can-be-framed', 'site-weak-csp']);
+});
+
+test('robots.txt files that hide the whole site', () => {
+  assert.ok(hidesEverything('# note\nUser-agent: *\n\nCrawl-delay: 5\nDisallow: /\n'));
+  assert.ok(hidesEverything('User-agent: Googlebot\r\nUser-agent: *\r\nDisallow: / # all\r\n'));
+  assert.ok(!hidesEverything('User-agent: *\nDisallow: /admin\n\nUser-agent: BadBot\nDisallow: /\n'));
+  assert.ok(!hidesEverything('User-agent: *\nDisallow:\n'));
+  assert.ok(!hidesEverything('User-agent: *\nAllow: /\nDisallow: /\n'));
 });

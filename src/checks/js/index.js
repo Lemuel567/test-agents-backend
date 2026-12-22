@@ -190,6 +190,7 @@ export default {
           if (/eslint-disable/.test(lines[m.line - 1] ?? '') || /eslint-disable-next-line/.test(lines[m.line - 2] ?? '')) continue;
           const name = /['"`]([^'"`]+)['"`]/.exec(m.message)?.[1];
           if (m.ruleId === 'no-alert' && !/alert/.test(m.message)) continue;
+          if (m.ruleId === 'no-unmodified-loop-condition' && /while\s*\(.*&&/.test(lines[m.line - 1] ?? '')) continue; // The other part ends the loop.
           if (/-has-content$/.test(m.ruleId) && lines.slice(m.line - 1, m.line + 25).join('\n').split('>')[0].includes('{...')) continue;
           if (m.ruleId === 'no-unused-vars' && (current.declared.has(`${m.line}:${name}`) || current.declaredRanges.some(([a, b]) => m.line >= a && m.line <= b) || /\.d\.ts$/.test(file.path))) continue;
           const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? 'confirmed', note: noteFor(m.ruleId, m.message) ?? undefined };

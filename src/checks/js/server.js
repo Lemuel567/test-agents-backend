@@ -440,7 +440,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
   return {
     // Code kept as text, such as "libxml.parseXml(data, { noent: true })" for a sandbox.
     'Literal'(node) {
-      if (typeof node.value === 'string' && /\bnoent\s*:\s*true/.test(node.value)) hit('xxe', node, 'likely', 'noent: true makes the reader follow links inside the file');
+      if (typeof node.value === 'string' && /pars\w*\([^)]*\bnoent\s*:\s*true/i.test(node.value)) hit('xxe', node, 'likely', 'noent: true makes the reader follow links inside the file');
     },
     'TemplateLiteral': checkSql,
     'BinaryExpression[operator="+"]': checkSql,
@@ -542,7 +542,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       if (name === 'assign' && on?.name === 'Object' && unwrap(node.arguments[0])?.type === 'Identifier' && isWholeBody(node.arguments[1])) hit('mass-assignment', node, project.hasPowerFields ? 'likely' : 'potential', 'Every field of the request is copied over');
 
       if (BLOCKING.test(name) && handler(node)) hit('blocking-call', node, 'confirmed', `${name}() runs while a request is being answered`);
-      if (name === 'listen' && typeof unwrap(node.arguments[0])?.value === 'number' && /app|server|http|fastify/i.test(lastName(on) || 'app') && !file.isTest) hit('hardcoded-port', node, 'confirmed', `Port ${node.arguments[0].value}`);
+      if (name === 'listen' && unwrap(node.arguments[0])?.value > 0 && typeof unwrap(node.arguments[0]).value === 'number' && /app|server|http|fastify/i.test(lastName(on) || 'app') && !file.isTest) hit('hardcoded-port', node, 'confirmed', `Port ${node.arguments[0].value}`);
 
       if (/^(log|info|debug|warn|error|trace)$/.test(name) && /^(console|logger|log|winston|pino)$/i.test(lastName(on))) {
         for (const arg of node.arguments) {

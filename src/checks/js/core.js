@@ -34,7 +34,6 @@ export const CORE = {
   'no-duplicate-case': ['duplicate-keys'],
   'no-unreachable': ['unreachable-code'],
   'no-fallthrough': ['switch-fallthrough', [{ allowEmptyCase: true }], 'likely'],
-  'no-template-curly-in-string': ['literal-placeholder', [], 'likely'],
   'no-undef': ['undefined-name', [{ typeof: false }], 'likely'],
   'no-unused-vars': ['unused-code', [{ args: 'none', caughtErrors: 'none', ignoreRestSiblings: true, varsIgnorePattern: '^_|^React$|^h$' }]],
   'eqeqeq': ['loose-equality', ['always', { null: 'ignore' }]],

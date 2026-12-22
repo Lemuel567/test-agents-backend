@@ -62,6 +62,11 @@ const CASES = [
   ['hardcoded-localhost', 'database', "const mongoose = require('mongoose');\nmongoose.connect('mongodb://localhost:27017/shop').catch(console.error);", "const mongoose = require('mongoose');\nmongoose.connect(process.env.MONGO_URL || 'mongodb://localhost:27017/shop').catch(console.error);"],
   ['foreach-async', 'loop', route("items.forEach(async (i) => { await save(i); });\nres.sendStatus(204);", 'const items = [];\nasync function save(i) { return i; }'), route("await Promise.all(items.map((i) => save(i)));\nres.sendStatus(204);", 'const items = [];\nasync function save(i) { return i; }')],
   ['missing-await', 'save()', route("const u = new User();\nu.save();\nres.sendStatus(204);", "const User = require('./User');"), route("const u = new User();\nawait u.save();\nres.sendStatus(204);", "const User = require('./User');")],
+  ['swallowed-error', 'after a promise', "exports.a = () => work().catch(() => {});\nasync function work() { return 1; }", "exports.a = (file) => file.close().catch(() => {});"],
+  ['literal-placeholder', 'normal quotes', "exports.hi = (name) => 'Hello ${name}';", "exports.help = 'Write ${name} where the name belongs';\nexports.hi = (name) => `Hello ${name}`;"],
+  ['hardcoded-port', 'any free port', "const app = require('express')();\napp.listen(8080);", "const server = require('http').createServer();\nserver.listen(0);"],
+  ['hardcoded-localhost', 'a helper of its own', "exports.load = async () => { const r = await fetch('http://127.0.0.1:3000/x'); return r.ok; };", "exports.start = (server) => ({ url: `http://127.0.0.1:${server.address().port}` });"],
+  ['broken-logic', 'loop that never ends', "exports.a = (list, isOpen) => { while (isOpen) { list.push(1); } };", "exports.a = (list, isOpen) => { while (isOpen && list.length < 5) { list.push(1); } };"],
   ['swallowed-error', 'empty catch', "exports.a = async () => { try { await work(); } catch (e) {} };\nasync function work() { return 1; }", "exports.a = async () => { try { await work(); } catch (e) { console.error(e); } };\nasync function work() { return 1; }"],
 ];
 

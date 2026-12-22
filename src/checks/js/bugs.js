@@ -2,6 +2,7 @@
 import { ancestor, calleeName, enclosingFunction, insideTry, isFunction, pathOf, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
 
 const QUERY = /^(prisma)$/;
+const TIDY = /^(close|dismiss|destroy|end|quit|disconnect|release|cancel|abort|unlink|rm|rmdir|cleanup|cleanUp|stop|kill|dispose|terminate|pause)$/;
 
 export function bugRules({ src, taint, hit, side, file, asyncExports }) {
   const { importOf, findVariable, taintOf } = taint;
@@ -41,6 +42,14 @@ export function bugRules({ src, taint, hit, side, file, asyncExports }) {
     'Program'(node) {
       checkTwins(node.body);
     },
+    // 'Hello ${name}' in normal quotes, where "name" is a value that exists here.
+    'Literal'(node) {
+      if (typeof node.value !== 'string' || node.value.includes('`') || !node.value.includes('${')) return;
+      const names = [...node.value.matchAll(/\$\{\s*([A-Za-z_$][\w$]*)/g)].map((m) => m[1]);
+      for (let scope = src.getScope(node); scope; scope = scope.upper) {
+        if (names.some((n) => scope.set.get(n)?.defs.length)) return void hit('literal-placeholder', node, 'confirmed');
+      }
+    },
     'CatchClause'(node) {
       if (node.body.body.length || src.getCommentsInside(node.body).length) return;
       const tried = node.parent.block.body;
@@ -52,7 +61,9 @@ export function bugRules({ src, taint, hit, side, file, asyncExports }) {
       const on = receiverOf(node);
       if (name === 'catch' && on && node.arguments.length === 1) {
         const fn = unwrap(node.arguments[0]);
-        if (isFunction(fn) && fn.body.type === 'BlockStatement' && !fn.body.body.length && !src.getCommentsInside(fn.body).length) hit('swallowed-error', node, 'confirmed');
+        // Nothing useful can be done when tidying up fails.
+        const isTidying = on.type === 'CallExpression' && TIDY.test(calleeName(on) ?? '');
+        if (!isTidying && isFunction(fn) && fn.body.type === 'BlockStatement' && !fn.body.body.length && !src.getCommentsInside(fn.body).length) hit('swallowed-error', node, 'confirmed');
       }
       if (name === 'forEach' && on && isFunction(unwrap(node.arguments[0])) && unwrap(node.arguments[0]).async) hit('foreach-async', node, 'confirmed');
       if (name === 'parse' && on?.type === 'Identifier' && on.name === 'JSON' && !insideTry(node)) checkParse(node);

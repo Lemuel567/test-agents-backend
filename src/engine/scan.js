@@ -39,7 +39,7 @@ export async function runChecks(list, subject, context, { onProgress = async () 
     }
     await onProgress(at(0), step);
     signal?.throwIfAborted();
-    if (subject.blocked && check.id !== 'site-connection') {
+    if (subject.blocked && (subject.isUnreachable || check.id !== 'site-connection')) {
       Object.assign(run, { status: 'failed', why: subject.blocked });
       done += share;
       continue;

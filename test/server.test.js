@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -325,6 +325,42 @@ test('one person cannot fill the queue, and stopping frees it', { timeout: 30_00
     assert.equal((await readdir(s.queue.uploads)).length, 3);
   } finally {
     await s.stop();
+  }
+});
+
+test('a stopped check tidies up after itself, and a stuck one is stopped anyway', { timeout: 30_000 }, async () => {
+  const note = path.join(dir, 'tidy.txt');
+  const say = "process.on('message', () => process.send({ type: 'progress', percent: 1, step: String(process.pid) }";
+  const tidy = await startServer({ workerFile: await worker('tidies', `import { writeFileSync } from 'node:fs';\n${say}));\nprocess.once('disconnect', () => process.exit(0));\nprocess.on('exit', () => writeFileSync(${JSON.stringify(note)}, 'done'));`) });
+  const stuck = await startServer({ workerFile: await worker('stuck', `${say}, () => { for (;;); }));`) });
+  const isAlive = (pid) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  const begin = async (server) => {
+    const p = server.person();
+    await p.signUp();
+    const { id } = (await p.upload(APP)).body.scan;
+    for (;;) {
+      const { step } = (await p.get(`/scans/${id}`)).body.scan.progress;
+      if (/^\d+$/.test(step)) return { pid: Number(step), stop: () => p.ask('DELETE', `/scans/${id}`) };
+      await wait(50);
+    }
+  };
+  try {
+    const [a, b] = await Promise.all([begin(tidy), begin(stuck)]);
+    await Promise.all([a.stop(), b.stop()]);
+    await wait(1500);
+    assert.equal(await readFile(note, 'utf8'), 'done');
+    assert.ok(!isAlive(a.pid));
+    await stuck.stop();
+    await wait(300);
+    assert.ok(!isAlive(b.pid));
+  } finally {
+    await tidy.stop();
   }
 });
 

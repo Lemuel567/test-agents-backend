@@ -2,8 +2,8 @@
 import { calleeName, codeOf, functionName, insideTry, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
 
 const METHODS = /^(get|post|put|patch|delete|del|all)$/;
-export const LOGIN_CHECK = /\b(?:req|request|ctx|context|socket|res)\.(?:user|session|auth|userId|currentUser|account|admin|locals\.user|state\.user|jwt|decoded|token)\b|getServerSession|getSession\(|currentUser\(|\bauth\(\)|getAuth\(|getToken\(|\bverify\(|verifyToken|verifyJwt|verifyIdToken|auth\.getUser|isAuthenticated\(|headers\.authorization|headers\[['"]authorization|get\(['"]authorization|requireAuth|requireUser|requireLogin|checkAuth|ensureAuth|validateRequest\(|isLoggedIn|locals\.(?:user|session)|CurrentUser/i;
-export const GUARD_NAME = /auth(?!or)|logg?ed|login|session|protect|guard|jwt|token|verify|secure|permission|role|admin|passport|ensure|requireuser|acl|restrict|policy|private|clerk/i;
+export const LOGIN_CHECK = /\b(?:req|request|ctx|context|socket|res)\.(?:user|session|auth|userId|currentUser|account|admin|locals\.user|state\.user|jwt|decoded|token)\b|getServerSession|getSession\(|currentUser\(|\bauth\(\)|getAuth\(|getToken\(|\bverify\(|verifyToken|verifyJwt|verifyIdToken|auth\.getUser|isAuthenticated\(|headers\.authorization|headers\[['"]authorization|get\(['"]authorization|requireAuth|requireUser|requireLogin|checkAuth|ensureAuth|validateRequest\(|isLoggedIn|locals\.(?:user|session)|CurrentUser|(?:status|sendStatus|Error|abort)\(\s*401\b|Unauthori[sz]ed/i;
+export const GUARD_NAME = /auth(?!or)|logg?ed|login|signed-?_?in|sign-?_?in|session|protect|guard|jwt|token|verify|secure|permission|role|admin|passport|ensure|requireuser|acl|restrict|policy|private|clerk/i;
 const NOT_GUARD = /rate|limit|validat|upload|valid|verifyemail|loginlimiter|author|helmet|frameguard|csrf|cors|(^|\.)(session|cookieSession|expressSession|initialize|MongoStore)\(|^(session|cookieSession)$/i;
 export const ROLE_NAME = /admin|role|permission|authorize|restrict|policy|can[A-Z]|acl/i;
 const OWNER = /\b(?:req|request|ctx)\.(?:user|session|auth|userId)\b|owner|createdBy|created_by|author|userId|user_id|user\.id|user\._id|session\.user|currentUser|belongsTo/i;
@@ -111,12 +111,19 @@ export function factRules({ src, taint, facts, file }) {
     for (const node of nodes) {
       const n = unwrap(node);
       if (!n) continue;
+      const def = n.type === 'Identifier' ? findVariable(n)?.defs[0] : null;
+      const own = isFunction(n) ? n : def?.type === 'FunctionName' ? def.node : unwrap(def?.node?.init);
       if (n.type === 'ArrayExpression') names.push(...guardNames(n.elements));
-      else if (isFunction(n)) {
-        if (LOGIN_CHECK.test(src.getText(n))) names.push('login check');
-      } else names.push(src.getText(n).replace(/\s+/g, ' ').slice(0, 60));
+      else if (isFunction(own) && LOGIN_CHECK.test(codeOf(src, own)) && !NOT_GUARD.test(n.name ?? '')) names.push(n.name && GUARD_NAME.test(n.name) ? n.name : 'login check');
+      else if (!isFunction(n)) names.push(src.getText(n).replace(/\s+/g, ' ').slice(0, 60));
     }
     return names.filter((name) => name === 'login check' || (GUARD_NAME.test(name) && !NOT_GUARD.test(name)));
+  }
+
+  // Checks from other files whose name gives nothing away. Whether they look at the login is found out later.
+  function otherChecks(nodes) {
+    return nodes.map(unwrap).flatMap((n) => (n?.type === 'ArrayExpression' ? n.elements.map(unwrap) : [n]))
+      .filter((n) => n && !isFunction(n) && !guardNames([n]).length).map(targetOf).filter((t) => t.module?.startsWith('.'));
   }
 
   // require('./x') or require('./x').name, written in place.
@@ -141,6 +148,7 @@ export function factRules({ src, taint, facts, file }) {
       n = unwrap(n.arguments[0]);
     }
     if (isFunction(n)) return { info: { ...describe(src, n), wrapped } };
+    if (n?.type === 'CallExpression' && importOf(n.callee)) return { module: importOf(n.callee).module, name: '*', wrapped }; // userRoutes(db)
     if (n?.type === 'MemberExpression' && calleeName({ callee: n }) === 'bind') n = unwrap(n.object);
     const from = importOf(n);
     if (from) return { module: from.module, name: from.name, wrapped };
@@ -194,6 +202,7 @@ export function factRules({ src, taint, facts, file }) {
       router,
       line: call.loc.start.line,
       guards: guardNames(handlers.slice(0, -1)),
+      others: otherChecks(handlers.slice(0, -1)),
       handler: handlers.length ? targetOf(handlers.at(-1)) : {},
     });
   }
@@ -278,6 +287,7 @@ export function factRules({ src, taint, facts, file }) {
           path: at ?? '',
           line: node.loc.start.line,
           guards: guardNames(args),
+          others: otherChecks(args),
           targets: args.map((a) => ({ ...targetOf(a), text: src.getText(a).replace(/\s+/g, ' ').slice(0, 60) })),
         });
       }

@@ -10,6 +10,27 @@ const TRACKERS = [
 const CONSENT = /cookie-?(consent|banner|notice)|cookiebot|onetrust|osano|usercentrics|klaro|tarteaucitron|iubenda|termly|consent[_-]?(mode|manager|banner)|['"]consent['"]\s*,\s*['"]default/i;
 const isShell = (html) => /<(div|main)\s+id=["']?(root|app|__next|___gatsby|q-app|svelte)["']?[^>]*>\s*<\/(div|main)>|<app-root[^>]*>\s*<\/app-root>/i.test(html);
 
+// Whether robots.txt keeps every search engine away from every page.
+export function hidesEverything(text) {
+  let agents = [];
+  let inRules = false;
+  const said = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    const [key = '', ...rest] = line.replace(/#.*/, '').split(':');
+    const name = key.trim().toLowerCase();
+    const value = rest.join(':').trim();
+    if (name === 'user-agent') {
+      if (inRules) agents = [];
+      inRules = false;
+      agents.push(value);
+    } else if (name === 'allow' || name === 'disallow') {
+      inRules = true;
+      if (agents.includes('*') && value === '/') said.add(name);
+    }
+  }
+  return said.has('disallow') && !said.has('allow');
+}
+
 export default {
   id: 'site-pages',
   surface: 'Live pages',
@@ -23,7 +44,7 @@ export default {
     const [icon, robots] = await Promise.all(['/favicon.ico', '/robots.txt'].map((path) => site.visitor.visit(new URL(path, site.url), { maxBytes: 100_000 }).catch(() => null)));
     const hasIconFile = icon?.status === 200 && /image|octet/i.test(icon.headers['content-type'] ?? 'image');
     const rules = robots?.status === 200 && /text\/plain/i.test(robots.headers['content-type'] ?? '') ? robots.body.toString('utf8') : '';
-    if (/^\s*user-agent:\s*\*\s*(?:#.*)?\r?\n(?:\s*(?:#.*|crawl-delay:.*)?\r?\n)*\s*disallow:\s*\/\s*$/im.test(rules)) report({ rule: 'hidden-from-search', url: new URL('/robots.txt', site.url).href, certainty: 'confirmed', note: 'robots.txt tells every search engine to stay away' });
+    if (hidesEverything(rules)) report({ rule: 'hidden-from-search', url: new URL('/robots.txt', site.url).href, certainty: 'confirmed', note: 'robots.txt tells every search engine to stay away' });
 
     let empty = 0;
     let privacy = false;

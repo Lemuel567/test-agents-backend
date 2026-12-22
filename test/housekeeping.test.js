@@ -34,6 +34,7 @@ test('apps with and without tests', async () => {
 test('tests that are switched off or check nothing', async () => {
   const files = { 'a.test.js': "describe('a', () => {\n  it.only('one', () => { expect(1).toBe(1); });\n  it.skip('two', () => { expect(1).toBe(1); });\n  it('three', async () => { await load(); });\n  it('four', async () => { await expectSaved(); });\n});\n", '.github/workflows/test.yml': 'on: push' };
   assert.deepEqual(await list(tests, files), ['focused-test a.test.js:2', 'skipped-test a.test.js:3', 'test-no-check a.test.js:4']);
+  assert.deepEqual(await list(tests, { 'b.test.js': `const sample = "\\n  it.only('one', () => { go(); });";\ntest('uses it', () => { expect(sample).toBe(1); });\n`, '.github/workflows/test.yml': 'on: push' }), []);
   assert.deepEqual(await list(tests, { 'test_a.py': 'def test_a():\n    load()\n\ndef test_b():\n    assert load() == 1\n', '.github/workflows/test.yml': 'on: push' }), ['test-no-check test_a.py:1']);
 });
 
@@ -42,6 +43,7 @@ test('docs and setup', async () => {
   assert.deepEqual(await list(docs, good), []);
   const { 'README.md': _r, LICENSE: _l, '.gitignore': _g, ...bad } = good;
   assert.deepEqual(rulesOf(await runCheck(docs, makeProject(bad, { pkg: null }))), ['no-gitignore', 'no-licence', 'no-readme', 'settings-not-documented']);
+  assert.deepEqual(await list(docs, { ...good, 'b.js': "const example = 'const url = process.env.SHOP_URL';\n" }), []);
   assert.deepEqual(await list(docs, { ...good, 'README.md': '# Getting Started with Create React App\n\nThis project was bootstrapped with it. API_KEY' }), ['template-readme README.md:1']);
   assert.deepEqual(await list(docs, { ...good, 'package.json': '{ "dependencies": { "express": "^5" } }' }), ['no-start-command package.json:1']);
   assert.deepEqual(await list(docs, good, { assets: [{ path: 'public/hero.png', size: 4_200_000, kind: 'image' }, { path: 'public/small.png', size: 90_000, kind: 'image' }] }), ['large-image public/hero.png:']);

@@ -8,8 +8,8 @@ const BROWSER_PATH = /(^|\/)(client|frontend|public|static|assets|www|web|compon
 export function sideOf(file, project) {
   const text = file.text;
   const head = text.slice(0, 400);
-  if (/^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/.*\n\s*)*['"]use client['"]/.test(head)) return 'browser';
-  if (/^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/.*\n\s*)*['"]use server['"]/.test(head)) return 'server';
+  const directive = /^\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*|\/\/.*\n\s*)*['"]use (client|server)['"]/.exec(head)?.[1];
+  if (directive) return directive === 'client' ? 'browser' : 'server';
   if (['html', 'vue', 'svelte', 'template', 'php'].includes(file.lang)) return 'browser';
   if (/(^|\/)(pages\/api\/|app\/.*\/route\.\w+$|middleware\.\w+$)/.test(file.path) && project.hasPackage('next')) return 'server';
   const serverCode = SERVER_MODULES.test(text) || /\b(app|router|server)\.(get|post|put|delete|listen|use)\(|module\.exports[\s\S]*\breq\b[\s\S]*\bres\b/.test(text);

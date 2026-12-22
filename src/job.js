@@ -2,8 +2,9 @@
 import { readFile } from 'node:fs/promises';
 import { buildReport } from './engine/report.js';
 import { scanApp } from './engine/scan.js';
-import { openSite } from './engine/site.js';
-import { projectFromFolder, projectFromGithub, projectFromZip } from './engine/source.js';
+import { parseAddress } from './engine/net.js';
+import { openSite, unreachableSite } from './engine/site.js';
+import { projectFromFolder, projectFromGithub, projectFromZip, UserError } from './engine/source.js';
 
 // job: { zip | folder | github, site, name, previous }
 export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false } = {}) {
@@ -23,7 +24,10 @@ export async function runJob(job, { onProgress = async () => {}, signal, online 
     }
     if (job.site) {
       await onProgress(project ? 4 : 1, 'Opening the site');
-      site = await openSite(job.site, { allowLocal, signal });
+      site = await openSite(job.site, { allowLocal, signal }).catch((err) => {
+        if (!project || !(err instanceof UserError) || !parseAddress(job.site)) throw err;
+        return unreachableSite(job.site, err.message);
+      });
     }
     const result = await scanApp({ project, site }, { online, allowLocal, signal, onProgress: (percent, step) => onProgress(Math.round(6 + percent * 0.92), step) });
     await onProgress(99, 'Writing the report');

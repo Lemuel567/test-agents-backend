@@ -6,6 +6,8 @@ import { FIELD_IDS } from '../src/engine/fields.js';
 import { cvssScore } from '../src/engine/cvss.js';
 import { SEVERITIES } from '../src/engine/report.js';
 import { owaspFor, RULES } from '../src/rules/index.js';
+import { sideOf } from '../src/checks/js/side.js';
+import { hidesEverything } from '../src/checks/site/pages.js';
 import { makeProject, runCheck } from './helpers.js';
 
 const root = new URL('../src/checks/', import.meta.url);
@@ -37,4 +39,12 @@ test('scripts that PHP puts together are not called broken', async () => {
   const page = (script) => makeProject({ 'page.php': `<?php\n$html = "\n<script>\n${script}\n</script>";\n` }, { pkg: null });
   assert.deepEqual((await runCheck(js, page('window.open(\\"" . ROOT . "page.php\\", \\"_blank\\");'))).filter((h) => h.rule === 'syntax-error'), []);
   assert.equal((await runCheck(js, page('window.open(;'))).filter((h) => h.rule === 'syntax-error').length, 1);
+});
+
+test('files made to freeze SENTINEL do not', () => {
+  const from = performance.now();
+  const project = makeProject({ 'a.js': `${'/**/'.repeat(90)}x` });
+  sideOf(project.byPath.get('a.js'), project);
+  hidesEverything(`user-agent: *\n${'\n'.repeat(90_000)}x`);
+  assert.ok(performance.now() - from < 1000);
 });

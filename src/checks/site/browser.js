@@ -104,7 +104,7 @@ async function look(context, page, site, { isPhone = false } = {}) {
   }
   try {
     await tab.goto(page.url, { waitUntil: 'load', timeout: 25_000 });
-    await tab.waitForLoadState('networkidle', { timeout: 4_000 }).catch(() => {});
+    await tab.waitForLoadState('networkidle', { timeout: 4_000 }).catch(() => { /* Some pages never become quiet. They are checked as they are. */ });
     if (!isSameSite(new URL(tab.url()), new URL(site.url))) throw new Error('The page left the site');
     if (page === site.start) site.pictures[isPhone ? 'phone' : 'computer'] = (await tab.screenshot({ type: 'jpeg', quality: 60, scale: 'css', timeout: 8_000 }).catch(() => null))?.toString('base64') ?? null;
     if (!isPhone) {

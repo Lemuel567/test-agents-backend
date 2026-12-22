@@ -87,6 +87,17 @@ function javascriptRoutes(project) {
     return Boolean(to && (facts.get(to.path)?.routes.length || facts.get(to.path)?.uses.length));
   };
 
+  // Checks from other files count when their code looks at the login.
+  for (const [path, f] of facts) {
+    for (const r of [...f.routes, ...f.uses]) {
+      for (const t of r.others ?? []) {
+        const to = project.resolveImport(path, t.module);
+        if (to && !facts.get(to.path)?.routes.length && facts.get(to.path)?.exports[t.name]?.auth) r.guards.push('login check');
+      }
+      r.others = [];
+    }
+  }
+
   // Where each router is plugged in: file → [{ inFile, router, path, guards, line }]
   const mounts = new Map();
   const add = (path, local, mount) => {

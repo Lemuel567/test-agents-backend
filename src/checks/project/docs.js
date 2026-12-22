@@ -1,5 +1,5 @@
 // Whether somebody else could pick up the project: README, settings, start command, licence and what is stored.
-const KNOWN_SETTINGS = /^(NODE_ENV|PORT|HOST|HOME|PATH|USER|PWD|CI|DEBUG|TZ|LANG|SHELL|TERM|VERCEL\w*|NETLIFY\w*|RENDER\w*|RAILWAY\w*|HEROKU\w*|npm_\w+|NEXT_RUNTIME|NEXT_PHASE|ANALYZE|JEST_WORKER_ID|VITEST\w*|BROWSER|PUBLIC_URL|BASE_URL|MODE|DEV|PROD|SSR|FORCE_COLOR|NO_COLOR|APPDATA|TMPDIR|TEMP|USERPROFILE|GITHUB_\w+|HTTPS?_PROXY|NO_PROXY|PLAYWRIGHT\w*|K_SERVICE|AWS_LAMBDA\w*|HOSTNAME|PYTHON\w*|VIRTUAL_ENV|WERKZEUG_\w+|FLASK_(ENV|DEBUG|APP|RUN_\w+)|SERVER_(NAME|PORT|SOFTWARE|PROTOCOL)|REMOTE_ADDR|REQUEST_\w+|DOCUMENT_ROOT|HTTP_\w+|DISPLAY|EDITOR|VISUAL|PAGER|COLUMNS|LINES|LOGNAME|USERNAME|COMPUTERNAME|SYSTEMROOT|WINDIR|COMSPEC|XDG_\w+|SSH_\w+|JAVA_HOME|GOPATH|DOTNET_\w+|ASPNETCORE_\w+|CODESPACE\w*|GITPOD\w*|CODESANDBOX\w*|COVERAGE\w*|NODE_(OPTIONS|PATH|APP_INSTANCE|V8_COVERAGE)|INIT_CWD|RUNNER_\w+|CIRCLE\w*|TRAVIS\w*|JENKINS\w*|GITLAB_\w+|BUILD_(NUMBER|ID)|EXPO_OS|JEST_\w+)$/;
+const KNOWN_SETTINGS = /^(NODE_ENV|PORT|HOST|HOME|PATH|USER|PWD|CI|DEBUG|TZ|LANG|SHELL|TERM|VERCEL\w*|NETLIFY\w*|RENDER\w*|RAILWAY\w*|HEROKU\w*|npm_\w+|NEXT_RUNTIME|NEXT_PHASE|ANALYZE|JEST_WORKER_ID|VITEST\w*|BROWSER|PUBLIC_URL|BASE_URL|MODE|DEV|PROD|SSR|FORCE_COLOR|NO_COLOR|APPDATA|TMPDIR|TEMP|USERPROFILE|GITHUB_\w+|HTTPS?_PROXY|NO_PROXY|PLAYWRIGHT\w*|K_SERVICE|AWS_LAMBDA\w*|HOSTNAME|PYTHON\w*|VIRTUAL_ENV|WERKZEUG_\w+|FLASK_(ENV|DEBUG|APP|RUN_\w+)|SERVER_(NAME|PORT|SOFTWARE|PROTOCOL)|REMOTE_ADDR|REQUEST_\w+|DOCUMENT_ROOT|HTTP_\w+|DISPLAY|EDITOR|VISUAL|PAGER|COLUMNS|LINES|LOGNAME|USERNAME|COMPUTERNAME|SYSTEMROOT|WINDIR|COMSPEC|XDG_\w+|SSH_\w+|JAVA_HOME|GOPATH|DOTNET_\w+|ASPNETCORE_\w+|CODESPACE\w*|GITPOD\w*|CODESANDBOX\w*|COVERAGE\w*|NODE_(OPTIONS|PATH|APP_INSTANCE|V8_COVERAGE|TLS_REJECT_UNAUTHORIZED|EXTRA_CA_CERTS|USE_ENV_PROXY|NO_WARNINGS|DEBUG)|INIT_CWD|RUNNER_\w+|CIRCLE\w*|TRAVIS\w*|JENKINS\w*|GITLAB_\w+|BUILD_(NUMBER|ID)|EXPO_OS|JEST_\w+)$/;
 const TEMPLATE_README = /This template provides a minimal setup to get React working in Vite|# Getting Started with Create React App|This is a \[Next\.js\]\([^)]*\) project bootstrapped with|This template should help get you started developing with Vue|Everything you need to build a Svelte project|This project was generated (?:with|using) \[Angular CLI\]|# Astro Starter Kit|A new Flutter project\.|Look at the \[Nuxt(?: 3)? documentation\]/;
 
 export default {
@@ -49,6 +49,9 @@ function findSettings(project, report) {
     if (!file.isCode || file.isTest || file.isExample) continue;
     for (const m of file.text.matchAll(/(?:process\.env|import\.meta\.env|Bun\.env)(?:\.([A-Z][A-Z0-9_]+)\b|\[\s*['"]([A-Z][A-Z0-9_]+)['"]\s*\])|(?:os\.environ(?:\.get)?|os\.getenv|environ\.get|getenv|ENV\.fetch|ENV|Deno\.env\.get|System\.getenv|os\.Getenv|Environment\.GetEnvironmentVariable|\benv)\s*[([]\s*['"]([A-Z][A-Z0-9_]+)['"]/g)) {
       const name = m[1] ?? m[2] ?? m[3];
+      // 'process.env.NAME' inside quotes is only a text.
+      const before = file.text.slice(file.text.lastIndexOf('\n', m.index) + 1, m.index);
+      if (!m[3] && [`'`, '"'].some((q) => before.split(q).length % 2 === 0)) continue;
       if (!KNOWN_SETTINGS.test(name) && !used.has(name)) used.set(name, { file: file.path, line: file.lineAt(m.index) });
     }
   }

@@ -1,7 +1,8 @@
 // Whether the app has tests, and whether they really check something.
 import { closing } from '../text/reading.js';
 
-const JS_TEST = /\b(it|test|specify)(\.(?:only|skip|todo|concurrent|each\([^)]*\)))*\s*\(\s*(["'`])/g;
+// Only at the start of a line. A test inside a text, such as sample code, does not count.
+const JS_TEST = /^[ \t]*(?:for[ \t]*\([^\n]*\)[ \t]*\{?[ \t]*)?(?:(?:void|await|return)[ \t]+)?(it|test|specify)(\.(?:only|skip|todo|concurrent|each\([^)]*\)))*\s*\(\s*(["'`])/gm;
 const CHECKS = /\b(expect|assert\w*|should|chai|sinon\.assert|t\.(is|true|false|ok|equal|deepEqual|same|throws|pass|snapshot)|toBe|toEqual|toHave|toMatch|cy\.|page\.|browser\.|snapshot|verify|expectTypeOf|supertest|request\([^)]*\)[\s\S]*\.expect|findBy\w*|getBy\w*|waitFor\w*|done|rejects|resolves|fail)\b/;
 const CI = /(^|\/)(\.github\/workflows\/.+\.ya?ml|\.gitlab-ci\.ya?ml|\.circleci\/config\.yml|azure-pipelines\.ya?ml|bitbucket-pipelines\.yml|jenkinsfile|\.travis\.yml|\.drone\.yml|appveyor\.yml|\.woodpecker\.ya?ml|cloudbuild\.ya?ml)$/i;
 
@@ -45,8 +46,8 @@ export default {
 function readJsTests(file, report) {
   const text = file.text.replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
   const at = (index) => file.lineAt(index);
-  for (const m of text.matchAll(/\b(it|test|describe|context|suite)\.only\s*\(|\b(fit|fdescribe)\s*\(\s*["'`]/g)) report({ rule: 'focused-test', file: file.path, line: at(m.index), certainty: 'confirmed' });
-  for (const m of text.matchAll(/\b(it|test|describe|context|suite)\.(skip|todo)\s*\(\s*["'`]|\b(xit|xdescribe|xtest)\s*\(\s*["'`]/g)) report({ rule: 'skipped-test', file: file.path, line: at(m.index), certainty: 'confirmed' });
+  for (const m of text.matchAll(/^[ \t]*(?:(?:void|await|return)[ \t]+)?(?:(?:it|test|describe|context|suite)\.only\s*\(|(?:fit|fdescribe)\s*\(\s*["'`])/gm)) report({ rule: 'focused-test', file: file.path, line: at(m.index), certainty: 'confirmed' });
+  for (const m of text.matchAll(/^[ \t]*(?:(?:void|await|return)[ \t]+)?(?:(?:it|test|describe|context|suite)\.(?:skip|todo)|xit|xdescribe|xtest)\s*\(\s*["'`]/gm)) report({ rule: 'skipped-test', file: file.path, line: at(m.index), certainty: 'confirmed' });
   // Helper functions that do the checking for the tests.
   const helpers = [...text.matchAll(/(?:function\s+(\w+)|const\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>)/g)].map((m) => m[1] ?? m[2]).filter((name) => {
     const from = text.indexOf(name);

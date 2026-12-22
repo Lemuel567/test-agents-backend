@@ -44,6 +44,7 @@ export class Site {
   notes = [];
   pages = [];
   blocked = null; // Why nothing beyond the connection could be checked.
+  isUnreachable = false;
   certificateProblem = null;
   pictures = {};
 
@@ -99,6 +100,15 @@ const address = (url) => {
   const { pathname } = new URL(url);
   return pathname.replace(/\/(index\.html?)?$/, '') || '/';
 };
+
+// Stands in for a site that could not be opened, so that the code can still be checked.
+export function unreachableSite(input, why) {
+  const site = new Site(parseAddress(input).href, { close() {} }, false);
+  site.isUnreachable = true;
+  site.blocked = why;
+  site.notes.push(`The live site could not be checked, so this report is only about the code. ${why}`);
+  return site;
+}
 
 export async function openSite(input, { allowLocal = false, signal } = {}) {
   let wanted = parseAddress(input);
