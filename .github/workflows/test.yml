@@ -1,27 +1,47 @@
-name: Tests
+name: Trial on other systems
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [trial-other-systems]
 
 permissions:
   contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    continue-on-error: true
     strategy:
+      fail-fast: false
       matrix:
-        node: [22, 24]
-    env:
-      SENTINEL_BROWSER_NO_SANDBOX: 1 # The machine is thrown away afterwards.
+        os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
+        with:
+          path: test-agents-backend
+      - uses: actions/checkout@v7
+        with:
+          repository: Lemuel567/test-agent-frontend
+          path: test-agent-frontend
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node }}
-          cache: npm
-      - run: npm ci
-      - run: npm test
+          node-version: 26
+      - run: npm install
+        working-directory: test-agent-frontend
+      - run: npm run build
+        working-directory: test-agent-frontend
+      - run: npm install
+        working-directory: test-agents-backend
+      - name: Backend tests
+        run: npm test
+        working-directory: test-agents-backend
+        continue-on-error: true
+      - name: Frontend tests
+        run: npm test
+        working-directory: test-agent-frontend
+        continue-on-error: true
+      - name: Command line
+        run: npm run check -- ../test-agent-frontend --out report.md
+        working-directory: test-agents-backend
+        continue-on-error: true
