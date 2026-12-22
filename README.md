@@ -1,0 +1,166 @@
+# SENTINEL
+
+Hand in an app and get a report of its flaws in 11 fields, from security to accessibility. Each flaw comes with where it is, why it matters and how to fix it.
+
+You can hand in:
+
+- a **ZIP file or a folder** with the code
+- a link to a **public GitHub project**
+- the **address of a live site**, alone or together with the code
+
+This is the engine and the server. The web pages are in [test-agent-frontend](https://github.com/Lemuel567/test-agent-frontend).
+
+![A report in SENTINEL](https://raw.githubusercontent.com/Lemuel567/test-agent-frontend/main/docs/report.png)
+
+## Run it on your computer
+
+You need [Node.js](https://nodejs.org) 22.13 or newer, and Git.
+
+**1.** Get both parts, next to each other:
+
+```bash
+git clone https://github.com/Lemuel567/test-agents-backend.git
+```
+
+```bash
+git clone https://github.com/Lemuel567/test-agent-frontend.git
+```
+
+**2.** Build the web pages:
+
+```bash
+cd test-agent-frontend
+```
+
+```bash
+npm install
+```
+
+```bash
+npm run build
+```
+
+**3.** Start SENTINEL:
+
+```bash
+cd ../test-agents-backend
+```
+
+```bash
+npm install
+```
+
+```bash
+npm start
+```
+
+**4.** Open <http://localhost:4000> and make an account. It only exists on your own computer.
+
+To check an app that runs on your computer, such as `http://localhost:3000`, start it with `npm run start:local` instead.
+
+## What it checks
+
+| Field | The question it answers |
+|---|---|
+| Security | Could someone break in, steal data or take over accounts? |
+| Privacy | Is people's personal data handled carefully? |
+| Third-party packages | Are the packages the app relies on safe and up to date? |
+| Bugs and reliability | Will it crash, hang or do the wrong thing? |
+| Speed | Is it fast, and will it stay fast with more users? |
+| Accessibility | Can everyone use it, including people with disabilities? |
+| Mobile, links and search | Does it work on phones, and can people find it? |
+| Code quality | Is the code easy to read and change? |
+| Structure | Is the app organised so it can grow? |
+| Automated tests | Would you find out quickly if something broke? |
+| Docs and setup | Could another developer run it from scratch? |
+
+**Languages.** JavaScript, TypeScript, Python and PHP get the deepest checks: what a visitor sends is followed through functions and files to the place where it does harm. HTML, CSS, Vue, Svelte and the common template languages are read too. Java, Kotlin, C#, Go, Ruby, Dart and Swift are searched for well-known risky patterns. The packages of all of these are looked up.
+
+**How sure it is.** Every finding says so: *Confirmed*, *Likely* or *Check by hand*. Mark one as "Not a problem" and it stays out of the score, also in later reports of the same app.
+
+## What it does with an app
+
+- **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.
+- **It looks at live sites and never attacks them.** It opens up to 8 pages with at most 120 requests, 5 a second. It sends no forms, guesses no passwords and follows no links that could change something. People have to confirm that a site is theirs or that they may check it.
+- **It sends out very little.** Names and versions of packages go to the npm registry, PyPI and the OSV database, to look up known security problems. Code never leaves the computer that SENTINEL runs on.
+
+## What it cannot do
+
+No tool finds every flaw. A good score means that nothing was found in what could be checked.
+
+- It cannot know your business rules, such as who is allowed to see what. It does point out addresses without a login check, records without an owner check and prices that come from the browser.
+- It reads the current files, not the history of the project.
+- It does not try out attacks, and it does not test how an app copes with many visitors.
+- For an app that handles money, health or other sensitive data, also have a person test it.
+
+## Browser checks
+
+For live sites, SENTINEL also opens the pages in a real browser. That finds errors on the page, accessibility problems and pages that do not fit on a phone. It uses Chrome or Edge when one of them is installed. Without a browser the other checks still run, and the report says what was left out.
+
+To give it a browser of its own:
+
+```bash
+npx playwright-core install chromium
+```
+
+If the report says that the browser could not start safely, SENTINEL probably runs in a container or as the administrator, where the browser's own protection cannot be used. It is best to run it as an ordinary user. In a container that is used for nothing else, you can switch that protection off with `SENTINEL_BROWSER_NO_SANDBOX=1`.
+
+## Without the web pages
+
+Check a folder, a ZIP file or a public GitHub project from the command line:
+
+```bash
+npm run check -- ../my-app --out report.md
+```
+
+Check a live site. `--mine` confirms that it is yours or that you may check it:
+
+```bash
+npm run check -- --site https://my-app.com --mine
+```
+
+`--fail-on high` ends with exit code 1 when something at least that serious was found, which is handy in automatic builds. `npm run check -- --help` lists the other options.
+
+## Settings
+
+All settings are optional. Copy `.env.example` to `.env` to change one. The file explains each of them.
+
+| Setting | What it does | Normally |
+|---|---|---|
+| `PORT`, `HOST` | Where the server listens | `4000`, `127.0.0.1` |
+| `PUBLIC_URL` | The public address, when it runs behind a proxy | |
+| `DATA_DIR` | Where accounts and reports are kept | `./data` |
+| `FRONTEND_DIR` | The built web pages | `../test-agent-frontend/dist` |
+| `ALLOW_LOCAL_SITES` | `1` allows checks of sites on this computer and in the local network | off |
+| `CLOSE_SIGN_UP` | `1` stops new people from making an account | off |
+| `MAX_RUNNING` | How many checks run at the same time | `2` |
+| `SENTINEL_BROWSER` | The browser for live sites | the one it finds |
+
+## Put it online
+
+1. Put a web server that adds HTTPS in front of it, such as Caddy or nginx. Let it accept uploads of 100 MB, and set `PUBLIC_URL` to the public address.
+2. Leave `ALLOW_LOCAL_SITES` off, so that nobody can look into your own network through SENTINEL.
+3. Set `CLOSE_SIGN_UP=1` once everyone has an account, if it is not meant for everybody.
+4. Keep a copy of the `data` folder. It holds all accounts and reports. Stop SENTINEL before you copy it.
+5. Run one copy of the server. Accounts and checks live in one file, so several copies cannot share the work.
+
+Does the server only reach the internet through a proxy? Then also set `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY`, so that packages can be looked up.
+
+Limits per person: 3 open checks, 60 checks an hour and 100 MB for each upload. A single check stops after 6 minutes.
+
+## For developers
+
+```bash
+npm test
+```
+
+The tests need no internet. The browser tests are skipped when no browser is installed.
+
+| Folder | What is in it |
+|---|---|
+| `src/checks` | The checks, one file for each subject. Every check runs in a process of its own |
+| `src/rules` | What the report says about each kind of flaw: severity, reason, fix and example |
+| `src/engine` | Reading apps, visiting sites, scoring and building the report |
+| `src/routes`, `src/app.js` | The server and its addresses |
+
+To add a check, describe the flaw in `src/rules`, report it from a file in `src/checks`, and add a test with one flawed and one clean example. A test fails when a rule is incomplete or never used.

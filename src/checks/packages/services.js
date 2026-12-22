@@ -1,17 +1,25 @@
 // Talks to the public package registries. Only package names and versions are sent, never code.
+// Read when they are used, because the .env file is loaded after this file.
 export const SERVICES = {
-  npm: process.env.SENTINEL_NPM_URL || 'https://registry.npmjs.org',
-  pypi: process.env.SENTINEL_PYPI_URL || 'https://pypi.org',
-  osv: process.env.SENTINEL_OSV_URL || 'https://api.osv.dev',
-  osvFiles: process.env.SENTINEL_OSV_FILES_URL || 'https://osv-vulnerabilities.storage.googleapis.com',
+  get npm() { return process.env.SENTINEL_NPM_URL || 'https://registry.npmjs.org'; },
+  get pypi() { return process.env.SENTINEL_PYPI_URL || 'https://pypi.org'; },
+  get osv() { return process.env.SENTINEL_OSV_URL || 'https://api.osv.dev'; },
+  get osvFiles() { return process.env.SENTINEL_OSV_FILES_URL || 'https://osv-vulnerabilities.storage.googleapis.com'; },
 };
 
 export class NoAnswer extends Error {}
 
-const MAX_BYTES = 30_000_000;
+async function* piecesOf(body, max) {
+  let size = 0;
+  for await (const piece of body) {
+    size += piece.length;
+    if (size > max) throw new NoAnswer('the answer was too large');
+    yield piece;
+  }
+}
 
-// Returns parsed JSON, or null for "not found". Throws NoAnswer when the service cannot be reached.
-export async function getJson(url, { body, accept = 'application/json', signal, tries = 2 } = {}) {
+// Asks a service, and lets `take` read the answer piece by piece. Gives null for "not found", and throws NoAnswer when it cannot be reached.
+async function ask(url, take, { body, accept = 'application/json', signal, tries = 2, seconds = 25, max = 30_000_000 } = {}) {
   let last;
   for (let i = 0; i < tries; i++) {
     try {
@@ -19,24 +27,12 @@ export async function getJson(url, { body, accept = 'application/json', signal, 
         method: body ? 'POST' : 'GET',
         headers: { accept, 'user-agent': 'sentinel-checker', ...(body && { 'content-type': 'application/json' }) },
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.any([AbortSignal.timeout(25_000), ...(signal ? [signal] : [])]),
+        signal: AbortSignal.any([AbortSignal.timeout(seconds * 1000), ...(signal ? [signal] : [])]),
       });
-      if (response.status === 404) {
-        await response.body?.cancel();
-        return null;
-      }
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new NoAnswer(`answer ${response.status}`);
-      }
-      const chunks = [];
-      let size = 0;
-      for await (const chunk of response.body) {
-        size += chunk.length;
-        if (size > MAX_BYTES) throw new NoAnswer('the answer was too large');
-        chunks.push(chunk);
-      }
-      return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      if (!response.ok) await response.body?.cancel();
+      if (response.status === 404) return null;
+      if (!response.ok) throw new NoAnswer(`answer ${response.status}`);
+      return await take(piecesOf(response.body, max));
     } catch (err) {
       last = err;
       if (signal?.aborted) break;
@@ -44,6 +40,25 @@ export async function getJson(url, { body, accept = 'application/json', signal, 
     }
   }
   throw last instanceof NoAnswer ? last : new NoAnswer(last?.cause?.code ?? last?.message ?? 'no answer');
+}
+
+export function getJson(url, options) {
+  return ask(url, async (pieces) => JSON.parse(Buffer.concat(await Array.fromAsync(pieces)).toString('utf8')), options);
+}
+
+// Every version of an npm package. Its record can be 40 MB large, so it is searched while it comes in and never kept.
+export function npmVersions(url, options) {
+  return ask(url, async (pieces) => {
+    const found = new Set();
+    const decoder = new TextDecoder();
+    let rest = '';
+    for await (const piece of pieces) {
+      rest += decoder.decode(piece, { stream: true });
+      for (const m of rest.matchAll(/"version"\s*:\s*"(\d[^"]{0,80})"/g)) found.add(m[1]);
+      rest = rest.slice(-120);
+    }
+    return [...found];
+  }, { accept: 'application/vnd.npm.install-v1+json', seconds: 60, max: 200_000_000, ...options });
 }
 
 // Runs a job for every item, a few at a time. Results keep their order. A failed job gives null.

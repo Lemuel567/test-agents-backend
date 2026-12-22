@@ -2,7 +2,7 @@
 import semver from 'semver';
 import { cvssScore, severityForScore } from '../../engine/cvss.js';
 import { npmPackages, npmProjects, otherPackages, pythonPackages } from './read.js';
-import { eachOf, getJson, SERVICES } from './services.js';
+import { eachOf, getJson, npmVersions, SERVICES } from './services.js';
 
 const ORDER = ['info', 'low', 'medium', 'high', 'critical'];
 const worse = (a, b) => (ORDER.indexOf(a) >= ORDER.indexOf(b) ? a : b);
@@ -57,18 +57,20 @@ function fixedIn(range, version) {
 async function lookUpNpm(project, { problems, report, note, signal, services, failed }) {
   const packages = npmPackages(project);
   if (!packages.length) return;
-  const about = new Map();
-  const infoOf = (name) => {
-    if (!about.has(name)) about.set(name, getJson(`${services.npm}/${name.replace('/', '%2f')}`, { signal, accept: 'application/vnd.npm.install-v1+json' }));
-    return about.get(name);
+  const inAddress = (name) => name.replace('/', '%2f');
+  // The newest versions by name, such as { latest: '3.1.0' }. Null when there is no such package.
+  const known = new Map();
+  const tagsOf = (name) => {
+    if (!known.has(name)) known.set(name, getJson(`${services.npm}/-/package/${inAddress(name)}/dist-tags`, { signal }));
+    return known.get(name);
   };
   // Without a lock file, look up the version that a fresh install would bring in.
   const open = packages.filter((p) => !p.exact);
   if (open.length) {
     await eachOf(open, 12, async (p) => {
-      const info = await infoOf(p.name);
-      const latest = info?.['dist-tags']?.latest;
-      const newest = latest && semver.satisfies(latest, p.range) ? latest : semver.maxSatisfying(Object.keys(info?.versions ?? {}), p.range);
+      const latest = (await tagsOf(p.name))?.latest;
+      if (!latest) return;
+      const newest = semver.satisfies(latest, p.range) ? latest : semver.maxSatisfying(await npmVersions(`${services.npm}/${inAddress(p.name)}`, { signal }) ?? [], p.range);
       if (newest) p.version = newest;
     }, () => failed.add('The npm registry'));
     note('Some packages have no lock file, so the newest version that your list allows was looked up. The one you have installed may be older.');
@@ -103,14 +105,14 @@ async function lookUpNpm(project, { problems, report, note, signal, services, fa
   const listed = packages.filter((p) => p.direct).slice(0, 250);
   const notFound = new Set();
   await eachOf(listed, 12, async (p) => {
-    const info = await infoOf(p.name);
-    if (!info) {
+    const tags = await tagsOf(p.name);
+    if (!tags) {
       notFound.add(p);
       return;
     }
-    const message = info.versions?.[p.version]?.deprecated;
+    const message = (await getJson(`${services.npm}/${inAddress(p.name)}/${encodeURIComponent(p.version)}`, { signal }))?.deprecated;
     if (message && typeof message === 'string') report({ rule: 'deprecated-package', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name}: ${plain(message, 140)}` });
-    const latest = info['dist-tags']?.latest;
+    const { latest } = tags;
     if (semver.valid(latest) && semver.major(latest) > semver.major(p.version)) report({ rule: 'outdated-package', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name} ${p.version} → ${latest}` });
   }, () => failed.add('The npm registry'));
   if (failed.size) return;
@@ -122,7 +124,7 @@ async function lookUpNpm(project, { problems, report, note, signal, services, fa
     const known = new Set(lock.packages.map((p) => p.name));
     for (const [name, range] of Object.entries(project.dependenciesOf(pkg))) {
       if (known.has(name) || !semver.validRange(range) || Object.hasOwn(pkg.json.peerDependencies ?? {}, name) || Object.hasOwn(pkg.json.optionalDependencies ?? {}, name)) continue;
-      if (candidates.length < 30 && (await infoOf(name).catch(() => ({}))) === null) candidates.push({ name, file: pkg.file.path, line: pkg.file.lines.findIndex((l) => l.includes(`"${name}"`)) + 1 });
+      if (candidates.length < 30 && (await tagsOf(name).catch(() => ({}))) === null) candidates.push({ name, file: pkg.file.path, line: pkg.file.lines.findIndex((l) => l.includes(`"${name}"`)) + 1 });
     }
   }
   for (const p of candidates) {

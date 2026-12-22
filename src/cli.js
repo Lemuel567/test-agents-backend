@@ -1,6 +1,7 @@
 // Checks an app from the command line, without the server.
 import { stat, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { loadEnvFile } from './config.js';
 import { SEVERITIES } from './engine/report.js';
 import { parseGithubLink, UserError } from './engine/source.js';
 import { runJob } from './job.js';
@@ -32,6 +33,7 @@ async function readTarget(target) {
 }
 
 async function main() {
+  loadEnvFile();
   let given;
   try {
     given = parseArgs({ allowPositionals: true, options: { site: { type: 'string' }, mine: { type: 'boolean' }, local: { type: 'boolean' }, offline: { type: 'boolean' }, out: { type: 'string' }, json: { type: 'string' }, 'fail-on': { type: 'string' }, help: { type: 'boolean', short: 'h' } } });

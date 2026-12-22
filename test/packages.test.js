@@ -8,9 +8,9 @@ import { makeProject, rulesOf, runCheck } from './helpers.js';
 
 // A local stand-in for the npm registry, PyPI and the OSV database, so that no test needs the internet.
 const NPM = {
-  'left-lib': { versions: { '1.0.0': { deprecated: 'use right-lib' } }, 'dist-tags': { latest: '3.1.0' } },
-  'fine-lib': { versions: { '2.0.0': {} }, 'dist-tags': { latest: '2.0.0' } },
-  'moved-lib': { versions: { '1.0.0': {}, '1.4.0': {}, '2.0.0': {} }, 'dist-tags': { latest: '2.0.0' } },
+  'left-lib': { versions: { '1.0.0': { version: '1.0.0', deprecated: 'use right-lib' } }, 'dist-tags': { latest: '3.1.0' } },
+  'fine-lib': { versions: { '2.0.0': { version: '2.0.0' } }, 'dist-tags': { latest: '2.0.0' } },
+  'moved-lib': { versions: { '1.0.0': { version: '1.0.0' }, '1.4.0': { version: '1.4.0' }, '2.0.0': { version: '2.0.0' } }, 'dist-tags': { latest: '2.0.0' } },
 };
 const RECORDS = {
   'GHSA-aaaa-bbbb-cccc': { id: 'GHSA-aaaa-bbbb-cccc', aliases: ['CVE-2024-1'], summary: 'Pictures can be read by anyone', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }], database_specific: { severity: 'CRITICAL' }, affected: [{ package: { name: 'acme/photos' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '2.4.1' }] }] }] },
@@ -36,7 +36,12 @@ before(async () => {
       if (sent['moved-lib']) answer['moved-lib'] = [{ id: 3, url: 'https://github.com/advisories/GHSA-4444-5555-6666', title: 'Old trouble', severity: 'high', vulnerable_versions: '<1.3.0', cvss: { score: 7.5, vectorString: null } }];
       return send(answer);
     }
-    if (req.url.startsWith('/npm/')) return NPM[decodeURIComponent(req.url.slice(5))] ? send(NPM[decodeURIComponent(req.url.slice(5))]) : send({}, 404);
+    if (req.url.startsWith('/npm/')) {
+      const [, tags, name, version] = /^\/npm\/(-\/package\/)?([^/]+)(?:\/([^/]+))?$/.exec(req.url) ?? [];
+      const record = NPM[decodeURIComponent(name ?? '')];
+      const answer = tags ? record?.['dist-tags'] : version ? record?.versions[version] : record;
+      return answer ? send(answer) : send('Not Found', 404);
+    }
     if (req.url === '/pypi/pypi/flask/0.12/json') return send({ info: { version: '0.12' }, vulnerabilities: [{ id: 'PYSEC-2024-1', aliases: ['CVE-2024-1'], fixed_in: ['1.0'], details: 'Text' }, { id: 'GHSA-aaaa-bbbb-cccc', aliases: ['CVE-2024-1'], fixed_in: ['1.0'], details: 'Text' }] });
     if (req.url === '/pypi/pypi/flask/json') return send({ info: { version: '3.1.0', classifiers: [] } });
     if (req.url.startsWith('/pypi/')) return send({}, 404);
@@ -93,7 +98,9 @@ test('npm: without a lock file, the newest version that the list allows is looke
   assert.deepEqual(asked.find((a) => a.body).body, { 'moved-lib': ['1.4.0'] });
   assert.ok(!rulesOf(hits).includes('vulnerable-package'));
   assert.match(notes.map((n) => n.text).join(' '), /no lock file, so the newest version that your list allows was looked up/);
+  assert.equal(asked.filter((a) => a.path === '/npm/moved-lib').length, 1); // The whole record is only needed for a range.
   const old = await lookUp({ 'package.json': '{"dependencies":{"moved-lib":"1.0.0"}}' });
+  assert.ok(!asked.some((a) => a.path === '/npm/moved-lib'));
   assert.ok(rulesOf(old.hits).includes('vulnerable-package'));
 });
 
