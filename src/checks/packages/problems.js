@@ -18,6 +18,7 @@ export default {
   id: 'package-problems',
   surface: 'Known problems in packages',
   fields: ['dependencies'],
+  isEssential: true,
   notApplicable: 'No package list was found, so there are no packages to look up.',
   applies: (project) => npmPackages(project).length > 0 || pythonPackages(project).length > 0 || otherPackages(project).length > 0,
 

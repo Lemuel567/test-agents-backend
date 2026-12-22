@@ -16,6 +16,9 @@ const TABLES = `
     name TEXT NOT NULL, kind TEXT NOT NULL, target TEXT, site TEXT, previous_id TEXT,
     status TEXT NOT NULL, error TEXT, summary TEXT, report BLOB, created_at INTEGER NOT NULL, finished_at INTEGER
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS hidden (
+    scan_id TEXT NOT NULL REFERENCES scans(id) ON DELETE CASCADE, key TEXT NOT NULL, PRIMARY KEY (scan_id, key)
+  ) STRICT;
   CREATE INDEX IF NOT EXISTS scans_by_user ON scans (user_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);
 `;
@@ -48,6 +51,11 @@ export function openDatabase(dataDir) {
     finish: q("UPDATE scans SET status = 'done', name = ?, summary = ?, report = ?, finished_at = ? WHERE id = ?"),
     fail: q("UPDATE scans SET status = 'failed', error = ?, finished_at = ? WHERE id = ?"),
     failOpen: q("UPDATE scans SET status = 'failed', error = ?, finished_at = ? WHERE status IN ('waiting', 'running')"),
+    setSummary: q('UPDATE scans SET summary = ? WHERE id = ?'),
+    hidden: q('SELECT key FROM hidden WHERE scan_id = ? ORDER BY key'),
+    hide: q('INSERT OR IGNORE INTO hidden (scan_id, key) VALUES (?, ?)'),
+    unhide: q('DELETE FROM hidden WHERE scan_id = ? AND key = ?'),
+    copyHidden: q('INSERT OR IGNORE INTO hidden (scan_id, key) SELECT ?, key FROM hidden WHERE scan_id = ?'),
     removeScan: q('DELETE FROM scans WHERE id = ? AND user_id = ?'),
     scanIds: q('SELECT id FROM scans WHERE user_id = ?'),
   };
@@ -64,7 +72,11 @@ export function openDatabase(dataDir) {
     },
     userBySession: (hash) => sql.userBySession.get(hash, Date.now()),
     removeSession: (hash) => sql.removeSession.run(hash),
-    addScan: (s) => sql.addScan.run(s.id, s.userId, s.name, s.kind, s.target ?? null, s.site ?? null, s.previousId ?? null, Date.now()),
+    addScan: (s) => {
+      sql.addScan.run(s.id, s.userId, s.name, s.kind, s.target ?? null, s.site ?? null, s.previousId ?? null, Date.now());
+      // What was marked as "not a problem" stays marked in the next report about the same app.
+      if (s.previousId) sql.copyHidden.run(s.id, s.previousId);
+    },
     scan: (id, userId) => readScan(sql.scan.get(id, userId)),
     scans: (userId) => sql.scans.all(userId).map(readScan),
     scanIds: (userId) => sql.scanIds.all(userId).map((r) => r.id),
@@ -73,6 +85,9 @@ export function openDatabase(dataDir) {
       return packed ? JSON.parse(gunzipSync(packed).toString('utf8')) : null;
     },
     lastLike: (userId, kind, target) => sql.lastLike.get(userId, kind, target)?.id ?? null,
+    hidden: (id) => sql.hidden.all(id).map((r) => r.key),
+    setHidden: (id, key, isHidden) => (isHidden ? sql.hide : sql.unhide).run(id, key),
+    setSummary: (id, summary) => sql.setSummary.run(JSON.stringify(summary), id),
     setRunning: (id) => sql.setStatus.run('running', id),
     finish: (id, name, summary, report) => sql.finish.run(name, JSON.stringify(summary), gzipSync(JSON.stringify(report)), Date.now(), id),
     fail: (id, error) => sql.fail.run(error, Date.now(), id),

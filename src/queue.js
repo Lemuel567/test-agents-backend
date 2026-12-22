@@ -3,6 +3,7 @@ import { fork } from 'node:child_process';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { judge } from './engine/report.js';
 
 // The worker reads code from strangers, so it gets none of the server's other settings.
 const PASS_ON = /^(PATH|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|TMPDIR|SYSTEMROOT|PROGRAMFILES(\(X86\))?|LANG|SENTINEL_\w+|PLAYWRIGHT_BROWSERS_PATH|(HTTPS?|NO|ALL)_PROXY|NODE_USE_ENV_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR))$/i;
@@ -53,7 +54,7 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
     const timer = setTimeout(() => finish(() => db.fail(entry.id, `This check took longer than ${config.maxMinutes} minutes and was stopped. Try sending only the part you want checked.`)), config.maxMinutes * 60_000);
     child.on('message', (message) => {
       if (message.type === 'progress') Object.assign(run, { percent: message.percent, step: message.step });
-      else if (message.type === 'done') finish(() => db.finish(entry.id, message.report.app.name, summaryOf(message.report), message.report));
+      else if (message.type === 'done') finish(() => db.finish(entry.id, message.report.app.name, summaryOf(judge(message.report, db.hidden(entry.id))), message.report));
       else finish(() => db.fail(entry.id, message.error));
     });
     child.on('error', (err) => {
@@ -94,6 +95,7 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
   };
 }
 
-function summaryOf(report) {
+// The part of a report that the list of reports shows.
+export function summaryOf(report) {
   return { verdict: report.verdict, counts: report.counts, fields: report.fields.map(({ id, score, total }) => ({ id, score, total })), files: report.app.files, site: report.app.site?.url ?? null };
 }

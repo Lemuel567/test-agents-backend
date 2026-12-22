@@ -192,6 +192,27 @@ test('a second check says what changed', { timeout: 60_000 }, async () => {
   assert.ok(comparison.fixed.some((f) => /system commands|command/i.test(f.title)), JSON.stringify(comparison));
 });
 
+test('a finding can be marked as not a problem, and stays marked', { timeout: 60_000 }, async () => {
+  const p = main.person();
+  await p.signUp();
+  const { id } = (await p.upload(APP)).body.scan;
+  await p.finished(id);
+  const before = (await p.get(`/scans/${id}/report`)).body.report;
+  const [{ key }] = before.findings;
+  const { body } = await p.ask('PUT', `/scans/${id}/hidden`, { key, hidden: true });
+  assert.deepEqual(body.hidden, [key]);
+  assert.ok(body.verdict.score > before.verdict.score);
+  assert.equal((await p.get(`/scans/${id}`)).body.scan.verdict.score, body.verdict.score);
+  assert.match((await p.get(`/scans/${id}/report.md`)).body, /## Marked as not a problem/);
+  assert.equal((await p.ask('PUT', `/scans/${id}/hidden`, { key: 'made-up', hidden: true })).status, 400);
+  const stranger = main.person();
+  await stranger.signUp();
+  assert.equal((await stranger.ask('PUT', `/scans/${id}/hidden`, { key, hidden: false })).status, 404);
+  const next = (await p.upload(APP, `mayTest=1&previousId=${id}`)).body.scan;
+  assert.equal((await p.finished(next.id)).verdict.score, body.verdict.score);
+  assert.deepEqual((await p.ask('PUT', `/scans/${id}/hidden`, { key, hidden: false })).body.hidden, []);
+});
+
 test('uploads that cannot be used get a clear answer', { timeout: 60_000 }, async () => {
   const s = await startServer({ maxUpload: 50_000 });
   try {

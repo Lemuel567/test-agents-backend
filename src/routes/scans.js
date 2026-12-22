@@ -6,9 +6,11 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import { createRateLimit, newId } from '../auth.js';
+import { judge } from '../engine/report.js';
 import { addressKind, explain, parseAddress } from '../engine/net.js';
 import { parseGithubLink } from '../engine/source.js';
 import { HttpError } from '../http-error.js';
+import { summaryOf } from '../queue.js';
 import { toMarkdown } from '../report/markdown.js';
 
 const MOST_OPEN = 3;
@@ -92,14 +94,26 @@ export function scanRoutes({ config, db, queue }) {
   router.get('/:id', (req, res) => res.json({ scan: brief(ownScan(req)) }));
 
   const reportOf = (req) => {
-    const report = db.report(ownScan(req).id, req.user.id);
+    const { id } = ownScan(req);
+    const report = db.report(id, req.user.id);
     if (!report) throw new HttpError(404, 'There is no report yet.');
-    return report;
+    return judge(report, db.hidden(id));
   };
   router.get('/:id/report', (req, res) => res.json({ report: reportOf(req) }));
   router.get('/:id/report.md', (req, res) => {
     const report = reportOf(req);
     res.attachment(`${report.app.name.replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'app'}-report.md`).type('text/markdown').send(toMarkdown(report));
+  });
+
+  // Marks a finding as "not a problem", or takes that back.
+  router.put('/:id/hidden', express.json({ limit: '2kb' }), (req, res) => {
+    const { key, hidden } = req.body ?? {};
+    const report = reportOf(req);
+    if (typeof hidden !== 'boolean' || !report.findings.some((f) => f.key === key)) throw new HttpError(400, 'This finding is not in the report.');
+    db.setHidden(req.params.id, key, hidden);
+    const { findings, ...rest } = judge(report, db.hidden(req.params.id));
+    db.setSummary(req.params.id, summaryOf({ ...rest, findings }));
+    res.json({ fields: rest.fields, counts: rest.counts, verdict: rest.verdict, hidden: rest.hidden });
   });
 
   router.delete('/:id', (req, res) => {

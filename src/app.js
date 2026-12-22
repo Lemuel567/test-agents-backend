@@ -3,12 +3,13 @@ import path from 'node:path';
 import compression from 'compression';
 import express from 'express';
 import { createSessions } from './auth.js';
+import { FIELDS } from './engine/fields.js';
 import { HttpError } from './http-error.js';
 import { authRoutes } from './routes/auth.js';
 import { scanRoutes } from './routes/scans.js';
 import { addressKind } from './engine/net.js';
 
-const PAGES = /^\/(login|sign-up|new|account|about|scans\/[\w-]+)?\/?$/;
+const PAGES = /^\/(sign-in|sign-up|account|about|privacy|reports\/[\w-]+)?\/?$/;
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 export function createApp({ config, db, queue }) {
@@ -37,6 +38,7 @@ export function createApp({ config, db, queue }) {
   });
   api.use(ownPagesOnly(config));
   api.get('/health', (req, res) => res.json({ ok: true }));
+  api.get('/fields', (req, res) => res.json({ fields: FIELDS.map(({ id, name, question, limits }) => ({ id, name, question, limits })) }));
   api.use('/auth', authRoutes({ config, db, queue, sessions }));
   const mustBeSignedIn = (req, res, next) => {
     req.user = sessions.userOf(req);

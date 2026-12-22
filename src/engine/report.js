@@ -72,20 +72,28 @@ function verdictOf(findings, fields) {
   const [critical, high, medium] = [count('critical'), count('high'), count('medium')];
   const checked = fields.filter((f) => f.score !== null);
   const total = checked.reduce((n, f) => n + f.weight, 0);
-  let score = total ? Math.round(checked.reduce((n, f) => n + f.score * f.weight, 0) / total) : null;
+  const score = total ? Math.round(checked.reduce((n, f) => n + f.score * f.weight, 0) / total) : null;
   const say = (n, word) => `${n} ${word} ${n === 1 ? 'flaw' : 'flaws'}`;
+  const unsure = findings.length - sure.length;
+  const byHand = unsure ? ` ${unsure} more ${unsure === 1 ? 'needs' : 'need'} a check by hand.` : '';
   if (score === null) return { level: 'unknown', score: null, title: 'Nothing could be checked', text: 'See the notes for the reason.' };
-  if (critical) {
-    score = Math.min(score, 39);
-    return { level: 'stop', score, title: 'Not safe to use yet', text: `SENTINEL found ${say(critical, 'critical')}${high ? ` and ${say(high, 'serious')}` : ''}. Fix ${critical === 1 ? 'the critical one' : 'the critical ones'} before anyone uses this app.` };
-  }
-  if (high) {
-    score = Math.min(score, 69);
-    return { level: 'fix', score, title: 'Fix the serious flaws first', text: `SENTINEL found ${say(high, 'serious')}${medium ? ` and ${say(medium, 'medium')}` : ''}. Start at the top of the list.` };
-  }
-  if (medium) return { level: 'improve', score: Math.min(score, 89), title: 'In fair shape, with things to improve', text: `No serious flaws were confirmed. ${say(medium, 'medium')} ${medium === 1 ? 'is' : 'are'} worth fixing.` };
+  if (critical) return { level: 'stop', score: Math.min(score, 39), title: 'Not safe to use yet', text: `${say(critical, 'critical')}${high ? ` and ${say(high, 'high-risk')}` : ''} found. Fix ${critical === 1 ? 'the critical one' : 'the critical ones'} before anyone uses this app.${byHand}` };
+  if (high) return { level: 'fix', score: Math.min(score, 69), title: 'Fix the high-risk flaws first', text: `${say(high, 'high-risk')}${medium ? ` and ${say(medium, 'medium')}` : ''} found. Start at the top of the list.${byHand}` };
+  if (medium) return { level: 'improve', score: Math.min(score, 89), title: 'In fair shape, with things to improve', text: `No high-risk flaws were confirmed. ${say(medium, 'medium')} ${medium === 1 ? 'is' : 'are'} worth fixing.${byHand}` };
   if (findings.length) return { level: 'good', score, title: 'In good shape', text: 'Only small things were found, or things to check by hand.' };
   return { level: 'good', score, title: 'No flaws found', text: 'Nothing was found in what could be checked. That does not prove there are none.' };
+}
+
+const countBySeverity = (findings) => Object.fromEntries(SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length]));
+
+// Works out the scores and the verdict. Findings that the owner marked as "not a problem" do not count.
+export function judge(report, hidden = []) {
+  const findings = report.findings.filter((f) => !hidden.includes(f.key));
+  const fields = report.fields.map((field) => {
+    const own = findings.filter((f) => f.field === field.id);
+    return { ...field, score: field.isScored ? scoreOf(own) : null, counts: countBySeverity(own), total: own.length };
+  });
+  return { ...report, fields, counts: countBySeverity(findings), verdict: verdictOf(findings, fields), hidden };
 }
 
 // What is different from an earlier report about the same app.
@@ -107,20 +115,20 @@ export function compareReports(before, findings, runs) {
 export function buildReport({ name, project = null, site = null, hits, runs, notes = [], startedAt, previous = null }) {
   const findings = buildFindings(hits, project);
   const fields = FIELDS.map((field) => {
-    const own = findings.filter((f) => f.field === field.id);
     const about = runs.filter((r) => r.fields.includes(field.id));
     const did = about.filter((r) => r.status === 'checked' || r.status === 'partial');
     const failed = about.filter((r) => r.status === 'failed' || r.status === 'partial');
-    const counts = Object.fromEntries(SEVERITIES.map((s) => [s, own.filter((f) => f.severity === s).length]));
+    const whys = [...new Set(failed.map((r) => r.why).filter(Boolean))];
+    const nothing = project ? 'Nothing in this app could be checked for this.' : 'Only the live site was given. Send the code too to have this checked.';
     return {
       id: field.id, name: field.name, question: field.question, weight: field.weight, limits: field.limits,
       status: did.length ? (failed.length ? 'partial' : 'checked') : 'not-checked',
-      why: did.length ? failed.map((r) => r.why).filter(Boolean).join(' ') || null : failed.map((r) => r.why).find(Boolean) ?? about.map((r) => r.why).find(Boolean) ?? 'Nothing in this app could be checked for this.',
-      score: did.length ? scoreOf(own) : null, counts, total: own.length,
+      why: did.length ? whys.join(' ') || null : whys[0] ?? (project ? about.map((r) => r.why).find(Boolean) : null) ?? nothing,
+      // Without its most important check, a field gets no score. A good score would be misleading.
+      isScored: did.length > 0 && !about.some((r) => r.isEssential && r.status === 'failed'),
     };
   });
-  const counts = Object.fromEntries(SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length]));
-  return {
+  return judge({
     version: 1,
     app: {
       name,
@@ -129,12 +137,12 @@ export function buildReport({ name, project = null, site = null, hits, runs, not
       leftOut: project ? { folders: project.skippedFolders.slice(0, 20), files: project.skippedFiles.slice(0, 30), moreFiles: Math.max(0, project.skippedFiles.length - 30) } : null,
       site: site ? { url: site.url, pages: site.pages.map((p) => p.url), pictures: site.pictures } : null,
     },
-    verdict: verdictOf(findings, fields), counts, fields, findings,
+    fields, findings,
     endpoints: (project?.endpoints ?? []).slice(0, 400), endpointsTotal: project?.endpoints?.length ?? 0,
     coverage: runs.map(({ id, surface, fields: f, status, why }) => ({ id, surface, fields: f, status, why })),
     notes: [...new Set(notes)], startedAt: startedAt ?? null, finishedAt: new Date().toISOString(),
     comparison: compareReports(previous, findings, runs),
-  };
+  });
 }
 
 const FRAMEWORKS = [

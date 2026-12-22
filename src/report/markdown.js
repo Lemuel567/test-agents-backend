@@ -49,7 +49,9 @@ function finding(f, isLive) {
 }
 
 export function toMarkdown(report) {
-  const { app, verdict, counts, fields, findings, coverage } = report;
+  const { app, verdict, counts, fields, coverage } = report;
+  const findings = report.findings.filter((f) => !report.hidden.includes(f.key));
+  const hidden = report.findings.filter((f) => report.hidden.includes(f.key));
   const out = [`# Report: ${text(app.name)}`, '', `Made by SENTINEL on ${day(report.finishedAt)}.`, ''];
 
   out.push('## Executive summary', '', `**${text(verdict.title)}**${verdict.score === null ? '' : ` (${verdict.score} out of 100)`}. ${text(verdict.text)}`, '');
@@ -75,6 +77,8 @@ export function toMarkdown(report) {
   out.push('## Findings', '');
   if (!findings.length) out.push('Nothing was found in what could be checked. That does not prove there are no flaws.', '');
   for (const f of findings) out.push(finding(f, Boolean(app.site)), '');
+
+  if (hidden.length) out.push('## Marked as not a problem', '', ...hidden.map((f) => `- ${f.id}: ${text(f.title)} (${SEVERITY[f.severity]}, ${plural(f.total, 'place')})`), '');
 
   if (report.endpoints.length) {
     const login = { yes: 'Yes', no: 'No', public: 'Meant to be public', unknown: 'Not clear' };
