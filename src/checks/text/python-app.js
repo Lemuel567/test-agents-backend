@@ -16,7 +16,7 @@ export function readPython(file) {
     fn.code = body.map((l) => l.code).join('\n');
     fn.own = body.filter((l) => !inner.some((f) => l.line >= f.line && l.line < (lines[f.end]?.line ?? Infinity)));
     fn.route = fn.decorators.map((d) => ROUTE.exec(d)).find(Boolean) ?? null;
-    fn.entry = fn.route ? valuesInAddress(fn) : new Map();
+    fn.entry = fn.route ? valuesInAddress(fn) : /\bgraphene\b|\bstrawberry\b|\bariadne\b/.test(file.text) ? valuesInQuestion(fn, file.text) : new Map();
   }
   return { file, path: file.path, lines, unclosed, functions, classes };
 }
@@ -32,6 +32,15 @@ function valuesInAddress(fn) {
     if (inPath || /\.(get|post|put|patch|delete)\(/.test(fn.decorators.join(' '))) entry.set(name, { from: name });
   }
   return entry;
+}
+
+// Values that a visitor puts in a GraphQL question: def mutate(self, info, title), def resolve_user(self, info, id).
+function valuesInQuestion(fn, text) {
+  const names = fn.params.map((p) => /^\*{0,2}(\w+)/.exec(p)?.[1] ?? '');
+  const info = names.indexOf('info');
+  const isAnswer = (info >= 0 && info < 2 && /^(mutate(_and_get_payload)?|resolve(_\w+)?)$/.test(fn.name)) || /strawberry\.(field|mutation)|\b\w+\.field\(/.test(fn.decorators.join(' '));
+  if (!isAnswer) return new Map();
+  return new Map(fn.params.map((p, i) => [names[i], p]).filter(([name, p], i) => name && i > info && !/^(self|cls|root|parent|obj|_|info|kwargs)$/.test(name) && !/:\s*(int|float|bool|UUID|date)/.test(p) && !new RegExp(`\\b${name}\\s*=\\s*(?:graphene\\.)?(?:Int|Float|Boolean|UUID|Date\\w*)\\(`).test(text)).map(([name]) => [name, { from: name }]));
 }
 
 // Everything the other files need to look something up. files: path → what readPython() found.

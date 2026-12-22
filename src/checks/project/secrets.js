@@ -1,6 +1,6 @@
 // Looks for passwords and keys in every text file, including settings files and finished bundles.
 import { KEY_PATTERNS } from '../../engine/mask.js';
-import { isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { HARMLESS_NAME, isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 
 const DB_URL = /\b(postgres(?:ql)?|mysql2?|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|cockroachdb):\/\/([^\s:/@'"`<>{}$]+):([^\s@'"`]+)@([^\s/'"`?]+)/gi;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.(eyJ[A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]{16,}/g;
@@ -70,7 +70,8 @@ function findKeys(file, project, report) {
   }
   for (const m of file.text.matchAll(JWT)) {
     const claims = payloadOf(m[1]);
-    if (claims?.role === 'service_role' && !isPrivateEnv) hit('leaked-key', m.index, 'confirmed', 'Supabase service key. It skips every access rule in your database', m[0]);
+    // Every Supabase project on a developer's own computer has the same key, with this name in it.
+    if (claims?.role === 'service_role' && claims.iss !== 'supabase-demo' && !isPrivateEnv) hit('leaked-key', m.index, 'confirmed', 'Supabase service key. It skips every access rule in your database', m[0]);
   }
   if (!isPrivateEnv) {
     for (const m of file.text.matchAll(DB_URL)) {
@@ -88,7 +89,7 @@ function readEnv(file, project, report) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][\w.]*)\s*=\s*(["']?)(.*?)\2\s*(?:#.*)?$/.exec(text);
     if (!m || !m[3]) return;
     const [, name, , value] = m;
-    if (PUBLIC_PREFIX.test(name) && PRIVATE_NAME.test(name) && !/ANON|PUBLISHABLE|PUBLIC_KEY/.test(name)) report({ rule: 'secret-in-public-setting', file: file.path, line: i + 1, certainty: isSample ? 'likely' : 'confirmed', note: name, secrets: [value] });
+    if (PUBLIC_PREFIX.test(name) && PRIVATE_NAME.test(name) && !/ANON|PUBLISHABLE|PUBLIC_KEY/.test(name) && !HARMLESS_NAME.test(name)) report({ rule: 'secret-in-public-setting', file: file.path, line: i + 1, certainty: isSample ? 'likely' : 'confirmed', note: name, secrets: [value] });
     const hasPassword = /:\/\/[^\s:/@]+:([^\s@]+)@([^\s/]+)/.exec(value);
     const isSecret = (SECRET_FIELD.test(name.toLowerCase()) && looksLikeSecret(value, name)) || (hasPassword && !isSamplePassword(hasPassword[1], hasPassword[2])) || KEY_PATTERNS.some((k) => k.level !== 'public' && new RegExp(k.re.source).test(value) && !isMadeUp(value));
     if (!isSecret || (isSample && (SAYS_SAMPLE.test(value) || JUST_WORDS.test(value)))) return;
@@ -103,6 +104,8 @@ function readEnv(file, project, report) {
   else report({ rule: 'env-file-included', file: file.path, line: 1, certainty: 'likely', note });
 }
 
+const NEEDS_QUOTES = /\.(tf|tfvars|hcl|toml)$/;
+
 function readConfig(file, report) {
   file.lines.forEach((text, i) => {
     const m = file.lang === 'xml'
@@ -111,6 +114,7 @@ function readConfig(file, report) {
     if (!m) return;
     const name = file.lang === 'xml' ? m[1] ?? m[3] : m[1];
     const value = file.lang === 'xml' ? m[2] ?? m[4] : m[3];
+    if (NEEDS_QUOTES.test(file.name) && !m[2]) return; // random_string.password.result points to another place.
     if (SECRET_FIELD.test(name) && looksLikeSecret(value, name) && !(/(^|\/)(\.travis|\.gitlab-ci|\.circleci|\.github|test|ci)/.test(file.path) && SAYS_SAMPLE.test(value)) && !/^[\w-]*\.(json|ya?ml|pem|key|crt)$/.test(value)) report({ rule: 'hardcoded-secret', file: file.path, line: i + 1, certainty: file.isExample ? 'potential' : 'likely', note: `The value of "${name}" is written out`, secrets: [value] });
     const connection = /\b(?:password|pwd)\s*=\s*([^;"']{4,})/i.exec(text);
     if (connection && /(server|data source|host)\s*=/i.test(text) && looksLikeSecret(connection[1], 'password')) report({ rule: 'database-password-in-url', file: file.path, line: i + 1, certainty: 'confirmed', note: 'Connection text with a password', secrets: [connection[1]] });

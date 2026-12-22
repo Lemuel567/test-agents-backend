@@ -19,7 +19,8 @@ const WRAPS = /async|catch|wrap|try|handler/i;
 const LISTS = /^(map|forEach|filter|flatMap|find|findIndex|some|every|sort)$/;
 
 // given: what functions in this file receive from other files. checked: functions that only run after a schema. See handover.js.
-export function createTaint(sourceCode, { side, path = '', given, checked, hasSchemas = false }) {
+// graphql: { numbers }, the arguments that can only be a number, or null when the app does not answer GraphQL questions.
+export function createTaint(sourceCode, { side, path = '', given, checked, hasSchemas = false, graphql = null }) {
   const cache = new Map();
   const active = new Set();
   const make = (kind, from, clean = '') => ({ kind, from, clean });
@@ -175,6 +176,21 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
     return null;
   }
 
+  // (parent, args, context) => …: what someone asks for in GraphQL arrives in the second place.
+  function isResolver(fn) {
+    if (side === 'browser' || !graphql || !isFunction(fn) || fn.params.length < 2) return false;
+    const [first, second] = fn.params;
+    const isParent = first.type === 'Identifier' && /^_+$|^_?(parent|parentValue|root|rootValue|obj|source)$/.test(first.name);
+    const isArguments = second.type === 'Identifier' ? /^_?args$|^_?(input|arguments)$/.test(second.name) : second.type === 'ObjectPattern';
+    const isHandedOver = fn.parent?.type === 'CallExpression' && /^(get|post|put|patch|delete|use|all|on|map|forEach|filter|reduce|then|from|some|every|find)$/.test(calleeName(fn.parent) ?? '');
+    return isArguments && (isParent || (second.name === 'args' && first.type === 'ObjectPattern')) && !isHandedOver && fn.parent?.type !== 'NewExpression';
+  }
+
+  function isAnswerArguments(node) {
+    const def = node?.type === 'Identifier' ? findVariable(node)?.defs[0] : null;
+    return def?.type === 'Parameter' && paramOf(def) === 1 && isResolver(def.node);
+  }
+
   function ofParameter(def) {
     const fn = def.node;
     const id = def.name;
@@ -187,6 +203,11 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
       if (kind) return make(kind, id.name);
     }
     const pattern = param.type === 'AssignmentPattern' ? param.left : param;
+    // GraphQL only lets through values of the promised type, so an object can not hide in a text.
+    if (index === 1 && isResolver(fn)) {
+      const key = pattern.type === 'ObjectPattern' ? keyName(pattern.properties.find((p) => p.type === 'Property' && p.range[0] <= id.range[0] && p.range[1] >= id.range[1])) : null;
+      return graphql.numbers.has(key) ? null : make('query', key ? `args.${key}` : id.name, 'nosql mass');
+    }
     if (pattern.type === 'ObjectPattern') {
       const prop = pattern.properties.find((p) => p.type === 'Property' && p.range[0] <= id.range[0] && p.range[1] >= id.range[1]);
       const key = keyName(prop);
@@ -276,6 +297,21 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
     return null;
   }
 
+  // A name that was never declared, as older code often has it: what the same function put in it last.
+  let loose = null;
+  function ofLooseName(id) {
+    if (!loose) {
+      loose = new Map();
+      for (const r of sourceCode.scopeManager.globalScope?.through ?? []) if (r.isWrite() && r.writeExpr) loose.set(r.identifier.name, [...(loose.get(r.identifier.name) ?? []), r]);
+    }
+    const written = loose.get(id.name)?.filter((r) => r.identifier.range[0] < id.range[0] && enclosingFunction(r.identifier) === enclosingFunction(id)).at(-1);
+    if (!written || active.has(written)) return null;
+    active.add(written);
+    const result = taintOf(written.writeExpr);
+    active.delete(written);
+    return result;
+  }
+
   function ofVariable(v) {
     if (cache.has(v)) return cache.get(v);
     if (active.has(v)) return null;
@@ -349,7 +385,7 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
     switch (n.type) {
       case 'Identifier': {
         const v = findVariable(n);
-        return v ? ofVariable(v) : null;
+        return v ? ofVariable(v) : ofLooseName(n);
       }
       case 'MemberExpression': {
         const source = sourceOf(n);
@@ -357,6 +393,7 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
         const name = propName(n);
         if (name === 'length' || name === 'size') return null;
         const object = unwrap(n.object);
+        if (graphql?.numbers.has(name) && isAnswerArguments(object)) return null;
         const part = name ? partOf(object, name) : undefined;
         if (part !== undefined) return part;
         const t = taintOf(object);

@@ -60,6 +60,14 @@ test('secrets with a public name, database addresses and settings files', async 
 test('Supabase service keys are found, public ones are not', async () => {
   assert.deepEqual(await list(secrets, { 'src/db.js': `const k = '${jwt({ role: 'service_role' })}';\n` }), ['leaked-key src/db.js:1 confirmed']);
   assert.deepEqual(await list(secrets, { 'src/db.js': `const k = '${jwt({ role: 'anon' })}';\n` }), []);
+  assert.deepEqual(await list(secrets, { 'supabase/seed.sql': `select set_key('${jwt({ iss: 'supabase-demo', role: 'service_role' })}');\n` }), [], 'the key that every local copy has');
+});
+
+test('settings that only point to another place are no secrets', async () => {
+  assert.deepEqual(await list(secrets, { 'supabase/config.toml': '[auth.external.apple]\nsecret = "env(SUPABASE_AUTH_EXTERNAL_APPLE_SECRET)"\nauth_token = "env(TWILIO_AUTH_TOKEN)"\n' }), []);
+  assert.deepEqual(await list(secrets, { 'main.tf': 'resource "x" "y" {\n  admin_password = random_string.password.result\n  secret_key = var.secret_key\n}\n' }), []);
+  assert.deepEqual(await list(secrets, { 'main.tf': 'resource "x" "y" {\n  admin_password = "Tr0ub4dor&3xy"\n}\n' }), ['hardcoded-secret main.tf:2 likely']);
+  assert.deepEqual(await list(secrets, { '.env.example': 'NEXT_PUBLIC_OPENAI_ORGANIZATION_ID=\nNEXT_PUBLIC_OPENAI_MODEL=small\nVITE_DATABASE_URL=your-url\nVITE_OPENAI_API_KEY=your-key\n' }), ['secret-in-public-setting .env.example:3 likely', 'secret-in-public-setting .env.example:4 likely']);
 });
 
 test('private keys and open Firebase rules', async () => {

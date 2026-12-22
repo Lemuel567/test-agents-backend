@@ -3,10 +3,16 @@ import js from './js/index.js';
 import python from './text/python.js';
 import php from './text/php.js';
 import others from './text/others.js';
+import lookups from './text/lookups.js';
+import phone from './phone/index.js';
 import structure from './project/structure.js';
 import api from './project/api.js';
+import graphql from './project/graphql.js';
+import accounts from './project/accounts.js';
+import ai from './project/ai.js';
 import secrets from './project/secrets.js';
 import containers from './project/containers.js';
+import serverSettings from './project/server-settings.js';
 import upkeep from './project/upkeep.js';
 import tests from './project/tests.js';
 import docs from './project/docs.js';
@@ -27,11 +33,17 @@ export const CODE_CHECKS = [
   { check: python, step: 'Reading the Python', share: 4 },
   { check: php, step: 'Reading the PHP', share: 4 },
   { check: others, step: 'Reading the other program code', share: 3 },
+  { check: lookups, step: 'Reading the lookups in directories and XML files', share: 1 },
+  { check: phone, step: 'Reading the phone app', share: 2 },
   { check: structure, step: 'Following how the files fit together', share: 3 },
   { check: api, step: 'Mapping the server addresses', share: 3 },
+  { check: graphql, step: 'Looking at the GraphQL server', share: 1 },
+  { check: accounts, step: 'Looking at password reset and sign-in', share: 1 },
+  { check: ai, step: 'Looking at how the app uses AI', share: 1 },
   { check: secrets, step: 'Looking for passwords and keys', share: 5 },
   { check: privateData, step: 'Looking at what personal data is stored', share: 1 },
   { check: containers, step: 'Reading the Docker and automation files', share: 1 },
+  { check: serverSettings, step: 'Reading the server and cloud settings', share: 1 },
   { check: pages, step: 'Checking the pages and styles', share: 6 },
   { check: upkeep, step: 'Looking for copies and leftovers', share: 4 },
   { check: tests, step: 'Looking at the tests', share: 2 },

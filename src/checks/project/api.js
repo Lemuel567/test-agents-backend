@@ -8,7 +8,7 @@ const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
 const LOGIN_PATH = /(^|[/_-])(log-?in|sign-?in|auth|authenticate|token|session)s?\/?$/i;
 const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notification|callback)/i;
 const ADMIN_PATH = /(^|\/)(admin\w*|back-?office|superuser)(\/|$)/i;
-const LIMITER = /rate-?limit|slow-?down|throttl|limiter|brute|loginAttempts|failedAttempts|failed_attempts|login_attempts|lockUntil|locked_until|tooManyRequests|status\(429\)|django-?axes|slowapi|flask_limiter/i;
+export const LIMITER = /rate-?_?limit|ratelimit|slow-?down|throttl|limiter|brute|loginAttempts|failedAttempts|failed_attempts|login_attempts|lockUntil|locked_until|tooManyRequests|status\(429\)|django-?axes|slowapi|flask_limiter/i;
 const GUARD_WORDS = (g) => GUARD_NAME.test(g) || g === 'login check';
 
 function joinPath(...parts) {

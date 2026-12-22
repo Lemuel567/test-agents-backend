@@ -294,6 +294,13 @@ export default {
     fix: 'Install each one so that it is added to package.json.',
     example: 'npm install <name>',
   },
+  'borrowed-dependency': {
+    field: 'dependencies', severity: 'low',
+    title: 'The code uses packages that only came along with others',
+    why: 'They are there because another package needs them. When that package changes, the app stops with "Cannot find module".',
+    fix: 'Install each one so that it is added to package.json.',
+    example: 'npm install <name>',
+  },
   'unused-dependency': {
     field: 'dependencies', severity: 'info',
     title: 'Some packages on the list do not seem to be used',

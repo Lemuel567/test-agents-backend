@@ -2,7 +2,7 @@
 import { isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { readPhp } from './php-code.js';
 import { assignmentIn, createPhpApp, followPhp, passOn } from './php-input.js';
-import { brief, callsIn, CODE_WORD, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
+import { brief, callsIn, CODE_WORD, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
 
 const PASSWORD = /pass(word|wd|_word)?|pwd|passwort|motdepasse/i;
 const TIME_LIMIT = 60_000;
@@ -77,6 +77,10 @@ function checkFile(info, app, project, changed) {
       if (!from || checked(c.args[0] ?? '') || /realpath|str_starts_with|\.\.\//.test(whole)) continue;
       if (/^(curl_init|get_headers)$/.test(c.name)) hit('ssrf', line, 'likely', `${from} decides which address is opened`);
       else if (!/^\$_FILES/.test(from)) hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
+    }
+    for (const c of callsIn(bare, /^mail$/)) {
+      const from = c.args[3] && tools.inputsOf(c.args[3], 'mail').find((input) => !(/mail/i.test(input.from) && /FILTER_(?:VALIDATE|SANITIZE)_EMAIL/.test(whole)));
+      if (from && !checked(c.args[3])) hit('mail-header-injection', line, 'likely', `${named(from, file.path)} goes into the headers`);
     }
     if (/CURLOPT_URL\s*,/.test(bare)) {
       const from = taintOf(bare.slice(bare.indexOf('CURLOPT_URL') + 12), 'url');

@@ -1,4 +1,5 @@
 // Flaws in code that runs in the visitor's browser.
+import { HARMLESS_NAME } from '../secret-shapes.js';
 import { calleeName, getProp, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
 
 const LOGIN_NAME = /token|jwt|auth|session|access|refresh/i;
@@ -8,7 +9,7 @@ const PUBLIC_PREFIX = /^(VITE_|REACT_APP_|NEXT_PUBLIC_|EXPO_PUBLIC_|VUE_APP_|NUX
 
 const DATABASE = /^(mysql2?(\/promise)?|pg|mongoose|mongodb|sequelize|knex|sqlite3|better-sqlite3|typeorm|@prisma\/client|mssql|oracledb|cassandra-driver)$/;
 
-export function browserRules({ src, taint, hit, side, text }) {
+export function browserRules({ src, taint, hit, side, text, project }) {
   const { taintOf, isFixed, isChecked, pieces, findVariable, importOf } = taint;
 
   // Text that ends up as HTML: a visitor's value is worst, any other changing value still needs a look.
@@ -50,9 +51,11 @@ export function browserRules({ src, taint, hit, side, text }) {
     else hit('html-from-variable', node, 'likely', `${shorten(src.getText(changing[0]), 40)} is put into ${where}`);
   }
 
-  function checkStorage(name, node) {
-    if (PASSWORD_NAME.test(name)) hit('password-in-browser-storage', node, 'confirmed', `Saved as "${name}"`);
-    else if (LOGIN_NAME.test(name) && !/csrf|xsrf|author/i.test(name)) hit('token-in-browser-storage', node, 'confirmed', `Saved as "${name}"`);
+  // AsyncStorage is the storage of React Native: a file on the phone.
+  function checkStorage(name, node, isPhone, isPassword = PASSWORD_NAME.test(name)) {
+    const note = isPhone ? `Saved as "${name}". AsyncStorage is an ordinary file. Use expo-secure-store or react-native-keychain` : `Saved as "${name}"`;
+    if (isPassword) hit(isPhone ? 'phone-password-stored' : 'password-in-browser-storage', node, 'confirmed', note);
+    else if (LOGIN_NAME.test(name) && !/csrf|xsrf|author/i.test(name)) hit(isPhone ? 'phone-token-stored' : 'token-in-browser-storage', node, 'confirmed', note);
   }
 
   const isStorage = (node) => /^(localStorage|sessionStorage|AsyncStorage)$/.test(pathOf(node)?.at(-1) ?? '');
@@ -101,8 +104,8 @@ export function browserRules({ src, taint, hit, side, text }) {
       if (/^(setItem|setItemAsync)$/.test(name ?? '') && on && isStorage(on)) {
         const key = pieces(node.arguments[0]).map((p) => p.text ?? '').join('') || (pathOf(node.arguments[0])?.at(-1) ?? '');
         const value = node.arguments[1] ? src.getText(node.arguments[1]) : '';
-        if (PASSWORD_NAME.test(key) || (/\bpassword\b/i.test(value) && !/password[A-Z_]*(reset|changed|visible)/i.test(value))) hit('password-in-browser-storage', node, 'confirmed', `Saved as "${shorten(key, 30)}"`);
-        else checkStorage(key, node);
+        const isPassword = PASSWORD_NAME.test(key) || (/\bpassword\b/i.test(value) && !/password[A-Z_]*(reset|changed|visible)/i.test(value));
+        checkStorage(isPassword ? shorten(key, 30) : key, node, pathOf(on)?.at(-1) === 'AsyncStorage', isPassword);
       }
       if (name === 'set' && importOf(on ?? node.callee)?.module === 'js-cookie') {
         const key = staticString(node.arguments[0]) ?? '';
@@ -112,7 +115,7 @@ export function browserRules({ src, taint, hit, side, text }) {
       if (/^(fetch|get|post|put|patch|delete|request)$/.test(name ?? '') && (name === 'fetch' || path[0] === 'axios' || importOf(node.callee)?.module === 'axios')) {
         const address = pieces(node.arguments[0]).map((p) => p.text ?? '').join('');
         if (/[?&](password|passwd|pwd|pass)=/i.test(address)) hit('password-in-address', node, 'confirmed');
-        if (/^http:\/\/(?!localhost|127\.|0\.0\.0\.0|10\.|192\.168\.)[\w.-]+\.\w+/.test(address)) hit('site-mixed-content', node, 'likely', `${/^http:\/\/[^/]+/.exec(address)[0]} is not encrypted`);
+        if (!project.hasPackage('react-native') && /^http:\/\/(?!localhost|127\.|0\.0\.0\.0|10\.|192\.168\.)[\w.-]+\.\w+/.test(address)) hit('site-mixed-content', node, 'likely', `${/^http:\/\/[^/]+/.exec(address)[0]} is not encrypted`);
       }
     },
     'JSXAttribute'(node) {
@@ -124,7 +127,7 @@ export function browserRules({ src, taint, hit, side, text }) {
     'MemberExpression'(node) {
       const path = pathOf(node);
       const name = path?.join('.').startsWith('import.meta.env.') || path?.join('.').startsWith('process.env.') ? path.at(-1) : null;
-      if (name && PUBLIC_PREFIX.test(name) && PRIVATE_SETTING.test(name)) hit('secret-in-public-setting', node, 'confirmed', `${name} ends up in the page`);
+      if (name && PUBLIC_PREFIX.test(name) && PRIVATE_SETTING.test(name) && !HARMLESS_NAME.test(name)) hit('secret-in-public-setting', node, 'confirmed', `${name} ends up in the page`);
     },
     'MetaProperty'(node) {
       // import.meta.env.X: pathOf() stops at import.meta, so read the names from here.
@@ -132,7 +135,7 @@ export function browserRules({ src, taint, hit, side, text }) {
       const setting = env?.parent;
       if (env?.type !== 'MemberExpression' || propName(env) !== 'env' || setting?.type !== 'MemberExpression') return;
       const name = propName(setting);
-      if (name && PUBLIC_PREFIX.test(name) && PRIVATE_SETTING.test(name)) hit('secret-in-public-setting', setting, 'confirmed', `${name} ends up in the page`);
+      if (name && PUBLIC_PREFIX.test(name) && PRIVATE_SETTING.test(name) && !HARMLESS_NAME.test(name)) hit('secret-in-public-setting', setting, 'confirmed', `${name} ends up in the page`);
     },
   };
 

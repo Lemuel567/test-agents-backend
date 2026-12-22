@@ -9,9 +9,10 @@ const SAFE = {
   html: /^(htmlspecialchars|htmlentities|strip_tags|e|esc_html|esc_attr|esc_url|esc_textarea|wp_kses\w*|json_encode|urlencode|rawurlencode|h|nl2br_safe|sanitize_\w+|clean\w*|xss_clean)$/i,
   file: /^(basename|realpath|pathinfo|preg_replace)$/,
   shell: /^(escapeshellarg|escapeshellcmd)$/,
+  mail: /^(str_i?replace|preg_replace|urlencode|rawurlencode|mb_encode_mimeheader|sanitize_\w+)$/i,
 };
 // What a value can be used for. A value that is safe in a page may still do harm in a query.
-export const USES = ['sql', 'html', 'file', 'shell', 'code', 'url'];
+export const USES = ['sql', 'html', 'file', 'shell', 'mail', 'code', 'url'];
 const ASSIGNMENT = /^\s*(?:if\s*\(\s*|return\s+)?\$(\w+)(?:\[[^\]]*\])?\s*(\.?=)(?![=>])\s*([\s\S]+)$/;
 
 export function assignmentIn(s) {

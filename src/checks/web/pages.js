@@ -30,6 +30,9 @@ const RAW = [
   [/\.html$/, /\bth:utext\s*=\s*"([^"]+)"|\bng-bind-html\s*=\s*"([^"]+)"/g, 'unescaped text'],
 ];
 
+// Flutter adds these files, and the setting for small screens, when it builds the web version.
+const MADE_BY_FLUTTER = /(^|\/)(flutter|flutter_bootstrap|flutter_service_worker|main\.dart)\.js$/;
+
 export default {
   id: 'pages',
   surface: 'Web pages, templates and styles',
@@ -98,7 +101,7 @@ function findBrokenLinks(page, file, project, hit) {
     } catch {
       continue;
     }
-    if (!path || path === '/' || path === './') continue;
+    if (!path || path === '/' || path === './' || MADE_BY_FLUTTER.test(path)) continue;
     const isPage = el.tag === 'a';
     if (isPage && (usesRouter || (path.startsWith('/') && !/\.html?$/.test(path)))) continue;
     if (/^\/?(src|@vite|node_modules|build|dist)\//.test(path) && !isPage && !project.paths.has(path.replace(/^\//, ''))) {

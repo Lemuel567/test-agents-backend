@@ -16,7 +16,9 @@ export function checkSinks(l, taintOf, isChecked, env) {
 
   // Queries built from text.
   for (const s of l.strings ?? []) {
-    if (!SQL.test(s.value) || !SQL_CASE.test(s.value)) continue;
+    // text("name = '%s'") is a piece of a query in SQLAlchemy.
+    const isPiece = /(?<![\w.])text\(\s*$/.test(bare.slice(0, s.start)) && /\b\w+\s*(?:=|<|>|\blike\b|\bin\b)/i.test(s.value) && /\bfrom\s+sqlalchemy[\w.]*\s+import\b[^\n]*\btext\b/.test(file.text);
+    if (!isPiece && (!SQL.test(s.value) || !SQL_CASE.test(s.value))) continue;
     const after = bare.slice(s.end);
     const holes = s.isF ? [...s.value.matchAll(/\{([^{}]+)\}/g)].map((m) => ({ expression: m[1], before: s.value.slice(0, m.index) })) : [];
     const percent = /^\s*%\s*([\s\S]+)$/.exec(after);

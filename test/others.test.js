@@ -15,7 +15,6 @@ const CASES = [
   ['Go', 'tls-check-off', 'a.go', 'var t = &tls.Config{InsecureSkipVerify: true}', 'var t = &tls.Config{MinVersion: tls.VersionTLS12}'],
   ['Ruby', 'sql-injection', 'a.rb', 'def index\n  @u = User.where("name = \'#{params[:name]}\'")\nend', 'def index\n  @u = User.where("name = ?", params[:name])\nend'],
   ['Ruby', 'mass-assignment', 'a.rb', 'User.create(params[:user])', 'User.create(params.require(:user).permit(:name))'],
-  ['Dart', 'password-in-browser-storage', 'a.dart', "prefs.setString('password', p);", "prefs.setString('theme', p);"],
   ['Kotlin', 'sql-injection', 'a.kt', 'fun a(@RequestParam name: String) { db.query("SELECT * FROM t WHERE name = \'$name\'") }', 'fun a(@RequestParam name: String) { db.query("SELECT * FROM t WHERE name = ?", name) }'],
 ];
 

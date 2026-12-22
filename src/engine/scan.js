@@ -24,7 +24,8 @@ export async function runChecks(list, subject, context, { onProgress = async () 
   let done = 0;
   for (const { check, step, share } of list) {
     const at = (part) => Math.round(from + ((done + share * part) / total) * (to - from));
-    const run = { id: check.id, surface: check.surface, fields: check.fields, isEssential: Boolean(check.isEssential), status: 'checked', why: null };
+    const fields = typeof check.fields === 'function' ? check.fields(subject) : check.fields;
+    const run = { id: check.id, surface: check.surface, fields, isEssential: Boolean(check.isEssential), status: 'checked', why: null };
     runs.push(run);
     let applies = false;
     try {

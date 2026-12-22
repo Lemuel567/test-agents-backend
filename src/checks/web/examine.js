@@ -133,7 +133,7 @@ function examineHead({ elements, text }, hit, { isLive, isSpa, hasIconFile }) {
   if (html && !html.attrs.lang?.trim() && !has(html, 'lang')) hit('no-page-language', html, 'confirmed');
   const viewport = meta('viewport');
   if (!viewport) {
-    if (!isPartial) hit('no-viewport', top, 'confirmed');
+    if (!isPartial && !/flutter_bootstrap\.js|main\.dart\.js|_flutter\.loader/.test(text)) hit('no-viewport', top, 'confirmed'); // Flutter adds it by itself.
   } else {
     const content = viewport.attrs.content ?? '';
     const max = /maximum-scale\s*=\s*([\d.]+)/i.exec(content)?.[1];

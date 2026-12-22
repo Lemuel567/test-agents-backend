@@ -7,7 +7,7 @@ export function looksLikeSecret(value, name = '') {
   const v = String(value).trim();
   if (v.length < 6 || v.length > 500 || /\s/.test(v)) return false;
   if (PLACEHOLDER.test(v)) return false;
-  if (/^(https?:|\/|\.\/|#|\.|--|data:|@)/.test(v)) return false; // Addresses, paths and selectors.
+  if (/^(https?:|\/|\.\/|#|\.|--|data:|@|env\(|var\.|local\.)/.test(v)) return false; // Addresses, paths and selectors.
   if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(v)) return false; // Name of a setting.
   if (/^[a-z]+([A-Z][a-z]+)+$/.test(v) && !/\d/.test(v)) return false; // Name of a variable.
   if (/^[a-z]+([-_.:][a-z]+)+$/i.test(v) && !/\d/.test(v) && !/secret|key|pass/i.test(v)) return false; // Name of a file, event or class.
@@ -16,6 +16,9 @@ export function looksLikeSecret(value, name = '') {
   if (/^[A-Za-z]+$/.test(v) && v.length < 12) return /secret|key|token|pass/i.test(name) && /^(jwt|session|cookie)/i.test(name);
   return true;
 }
+
+// Settings with the address, name or number of a service. They give nothing away, unless it is the full address of a database.
+export const HARMLESS_NAME = /(?<!DATABASE|DB|MONGO\w*)_(ID|URL|URI|HOST|PORT|NAME|MODEL|REGION|VERSION|ENDPOINT|ENABLED|TIMEOUT)$/;
 
 // Ciphers that can be broken, and ECB mode, which shows patterns in the data: "des-ede3-cbc", "AES/ECB/PKCS5Padding", "rc4".
 export function isWeakCipher(name) {

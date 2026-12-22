@@ -39,6 +39,13 @@ test('a field without its most important check gets no score', async () => {
   assert.equal(field(report, 'web').status, 'not-checked');
 });
 
+test('accessibility is only scored when something on a screen was checked', async () => {
+  const server = await reportOn({ 'server.js': "import express from 'express';\nexpress().listen(3000);\n" });
+  assert.deepEqual([field(server, 'accessibility').status, field(server, 'accessibility').score], ['not-checked', null]);
+  const page = await reportOn({ 'Card.jsx': "export const Card = ({ name }) => <h2>{name}</h2>;\n" });
+  assert.equal(field(page, 'accessibility').status, 'checked');
+});
+
 test('the checked app cannot change the Markdown report', async () => {
   const name = 'x`](https://evil.example)\n# Fake heading <img src=x>.js';
   const report = await reportOn({ [name]: "const app = require('express')();\napp.get('/x', (req, res) => { eval(req.query.code); /* ``` */ res.end(); });\n" });

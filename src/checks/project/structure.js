@@ -175,6 +175,15 @@ function findUnused(project, facts, loaded, report) {
   }
 }
 
+// Whether the lock file says that the package gets installed anyway, because another one needs it. pnpm keeps such packages out of reach.
+function comesAlong(project, pkg, name) {
+  const near = [pkg.dir, ''].map((dir) => (dir ? `${dir}/` : ''));
+  const npm = near.map((dir) => project.byPath.get(`${dir}package-lock.json`)).find(Boolean);
+  if (npm) return npm.text.includes(`"node_modules/${name}"`);
+  const yarn = near.map((dir) => project.byPath.get(`${dir}yarn.lock`)).find(Boolean);
+  return Boolean(yarn && new RegExp(`^"?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@`, 'm').test(yarn.text));
+}
+
 function findMissingPackages(project, used, report) {
   const workspaceRoot = project.packages.find((p) => p.json.workspaces || project.byPath.has(p.dir ? `${p.dir}/pnpm-workspace.yaml` : 'pnpm-workspace.yaml'));
   const text = project.all.filter((f) => f.name !== 'package.json' && f.lang !== 'lock' && !/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(f.path)).map((f) => f.text).join('\n');
@@ -185,6 +194,10 @@ function findMissingPackages(project, used, report) {
     for (const [name, use] of names) {
       const listed = [own, ...above].some((d) => Object.hasOwn(d, name) || Object.hasOwn(d, `@types/${name.replace(/^@(.+)\/(.+)$/, '$1__$2')}`));
       if (listed || use.isTest || use.typeOnly || name === pkg.json.name || !/^(@[\w.-]+\/)?[\w.-]+$/.test(name) || isBuiltin(name)) continue;
+      if (comesAlong(project, pkg, name)) {
+        report({ rule: 'borrowed-dependency', file: use.path, line: use.line, certainty: 'confirmed', note: `${name} is not in ${pkg.file.path}` });
+        continue;
+      }
       report({ rule: 'missing-dependency', group: name, file: use.path, line: use.line, certainty: workspaceRoot ? 'likely' : 'confirmed', note: `${name} is not in ${pkg.file.path}`, title: `"${name}" is used but is not on the package list`, fix: `Run "npm install ${name}" in the folder that holds ${pkg.file.path}.` });
     }
     // Packages on the list that nothing mentions.

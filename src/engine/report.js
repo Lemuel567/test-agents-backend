@@ -149,6 +149,7 @@ const FRAMEWORKS = [
   ['next', 'Next.js'], ['nuxt', 'Nuxt'], ['@nestjs/core', 'NestJS'], ['express', 'Express'], ['fastify', 'Fastify'], ['koa', 'Koa'], ['hono', 'Hono'], ['react-native', 'React Native'], ['expo', 'Expo'],
   ['react', 'React'], ['vue', 'Vue'], ['svelte', 'Svelte'], ['@angular/core', 'Angular'], ['astro', 'Astro'], ['electron', 'Electron'], ['tailwindcss', 'Tailwind CSS'], ['bootstrap', 'Bootstrap'], ['jquery', 'jQuery'],
   ['mongoose', 'MongoDB'], ['mongodb', 'MongoDB'], ['@prisma/client', 'Prisma'], ['sequelize', 'Sequelize'], ['pg', 'PostgreSQL'], ['mysql2', 'MySQL'], ['mysql', 'MySQL'], ['@supabase/supabase-js', 'Supabase'], ['firebase', 'Firebase'], ['socket.io', 'Socket.IO'], ['graphql', 'GraphQL'], ['stripe', 'Stripe'],
+  ['openai', 'OpenAI'], ['@anthropic-ai/sdk', 'Claude API'], ['@google/generative-ai', 'Gemini API'], ['@google/genai', 'Gemini API'], ['ai', 'AI SDK'], ['langchain', 'LangChain'], ['@langchain/core', 'LangChain'],
 ];
 
 function frameworksOf(project) {
@@ -164,5 +165,9 @@ function frameworksOf(project) {
   add(/Microsoft\.AspNetCore/, 'ASP.NET Core');
   if (project.all.some((f) => /ActionController|Rails\.application/.test(f.lang === 'ruby' ? f.text : ''))) found.push('Rails');
   if (project.all.some((f) => f.name === 'pubspec.yaml' && /flutter:/.test(f.text))) found.push('Flutter');
+  if (project.all.some((f) => f.name === 'AndroidManifest.xml')) found.push('Android');
+  if (project.all.some((f) => /(^|[/-])Info\.plist$/.test(f.path) && /LSRequiresIPhoneOS|UILaunch/.test(f.text))) found.push('iPhone');
+  add(/^\s*(from|import)\s+(openai|anthropic|langchain\w*|llama_index|transformers|google\.generativeai)\b/m, 'AI model');
+  if (project.all.some((f) => f.lang === 'terraform')) found.push('Terraform');
   return [...new Set(found)];
 }

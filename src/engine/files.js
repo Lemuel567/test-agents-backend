@@ -88,7 +88,7 @@ export const LOCK_FILES = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.
 
 const INSTALLED = new Set(['node_modules', 'bower_components', 'jspm_packages', 'site-packages', 'pods', '.gradle', '.m2', '.bundle', '.yarn', '.pnpm-store', 'vendor', 'third_party']);
 const TOOL_FOLDERS = new Set(['.git', '.svn', '.hg', '.idea', '.vs', '__macosx']);
-const OUTPUT = new Set(['.next', '.nuxt', '.output', '.svelte-kit', '.angular', '.turbo', '.cache', '.parcel-cache', '.vercel', '.netlify', '.serverless', '.expo', '.dart_tool', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.nyc_output', 'coverage', 'htmlcov', 'storybook-static', 'deriveddata']);
+const OUTPUT = new Set(['.next', '.nuxt', '.output', '.svelte-kit', '.angular', '.turbo', '.cache', '.parcel-cache', '.vercel', '.netlify', '.serverless', '.expo', '.dart_tool', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.nyc_output', 'coverage', 'htmlcov', 'storybook-static', 'deriveddata', '.cxx', '.externalnativebuild', 'xcuserdata']);
 // These names are only build output when they sit next to a file that produces them.
 const OUTPUT_NEXT_TO = {
   dist: /^(package\.json|setup\.py|pyproject\.toml|angular\.json)$/,

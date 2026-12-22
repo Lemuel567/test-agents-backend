@@ -4,6 +4,7 @@ import tsParser from '@typescript-eslint/parser';
 import a11y from 'eslint-plugin-jsx-a11y';
 import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
+import { answersGraphql, numberArguments } from '../project/graphql.js';
 import { browserRules } from './browser.js';
 import { bugRules, labelRules, reactRules } from './bugs.js';
 import { commonRules } from './common.js';
@@ -23,7 +24,7 @@ const LINK_TIME_LIMIT = 60_000;
 const SCHEMA_PACKAGES = ['joi', '@hapi/joi', 'celebrate', 'zod', 'yup', 'ajv', 'express-validator', 'class-validator', 'superstruct', 'valibot', '@sinclair/typebox', 'fastify', 'express-openapi-validator'];
 const KNOWN_GLOBALS = new Set(['browser', 'node', 'nodeBuiltin', 'es2025', 'es2026', 'worker', 'serviceworker', 'jest', 'mocha', 'jasmine', 'vitest', 'jquery', 'webextensions', 'amd', 'commonjs', 'greasemonkey', 'devtools', 'vue', 'bunBuiltin', 'denoBuiltin', 'chai', 'embertest', 'protractor', 'mongo', 'audioWorklet']
   .flatMap((env) => Object.keys(globals[env] ?? {}))
-  .concat('google', 'gtag', 'dataLayer', 'ga', 'fbq', 'FB', 'gapi', 'grecaptcha', 'hcaptcha', 'turnstile', 'Stripe', 'PaystackPop', 'FlutterwaveCheckout', 'paypal', 'Razorpay', 'cy', 'Cypress', 'React', 'ReactDOM', 'Vue', 'axios', '_', 'moment', 'dayjs', 'bootstrap', 'Swal', 'Chart', 'L', 'firebase', 'gsap', 'ScrollTrigger', 'THREE', 'd3', 'io', 'Swiper', 'AOS', 'Popper', 'hljs', 'Prism', 'marked', 'DOMPurify', 'mapboxgl', 'emailjs', 'particlesJS', 'Typed', 'Splide', 'anime', 'p5', 'tf', 'cv', 'faceapi', '__DEV__', '__APP_VERSION__', 'define', 'chrome', 'browser', 'Deno', 'Bun', 'importScripts', 'workbox', 'SpreadsheetApp', 'DriveApp', 'Logger', 'Utilities', 'UrlFetchApp', 'wx', 'uni', 'getApp', 'Page', 'App', 'Component'));
+  .concat('google', 'gtag', 'dataLayer', 'ga', 'fbq', 'FB', 'gapi', 'grecaptcha', 'hcaptcha', 'turnstile', 'Stripe', 'PaystackPop', 'FlutterwaveCheckout', 'paypal', 'Razorpay', 'cy', 'Cypress', 'React', 'ReactDOM', 'Vue', 'axios', '_', 'moment', 'dayjs', 'bootstrap', 'Swal', 'Chart', 'L', 'firebase', 'gsap', 'ScrollTrigger', 'THREE', 'd3', 'io', 'Swiper', 'AOS', 'Popper', 'hljs', 'Prism', 'marked', 'DOMPurify', 'mapboxgl', 'emailjs', 'particlesJS', 'Typed', 'Splide', 'anime', 'p5', 'tf', 'cv', 'faceapi', '__DEV__', '__APP_VERSION__', 'define', 'chrome', 'browser', 'Deno', 'Bun', 'importScripts', 'workbox', 'SpreadsheetApp', 'DriveApp', 'Logger', 'Utilities', 'UrlFetchApp', 'wx', 'uni', 'getApp', 'Page', 'App', 'Component', 'Java', 'ObjC', 'Interceptor'));
 
 // ESLint calls are synchronous, so the file being read can be shared this way.
 let current = null;
@@ -45,7 +46,7 @@ const plugin = {
       meta: { type: 'problem', schema: [] },
       create({ sourceCode }) {
         const { file, project, side, hit, facts, asyncExports } = current;
-        const taint = createTaint(sourceCode, { side, path: file.path, hasSchemas: current.hasSchemas, ...current.links?.of(file.path) });
+        const taint = createTaint(sourceCode, { side, path: file.path, hasSchemas: current.hasSchemas, graphql: current.graphql, ...current.links?.of(file.path) });
         const env = { src: sourceCode, taint, hit, file, project, side, facts, asyncExports, text: sourceCode.text };
         const parts = [factRules(env), {
           'Program:exit'(program) {
@@ -127,10 +128,13 @@ function usesUnknownScripts(project) {
     && [...f.text.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].some(([, src]) => /^(https?:)?\/\//.test(src) || !known.has(src.split(/[?#]/)[0].split('/').at(-1))));
 }
 
+const drawsPages = (project) => project.hasPackage('react', 'preact') || project.files.some((f) => /\.[jt]sx$/.test(f.path));
+
 export default {
   id: 'code-js',
   surface: 'JavaScript and TypeScript code',
-  fields: ['security', 'privacy', 'reliability', 'performance', 'accessibility', 'quality'],
+  // Accessibility is only looked at in elements that are written in the code, as React does.
+  fields: (project) => ['security', 'privacy', 'reliability', 'performance', 'quality', ...(drawsPages(project) ? ['accessibility'] : [])],
   notApplicable: 'The app has no JavaScript or TypeScript code.',
   applies: (project) => project.files.some((f) => scriptsIn(f, { quick: true })),
 
@@ -155,6 +159,7 @@ export default {
     };
 
     const hasSchemas = project.hasPackage(...SCHEMA_PACKAGES);
+    const graphql = answersGraphql(project) ? { numbers: numberArguments(project) } : null;
     const results = new Map();
     let links = null;
     const check = (file) => {
@@ -170,7 +175,7 @@ export default {
         for (const attempt of attempts(file, script)) {
           hits.length = 0;
           Object.assign(fileFacts, noFacts());
-          current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
+          current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, graphql, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
           const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
           messages = linter.verify(script.code, config({ ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart) }), { filename: name, allowInlineConfig: false });
           const fatal = messages.find((m) => m.fatal);

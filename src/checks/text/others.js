@@ -32,7 +32,6 @@ const PATTERNS = [
   [JVM, /@CrossOrigin\s*(?:$|\(\s*(?:origins\s*=\s*)?"\*")|allowedOrigins\(\s*"\*"|addAllowedOrigin\(\s*"\*"/m, 'cors-any-site', 'confirmed'],
   [JVM, /allowedOriginPatterns\(\s*"\*"\s*\)[\s\S]{0,120}allowCredentials\(\s*true/, 'cors-any-site-login', 'confirmed'],
   [JVM, /setHostnameVerifier\([^)]*->\s*true|ALLOW_ALL_HOSTNAME_VERIFIER|NoopHostnameVerifier|checkServerTrusted\([^)]*\)[^{;]*\{\s*\}/, 'tls-check-off', 'confirmed'],
-  [JVM, /setJavaScriptEnabled\(\s*true[\s\S]{0,400}addJavascriptInterface/, 'message-any-origin', 'potential', 'Web pages shown in the app can call its code'],
   [['java'], /\b\w+(?:\.\w+\(\))?\s*(?:==|!=)\s*"[^"]*"|"[^"]+"\s*(?:==|!=)\s*\w+/, 'broken-logic', 'confirmed', 'In Java, == checks for the same object. Compare text with equals()'],
   [[...JVM, 'csharp', 'dart', 'swift'], /catch\s*(?:\([^)]*\)|\w+)?\s*\{\s*\}/, 'swallowed-error', 'confirmed'],
   [['csharp'], /\b(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter)\b\s*\(/, 'unsafe-deserialization', 'likely', 'This reader can run code hidden in the data'],
@@ -58,12 +57,7 @@ const PATTERNS = [
   [['ruby'], /verify_mode\s*=\s*OpenSSL::SSL::VERIFY_NONE/, 'tls-check-off', 'confirmed'],
   [['ruby'], /\brescue\s*(?:=>\s*\w+)?\s*\n\s*(?:nil\s*\n\s*)?end/, 'swallowed-error', 'confirmed'],
   [['dart'], /badCertificateCallback\s*=\s*\([^)]*\)\s*(?:=>\s*true|\{\s*return\s+true)/, 'tls-check-off', 'confirmed'],
-  [['dart'], /prefs?\w*\.setString\(\s*['"][^'"]*passw/i, 'password-in-browser-storage', 'confirmed', 'SharedPreferences is not protected. Use flutter_secure_storage'],
-  [['dart'], /prefs?\w*\.setString\(\s*['"][^'"]*(?:token|jwt)/i, 'token-in-browser-storage', 'confirmed', 'SharedPreferences is not protected. Use flutter_secure_storage'],
-  [['swift'], /UserDefaults\.standard\.set\([^)]*passw/i, 'password-in-browser-storage', 'confirmed', 'UserDefaults is not protected. Use the Keychain'],
-  [['swift'], /UserDefaults\.standard\.set\([^)]*token/i, 'token-in-browser-storage', 'confirmed', 'UserDefaults is not protected. Use the Keychain'],
   [['swift'], /\btry!\s/, 'will-crash', 'potential', 'try! stops the app when something goes wrong'],
-  [['dart', 'swift', 'kotlin', 'java'], /["']http:\/\/(?!localhost|127\.|10\.|192\.168\.|schemas|www\.w3|xmlns|java\.sun|apache\.org|maven|xml\.|example\.)[\w.-]+\.\w{2,}[^"']*["']/, 'site-mixed-content', 'potential', 'This address is not encrypted'],
   [['dart', 'swift', 'kotlin', 'java'], /["']https?:\/\/(?:localhost|10\.0\.2\.2|127\.0\.0\.1)[:/][^"']*["']/, 'hardcoded-localhost', 'potential', 'This address only works on your own computer'],
 ];
 
@@ -117,7 +111,7 @@ function checkFile(file, project, report) {
 
   const strings = file.lang === 'ruby' || file.lang === 'dart' ? /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'/g : /"""[\s\S]*?"""|\$?@?"(?:\\.|[^"\\\n])*"|`[^`]*`/g;
   for (const m of code.matchAll(strings)) {
-    const text = m[0].replace(/^\$?@?["'`]+|["'`]+$/g, '');
+    const text = m[0].replace(/^\$?@?("""|["'`])([\s\S]*)\1$/, '$2');
     if (!SQL.test(text) || !SQL_CASE.test(text)) continue;
     const after = code.slice(m.index + m[0].length, m.index + m[0].length + 200);
     const holes = [];

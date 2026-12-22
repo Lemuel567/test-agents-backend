@@ -54,6 +54,14 @@ test('packages that are used but not listed are found', async () => {
   assert.deepEqual(found, ['missing-dependency src/index.js:2']);
 });
 
+test('a package that only came along with another one is a small risk', async () => {
+  const files = { 'src/index.js': "import express from 'express';\nimport qs from 'qs';\nexpress().use(qs);\n" };
+  const lock = JSON.stringify({ packages: { 'node_modules/express': {}, 'node_modules/qs': {} } });
+  assert.deepEqual(await check({ ...files, 'package-lock.json': lock }, { pkg }), ['borrowed-dependency src/index.js:2']);
+  assert.deepEqual(await check({ ...files, 'yarn.lock': '"qs@npm:^6.0.0":\n  version: 6.0.0\n' }, { pkg }), ['borrowed-dependency src/index.js:2']);
+  assert.deepEqual(await check({ ...files, 'pnpm-lock.yaml': 'packages:\n  qs@6.0.0: {}\n' }, { pkg }), ['missing-dependency src/index.js:2']);
+});
+
 test('packages that nothing uses are found, tools are not', async () => {
   const found = await check({ 'src/index.js': "import express from 'express';\nexpress();\n" }, { pkg: { dependencies: { express: '^4', 'left-pad': '^1', '@types/node': '^20', tailwindcss: '^3' } } });
   assert.deepEqual(found, ['unused-dependency package.json:4']);

@@ -44,6 +44,12 @@ test('missing parts of the head', async () => {
   assert.deepEqual(rulesOf(await run({ 'index.html': page('', '<meta name="robots" content="noindex">').replace('initial-scale=1', 'initial-scale=1, maximum-scale=1') })), ['hidden-from-search', 'zoom-disabled']);
 });
 
+test('files that Flutter makes when it builds are not missing', async () => {
+  const page = (script) => `<!DOCTYPE html><html lang="en"><head><title>Shop</title></head><body><script src="${script}" async></script></body></html>`;
+  assert.deepEqual(rulesOf(await run({ 'web/index.html': page('flutter_bootstrap.js') })).filter((r) => /viewport|import/.test(r)), []);
+  assert.deepEqual(rulesOf(await run({ 'web/index.html': page('shop.js') })).filter((r) => /viewport|import/.test(r)), ['broken-import', 'no-viewport']);
+});
+
 test('template code does not hide or cause problems', async () => {
   assert.deepEqual(await run({ 'a.ejs': '<% if (user) { %>\n<img src="<%= user.photo %>" alt="<%= user.name %>">\n<button><%= label %></button>\n<%- include("footer") %>\n<% } %>' }), []);
   assert.deepEqual((await run({ 'a.ejs': '<p><%- comment.text %></p>\n<img src="<%= x %>">' })).map((h) => `${h.rule}:${h.line}`), ['html-from-variable:1', 'image-no-alt:2']);
