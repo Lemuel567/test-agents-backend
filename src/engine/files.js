@@ -1,0 +1,147 @@
+// What each file in an app is: its language, whether it is a test, and which folders hold code nobody here wrote.
+const LANGUAGES = {
+  javascript: 'js jsx mjs cjs',
+  typescript: 'ts tsx mts cts',
+  vue: 'vue',
+  svelte: 'svelte',
+  astro: 'astro',
+  html: 'html htm xhtml',
+  template: 'ejs hbs handlebars mustache pug jade njk twig jinja jinja2 j2 erb cshtml jsp liquid',
+  php: 'php phtml php5',
+  python: 'py pyw',
+  ruby: 'rb rake',
+  java: 'java',
+  kotlin: 'kt kts',
+  go: 'go',
+  rust: 'rs',
+  csharp: 'cs',
+  swift: 'swift',
+  dart: 'dart',
+  c: 'c h cc cpp cxx hpp',
+  scala: 'scala',
+  css: 'css scss sass less styl',
+  sql: 'sql',
+  shell: 'sh bash zsh ps1 bat cmd',
+  json: 'json jsonc json5 webmanifest',
+  yaml: 'yml yaml',
+  config: 'toml ini cfg conf config properties env editorconfig npmrc',
+  xml: 'xml csproj fsproj vbproj props targets gradle plist',
+  schema: 'prisma graphql gql proto',
+  terraform: 'tf tfvars',
+  docs: 'md mdx markdown rst txt adoc',
+  keys: 'pem key crt cer p12 pfx jks keystore ppk',
+  lock: 'lock lockb',
+};
+const BY_EXT = new Map(Object.entries(LANGUAGES).flatMap(([lang, exts]) => exts.split(' ').map((e) => [e, lang])));
+
+export const LANGUAGE_NAMES = {
+  javascript: 'JavaScript', typescript: 'TypeScript', vue: 'Vue', svelte: 'Svelte', astro: 'Astro', html: 'HTML',
+  template: 'Templates', php: 'PHP', python: 'Python', ruby: 'Ruby', java: 'Java', kotlin: 'Kotlin', go: 'Go',
+  rust: 'Rust', csharp: 'C#', swift: 'Swift', dart: 'Dart', c: 'C/C++', scala: 'Scala', css: 'CSS', sql: 'SQL',
+  shell: 'Shell scripts',
+};
+// Languages that count as program code when sizes and tests are compared.
+export const CODE_LANGUAGES = new Set([
+  'javascript', 'typescript', 'vue', 'svelte', 'astro', 'php', 'python', 'ruby', 'java', 'kotlin', 'go', 'rust',
+  'csharp', 'swift', 'dart', 'c', 'scala',
+]);
+
+const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|tiff?|ico|svg|heic)$/i;
+const MEDIA = /\.(mp4|webm|mov|avi|mkv|mp3|wav|ogg|flac|m4a)$/i;
+const OTHER_BINARY = /\.(woff2?|ttf|otf|eot|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|war|class|exe|dll|so|dylib|o|a|pyc|pyo|wasm|sqlite3?|db|mdb|psd|ai|sketch|fig|docx?|xlsx?|pptx?|bin|dat|iso|apk|aab|ipa)$/i;
+
+export function languageOf(path) {
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  if (/^(dockerfile|containerfile)(\.|$)|\.dockerfile$/.test(name)) return 'docker';
+  if (/^\.env(\.|$)|\.env$/.test(name)) return 'env';
+  if (/^(gemfile|rakefile)$/.test(name)) return 'ruby';
+  if (/^(pipfile|procfile|makefile|\.htaccess|\.gitignore|\.dockerignore|\.npmrc|\.babelrc|\.eslintrc|\.prettierrc|go\.mod|go\.sum)$/.test(name)) return 'config';
+  if (/^(license|licence|copying|readme|changelog|authors|notice)(\.|$)/.test(name) && !/\.(js|ts|py|php)$/.test(name)) return 'docs';
+  const dot = name.lastIndexOf('.');
+  return (dot >= 0 && BY_EXT.get(name.slice(dot + 1))) || 'other';
+}
+
+export function assetKind(path) {
+  if (IMAGE.test(path) && !/\.svg$/i.test(path)) return 'image';
+  if (MEDIA.test(path)) return 'media';
+  if (OTHER_BINARY.test(path)) return 'binary';
+  return null;
+}
+
+export function isTestPath(path) {
+  return /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright|__mocks__|mocks?|__fixtures__|fixtures|testdata|testing|test-utils|\.storybook)\//i.test(path)
+    || /(^|\/)(test_[^/]+\.py|conftest\.py)$/i.test(path)
+    || /[._-](test|spec|cy|e2e|stories|mock)\.[a-z]+$/i.test(path)
+    || /(Test|Tests|Spec|IT)\.(java|kt|cs|php|scala|swift)$/.test(path);
+}
+
+export function isExamplePath(path) {
+  return /(^|\/)(examples?|samples?|demos?|docs?|documentation|templates?-?examples?)\//i.test(path);
+}
+
+export const LOCK_FILES = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|composer\.lock|poetry\.lock|pipfile\.lock|uv\.lock|pdm\.lock|gemfile\.lock|cargo\.lock|go\.sum|packages\.lock\.json|pubspec\.lock|podfile\.lock|gradle\.lockfile|mix\.lock|flake\.lock|deno\.lock)$/i;
+
+const INSTALLED = new Set(['node_modules', 'bower_components', 'jspm_packages', 'site-packages', 'pods', '.gradle', '.m2', '.bundle', '.yarn', '.pnpm-store', 'vendor', 'third_party']);
+const TOOL_FOLDERS = new Set(['.git', '.svn', '.hg', '.idea', '.vs', '__macosx']);
+const OUTPUT = new Set(['.next', '.nuxt', '.output', '.svelte-kit', '.angular', '.turbo', '.cache', '.parcel-cache', '.vercel', '.netlify', '.serverless', '.expo', '.dart_tool', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.nyc_output', 'coverage', 'htmlcov', 'storybook-static', 'deriveddata']);
+// These names are only build output when they sit next to a file that produces them.
+const OUTPUT_NEXT_TO = {
+  dist: /^(package\.json|setup\.py|pyproject\.toml|angular\.json)$/,
+  build: /^(package\.json|setup\.py|pyproject\.toml|build\.gradle(\.kts)?|cmakelists\.txt|pubspec\.yaml)$/,
+  out: /^(package\.json|next\.config\.\w+)$/,
+  target: /^(pom\.xml|cargo\.toml|build\.sbt)$/,
+  bin: /\.(cs|fs|vb)proj$/,
+  obj: /\.(cs|fs|vb)proj$/,
+};
+
+// Decides which folders to leave out, from the list of all paths.
+export function foldersToSkip(paths) {
+  const siblings = new Map();
+  const venvs = new Set();
+  for (const p of paths) {
+    const cut = p.lastIndexOf('/');
+    const dir = cut < 0 ? '' : p.slice(0, cut);
+    const name = p.slice(cut + 1).toLowerCase();
+    if (name === 'pyvenv.cfg') venvs.add(dir);
+    if (!siblings.has(dir)) siblings.set(dir, []);
+    siblings.get(dir).push(name);
+  }
+  const cache = new Map();
+  const classify = (dir) => {
+    if (cache.has(dir)) return cache.get(dir);
+    const cut = dir.lastIndexOf('/');
+    const parent = cut < 0 ? '' : dir.slice(0, cut);
+    const above = dir === '' ? null : parent === '' ? null : classify(parent);
+    const name = dir.slice(cut + 1).toLowerCase();
+    let result = above;
+    if (!above && dir) {
+      if (TOOL_FOLDERS.has(name)) result = { dir, kind: 'tool' };
+      else if (INSTALLED.has(name) || venvs.has(dir)) result = { dir, kind: 'installed' };
+      else if (OUTPUT.has(name)) result = { dir, kind: 'output' };
+      else if (OUTPUT_NEXT_TO[name] && (siblings.get(parent) ?? []).some((s) => OUTPUT_NEXT_TO[name].test(s))) result = { dir, kind: 'output' };
+    }
+    cache.set(dir, result);
+    return result;
+  };
+  return (path) => {
+    const cut = path.lastIndexOf('/');
+    return cut < 0 ? null : classify(path.slice(0, cut));
+  };
+}
+
+const LIBRARY_NAME = /(^|\/)(jquery|bootstrap|popper|angular|vue|react|react-dom|lodash|underscore|backbone|moment|dayjs|d3|chart|three|leaflet|swiper|slick|owl[.-]?carousel|aos|gsap|tweenmax|select2|datatables?|sweetalert2?|toastr|modernizr|normalize|reset|font-?awesome|all|animate|materialize|bulma|foundation|semantic|codemirror|tinymce|ckeditor|quill|highlight|prism|socket\.io|axios|handlebars|knockout|require|zepto|hammer|isotope|masonry|lightbox|magnific-popup|wow|typed|particles|parallax|waypoints|counterup|html5shiv|respond|fullcalendar|flatpickr|pikaday|cropper|dropzone|plyr|video)([.-][\w.-]*)?\.(js|css)$/i;
+
+// Says why a file is not somebody's own work, or null when it is.
+export function notHandWritten(path, text) {
+  if (/[.-]min\.(js|css|mjs)$/i.test(path) || /\.(bundle|chunk)\.(js|css)$/i.test(path) || /\.map$/i.test(path)) return 'compressed file';
+  if (!/\.(js|mjs|cjs|css|ts|jsx|tsx|py|php|java|go|cs|rb|kt|dart)$/i.test(path)) return null;
+  const head = text.slice(0, 1500);
+  if (/@generated|auto-?generated|do not (?:edit|modify)|generated by (?!hand)/i.test(head) && !/create[- ]react[- ]app|bootstrapped/i.test(head)) return 'generated file';
+  if (LIBRARY_NAME.test(path) && (text.length > 30000 || /@license|\(c\)|copyright|licensed under|^\s*\/\*!/i.test(head))) return 'copy of a library';
+  if (/\.(js|mjs|cjs|css)$/i.test(path) && text.length > 4000) {
+    let newlines = 0;
+    for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) newlines++;
+    if (text.length / (newlines + 1) > 350) return 'compressed file';
+  }
+  return null;
+}

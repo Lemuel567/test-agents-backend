@@ -1,0 +1,410 @@
+// Follows values through one file: which variables hold something a visitor can choose, and which text never changes.
+import { calleeName, enclosingFunction, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap } from './ast.js';
+
+const REQUEST = /^_?(req|request)$/;
+const REQUEST_TYPE = /^(Request|NextRequest|FastifyRequest|NextApiRequest|IncomingMessage|HttpRequest|ExpressRequest|AuthRequest|AuthenticatedRequest|RequestWithUser)$/;
+const PARTS = { body: 'body', rawBody: 'body', query: 'query', params: 'params', cookies: 'cookie', signedCookies: null, headers: 'header', url: 'url', originalUrl: 'url', nextUrl: 'url', path: 'url', hostname: 'header' };
+const LAMBDA = { body: 'body', queryStringParameters: 'query', multiValueQueryStringParameters: 'query', pathParameters: 'params', headers: 'header', rawQueryString: 'query', rawPath: 'url' };
+const NEST = { Body: 'body', Query: 'query', Param: 'params', Headers: 'header' };
+const READERS = { json: 'body', formData: 'body', text: 'body', get: 'header', header: 'header', param: 'params', query: 'query', queries: 'query', parseBody: 'body' };
+
+const TO_SAFE = /^(Number|parseInt|parseFloat|BigInt|Boolean|Symbol|isNaN|isFinite|ObjectId|hash|hashSync|compare|compareSync|verify|sign|randomUUID|randomBytes|createHash|digest|includes|startsWith|endsWith|indexOf|lastIndexOf|test|has|every|some|localeCompare|getTime|charCodeAt|codePointAt|toFixed)$/;
+const CLEANERS = /escape|saniti[sz]e|purify|encodeuri|htmlentities|stripTags|validator|slugify|^xss$|^esc$|^clean|^h$|nl2br/i;
+const VALIDATORS = /^(parse|parseAsync|safeParse|safeParseAsync|validate|validateAsync|validateSync|cast|validated|valid|matchedData|pick|create|assert|is|decode)$/;
+const PASS_THROUGH = /^(decodeURIComponent|decodeURI|unescape|atob|String|entries|values|keys|from|fromEntries|assign|join|resolve|normalize|format|concat|stringify|structuredClone|cloneDeep|merge|extend|all)$/;
+const LISTS = /^(map|forEach|filter|flatMap|find|findIndex|some|every|sort)$/;
+
+export function createTaint(sourceCode, { side, path = '' }) {
+  const cache = new Map();
+  const active = new Set();
+  const make = (kind, from, clean = '') => ({ kind, from, clean });
+  const cleaned = (t, what) => (t ? { ...t, clean: `${t.clean} ${what}` } : null);
+
+  function findVariable(id) {
+    let scope = sourceCode.getScope(id);
+    while (scope) {
+      const v = scope.set.get(id.name);
+      if (v) return v;
+      scope = scope.upper;
+    }
+    return null;
+  }
+
+  // Module and name behind an identifier or member, from import and require().
+  function importOf(node) {
+    const n = unwrap(node);
+    if (n?.type === 'CallExpression' && n.callee.name === 'require') {
+      const m = staticString(n.arguments[0]);
+      return m ? { module: m.replace(/^node:/, ''), name: '*' } : null;
+    }
+    if (n?.type === 'MemberExpression') {
+      const base = importOf(n.object);
+      const p = propName(n);
+      if (!base || !p) return null;
+      if (base.name === '*' || base.name === 'default') return { module: p === 'promises' ? `${base.module}/promises` : base.module, name: p === 'promises' ? '*' : p };
+      return { module: base.module, name: `${base.name}.${p}` };
+    }
+    if (n?.type !== 'Identifier') return null;
+    const def = findVariable(n)?.defs[0];
+    if (!def) return null;
+    if (def.type === 'ImportBinding') {
+      const module = String(def.parent.source?.value ?? def.node.moduleReference?.expression?.value ?? '').replace(/^node:/, '');
+      const s = def.node;
+      return { module, name: s.type === 'ImportSpecifier' ? (s.imported.name ?? s.imported.value) : s.type === 'ImportDefaultSpecifier' ? 'default' : '*' };
+    }
+    if (def.type !== 'Variable' || !def.node.init) return null;
+    let init = unwrap(def.node.init);
+    if (init.type === 'AwaitExpression') init = init.argument;
+    if (init.type === 'ImportExpression') return { module: (staticString(init.source) ?? '').replace(/^node:/, ''), name: '*' };
+    if (init.type === 'CallExpression' && /promisify/.test(calleeName(init) ?? '')) return importOf(init.arguments[0]);
+    if (init.type !== 'CallExpression' && init.type !== 'MemberExpression') return null;
+    if (init.type === 'CallExpression' && init.callee.name !== 'require') return null;
+    const base = importOf(init);
+    if (!base || def.node.id.type === 'Identifier') return base;
+    const prop = def.node.id.type === 'ObjectPattern' && def.node.id.properties.find((p) => p.type === 'Property' && (p.value === def.name || p.value.left === def.name));
+    return prop ? { module: base.module, name: keyName(prop) } : null;
+  }
+
+  function isParameter(id) {
+    const v = findVariable(id);
+    return !v || v.defs.some((d) => d.type === 'Parameter');
+  }
+
+  function typeName(id) {
+    const t = id.typeAnnotation?.typeAnnotation;
+    return t?.type === 'TSTypeReference' ? (t.typeName.name ?? t.typeName.right?.name) : null;
+  }
+
+  function isRequest(node) {
+    const n = unwrap(node);
+    if (n?.type !== 'Identifier') return false;
+    if (REQUEST.test(n.name)) return isParameter(n);
+    const def = findVariable(n)?.defs[0];
+    return def?.type === 'Parameter' && REQUEST_TYPE.test(typeName(def.name) ?? '');
+  }
+
+  function fromFileUpload(parts) {
+    return (parts[0] === 'file' || parts[0] === 'files') && (parts.includes('originalname') || parts.at(-1) === 'name');
+  }
+
+  // Values that come straight from a visitor.
+  function sourceOf(node) {
+    const parts = pathOf(node);
+    if (!parts) return null;
+    const text = parts.join('.');
+    const [root, first, second] = parts;
+    let base = unwrap(node);
+    while (base.type === 'MemberExpression') base = unwrap(base.object);
+    if (base.type !== 'Identifier') return null;
+    if (side !== 'browser') {
+      if (isRequest(base) && first) {
+        if (PARTS[first]) return make(PARTS[first], text);
+        if (fromFileUpload(parts.slice(1))) return make('file', text);
+        return null;
+      }
+      if (/^(ctx|context|c)$/.test(root) && first && isParameter(base)) {
+        if (first === 'request' && PARTS[second]) return make(PARTS[second], text);
+        if ((first === 'query' || first === 'params') && parts.length > 1) return make(PARTS[first], text);
+      }
+      if (root === 'event' && LAMBDA[first] && isParameter(base)) return make(LAMBDA[first], text);
+    }
+    if (side !== 'server') {
+      const at = root === 'window' || root === 'document' || root === 'self' ? parts.slice(1) : parts;
+      if (at[0] === 'location' && /^(hash|search|href|pathname)$/.test(at[1] ?? '') && (at !== parts || !findVariable(base)?.defs.length)) return make('address', text);
+      if (root === 'document' && /^(URL|documentURI|referrer)$/.test(first ?? '')) return make('address', text);
+      if (root === 'window' && first === 'name') return make('address', text);
+    }
+    return null;
+  }
+
+  function sourceCall(call) {
+    const name = calleeName(call);
+    const on = receiverOf(call);
+    if (side !== 'browser' && on && READERS[name]) {
+      if (isRequest(on)) return make(READERS[name], `${sourceCode.getText(on)}.${name}()`);
+      const p = pathOf(on);
+      if (p?.length === 2 && p[0] === 'c' && p[1] === 'req') return make(READERS[name], `c.req.${name}()`);
+    }
+    if (!on && /^(useSearchParams|useParams)$/.test(name ?? '')) return make('address', `${name}()`);
+    return null;
+  }
+
+  function ofParameter(def, variable) {
+    const fn = def.node;
+    const id = def.name;
+    const index = fn.params.findIndex((p) => p.range[0] <= id.range[0] && p.range[1] >= id.range[1]);
+    const param = fn.params[index];
+    if (!param) return null;
+    const decorators = param.decorators ?? param.parameter?.decorators ?? [];
+    for (const d of decorators) {
+      const kind = NEST[calleeName(d.expression) ?? ''];
+      if (kind) return make(kind, id.name);
+    }
+    const pattern = param.type === 'AssignmentPattern' ? param.left : param;
+    if (pattern.type === 'ObjectPattern') {
+      const prop = pattern.properties.find((p) => p.type === 'Property' && p.range[0] <= id.range[0] && p.range[1] >= id.range[1]);
+      const key = keyName(prop);
+      const next = fn.params[index + 1]?.name ?? '';
+      if (side !== 'browser' && index === 0 && PARTS[key] && /^(_?res|response|reply|h|_|next)$/.test(next)) return make(PARTS[key], id.name);
+      if (side !== 'browser' && (key === 'params' || key === 'searchParams') && /(^|\/)(app|pages)\//.test(path)) return make(key === 'params' ? 'params' : 'query', id.name);
+    }
+    const p = fn.parent;
+    if (p?.type === 'CallExpression' && p.arguments.includes(fn)) {
+      const name = calleeName(p);
+      const on = receiverOf(p);
+      const event = staticString(p.arguments[0]);
+      if (name === 'on' && side !== 'browser' && index === 0 && /^(socket|client|ws|conn|connection)$/i.test(pathOf(on)?.at(-1) ?? '') && event && !/^(connect|connection|disconnect|disconnecting|error|close|open|end|pong|ping)$/.test(event)) return make('message', id.name);
+      if (on && index === 0 && (LISTS.test(name ?? '') || name === 'then')) return taintOf(on);
+      if (on && name === 'reduce' && index === 1) return taintOf(on);
+    }
+    // A function in this file that is called with a visitor's value.
+    const owner = fn.id ?? (p?.type === 'VariableDeclarator' && p.id.type === 'Identifier' ? p.id : null);
+    if (!owner || pattern.type !== 'Identifier') return null;
+    const own = fn.type === 'FunctionExpression' && fn.id ? null : findVariable(p?.type === 'VariableDeclarator' ? p.id : { ...owner, parent: p });
+    for (const ref of (own ?? variableNamed(fn, owner.name))?.references.slice(0, 40) ?? []) {
+      const call = ref.identifier.parent;
+      if (call?.type !== 'CallExpression' || call.callee !== ref.identifier) continue;
+      const arg = call.arguments[index];
+      if (!arg || arg.type === 'SpreadElement') continue;
+      const t = taintOf(arg);
+      if (t && variable) return t;
+    }
+    return null;
+  }
+
+  function variableNamed(fn, name) {
+    let scope = sourceCode.getScope(fn)?.upper;
+    while (scope) {
+      const v = scope.set.get(name);
+      if (v) return v;
+      scope = scope.upper;
+    }
+    return null;
+  }
+
+  function ofVariable(v) {
+    if (cache.has(v)) return cache.get(v);
+    if (active.has(v)) return null;
+    active.add(v);
+    let result = null;
+    for (const def of v.defs) {
+      if (def.type === 'Parameter') result = ofParameter(def, v);
+      else if (def.type === 'Variable') {
+        const declaration = def.node.parent;
+        const loop = declaration?.parent;
+        if (def.node.init) {
+          result = taintOf(def.node.init);
+          if (def.node.id.type === 'ObjectPattern') {
+            const prop = def.node.id.properties.find((p) => p.type === 'Property' && p.range[0] <= def.name.range[0] && p.range[1] >= def.name.range[1]);
+            const key = keyName(prop);
+            const init = unwrap(def.node.init);
+            if (key && isRequest(init)) result = side !== 'browser' && PARTS[key] ? make(PARTS[key], `${init.name}.${key}`) : null;
+            else if (result && key) result = { ...result, from: extend(result.from, key) };
+          }
+        } else if ((loop?.type === 'ForOfStatement' || loop?.type === 'ForInStatement') && loop.left === declaration) result = taintOf(loop.right);
+      }
+      if (result) break;
+    }
+    if (!result) {
+      for (const ref of v.references) {
+        if (!ref.isWrite() || ref.init || !ref.writeExpr) continue;
+        result = taintOf(ref.writeExpr);
+        if (result) break;
+      }
+    }
+    active.delete(v);
+    cache.set(v, result);
+    return result;
+  }
+
+  function extend(from, name) {
+    return from.length < 50 && !from.endsWith(')') ? `${from}.${name}` : from;
+  }
+
+  function firstOf(nodes) {
+    for (const n of nodes) {
+      const t = n && taintOf(n.type === 'SpreadElement' ? n.argument : n);
+      if (t) return t;
+    }
+    return null;
+  }
+
+  function ofCall(n) {
+    const direct = sourceCall(n);
+    if (direct) return direct;
+    const name = calleeName(n) ?? '';
+    const on = receiverOf(n);
+    if (TO_SAFE.test(name) || CLEANERS.test(name) || CLEANERS.test(pathOf(on)?.at(-1) ?? '')) return null;
+    if (name === 'basename') return cleaned(firstOf(n.arguments), 'path');
+    if (VALIDATORS.test(name) && !(on?.type === 'Identifier' && /^(JSON|qs|querystring|url|path|Object|cookie)$/.test(on.name))) return cleaned(firstOf(n.arguments), 'nosql mass');
+    if (name === 'parse' || (PASS_THROUGH.test(name) && (!on || on.type === 'Identifier'))) {
+      const t = firstOf(n.arguments);
+      if (t) return name === 'String' || name === 'join' || name === 'stringify' || name === 'format' ? cleaned(t, 'nosql') : t;
+    }
+    if (!on) return null;
+    const t = taintOf(on);
+    if (t) return /^(trim|toString|toLowerCase|toUpperCase|replace|replaceAll|slice|substring|substr|padStart|normalize|split)$/.test(name) ? cleaned(t, 'nosql') : t;
+    return name === 'concat' || name === 'replace' ? firstOf(n.arguments) : null;
+  }
+
+  function taintOf(node) {
+    const n = unwrap(node);
+    if (!n) return null;
+    switch (n.type) {
+      case 'Identifier': {
+        const v = findVariable(n);
+        return v ? ofVariable(v) : null;
+      }
+      case 'MemberExpression': {
+        const source = sourceOf(n);
+        if (source) return source;
+        const name = propName(n);
+        if (name === 'length' || name === 'size') return null;
+        const object = unwrap(n.object);
+        if (object.type === 'Identifier') {
+          const init = unwrap(findVariable(object)?.defs[0]?.node?.init);
+          if (init?.type === 'ObjectExpression' && name) {
+            const prop = init.properties.find((p) => p.type === 'Property' && keyName(p) === name);
+            if (prop) return taintOf(prop.value);
+            return firstOf(init.properties.filter((p) => p.type === 'SpreadElement'));
+          }
+        }
+        const t = taintOf(object);
+        return t && name ? { ...t, from: extend(t.from, name) } : t;
+      }
+      case 'TemplateLiteral':
+        return cleaned(firstOf(n.expressions), 'nosql');
+      case 'BinaryExpression':
+        return n.operator === '+' ? cleaned(firstOf([n.left, n.right]), 'nosql') : null;
+      case 'LogicalExpression':
+        return firstOf([n.left, n.right]);
+      case 'ConditionalExpression':
+        return firstOf([n.consequent, n.alternate]);
+      case 'AssignmentExpression':
+        return taintOf(n.right);
+      case 'AwaitExpression':
+        return taintOf(n.argument);
+      case 'SequenceExpression':
+        return taintOf(n.expressions.at(-1));
+      case 'ArrayExpression':
+        return firstOf(n.elements);
+      case 'ObjectExpression':
+        return firstOf(n.properties.map((p) => (p.type === 'Property' ? p.value : p)));
+      case 'NewExpression':
+        return /^(URL|URLSearchParams|String|Array)$/.test(n.callee.name ?? '') ? firstOf(n.arguments) : null;
+      case 'CallExpression':
+        return ofCall(n);
+      default:
+        return null;
+    }
+  }
+
+  // Text and numbers that no visitor can influence.
+  function isFixed(node, depth = 0) {
+    const n = unwrap(node);
+    if (!n || depth > 6) return false;
+    switch (n.type) {
+      case 'Literal':
+        return true;
+      case 'TemplateLiteral':
+        return n.expressions.every((e) => isFixed(e, depth + 1));
+      case 'BinaryExpression':
+        return n.operator !== '+' || (isFixed(n.left, depth + 1) && isFixed(n.right, depth + 1));
+      case 'UnaryExpression':
+      case 'UpdateExpression':
+        return true;
+      case 'ConditionalExpression':
+        return isFixed(n.consequent, depth + 1) && isFixed(n.alternate, depth + 1);
+      case 'LogicalExpression':
+        return isFixed(n.left, depth + 1) && isFixed(n.right, depth + 1);
+      case 'MemberExpression': {
+        const p = pathOf(n);
+        if (p?.[0] === 'process' && p[1] === 'env') return true;
+        if (p?.join('.').startsWith('import.meta.env')) return true;
+        const name = propName(n);
+        if (name === 'length' || name === 'size') return true;
+        if (p && (/^[A-Z][A-Z0-9_]+$/.test(p[0]) || /^(config|constants|settings|styles|icons|colors|theme)$/i.test(p[0]))) return true;
+        const table = unwrap(n.object);
+        if (n.computed && table.type === 'Identifier') {
+          const init = unwrap(findVariable(table)?.defs[0]?.node?.init);
+          if (init?.type === 'ObjectExpression') return init.properties.every((q) => q.type === 'Property' && isFixed(q.value, depth + 1));
+          if (init?.type === 'ArrayExpression') return init.elements.every((e) => isFixed(e, depth + 1));
+        }
+        return false;
+      }
+      case 'Identifier': {
+        if (/^(undefined|NaN|Infinity)$/.test(n.name) || /^[A-Z][A-Z0-9_]+$/.test(n.name)) return true;
+        const v = findVariable(n);
+        if (!v || v.defs.length !== 1 || v.defs[0].type !== 'Variable' || active.has(v)) return false;
+        const declarator = v.defs[0].node;
+        if (declarator.id.type !== 'Identifier') return false;
+        if (!declarator.init) return false;
+        active.add(v);
+        const ok = isFixed(declarator.init, depth + 1) && v.references.every((r) => !r.isWrite() || r.init || isFixed(r.writeExpr, depth + 1));
+        active.delete(v);
+        return ok;
+      }
+      case 'CallExpression': {
+        const name = calleeName(n) ?? '';
+        if (/^(Number|parseInt|parseFloat|toFixed|now|getTime|getFullYear|getMonth|getDate|round|floor|ceil|random|randomUUID|uuidv4|nanoid|toLocaleDateString|toLocaleTimeString|toISOString|encodeURIComponent)$/.test(name)) return true;
+        if (CLEANERS.test(name) || CLEANERS.test(pathOf(receiverOf(n))?.at(-1) ?? '')) return true;
+        const on = receiverOf(n);
+        if (name === 'join' && on) return isFixed(on, depth + 1);
+        if ((name === 'map' || name === 'fill') && on) {
+          const f = unwrap(n.arguments[0]);
+          return isFunction(f) ? f.body.type !== 'BlockStatement' && isFixed(f.body, depth + 1) : isFixed(f, depth + 1);
+        }
+        if (/^(repeat|trim|toUpperCase|toLowerCase|toString|padStart|slice)$/.test(name) && on) return isFixed(on, depth + 1);
+        return false;
+      }
+      case 'ArrayExpression':
+        return n.elements.every((e) => e && isFixed(e, depth + 1));
+      default:
+        return false;
+    }
+  }
+
+  // Splits joined text into fixed pieces { text } and changing pieces { node }.
+  function pieces(node, depth = 0, out = []) {
+    const n = unwrap(node);
+    if (!n) return out;
+    if (n.type === 'Literal') out.push({ text: String(n.value) });
+    else if (n.type === 'TemplateLiteral') {
+      n.quasis.forEach((q, i) => {
+        out.push({ text: q.value.cooked ?? q.value.raw });
+        if (n.expressions[i]) pieces(n.expressions[i], depth + 1, out);
+      });
+    } else if (n.type === 'BinaryExpression' && n.operator === '+') {
+      pieces(n.left, depth, out);
+      pieces(n.right, depth, out);
+    } else if (n.type === 'CallExpression' && /^(trim|replace)$/.test(calleeName(n) ?? '') && /^(TemplateLiteral|BinaryExpression)$/.test(receiverOf(n)?.type)) pieces(receiverOf(n), depth, out);
+    else if (n.type === 'Identifier' && depth < 4) {
+      const v = findVariable(n);
+      const init = v?.defs.length === 1 && v.defs[0].type === 'Variable' && v.defs[0].node.id.type === 'Identifier' ? unwrap(v.defs[0].node.init) : null;
+      if (init && v.references.every((r) => !r.isWrite() || r.init) && (staticString(init) !== null || init.type === 'TemplateLiteral' || (init.type === 'BinaryExpression' && init.operator === '+'))) pieces(init, depth + 1, out);
+      else out.push({ node: n });
+    } else out.push({ node: n });
+    return out;
+  }
+
+  // Whether the surrounding function compares the value with a list, a pattern or a type before using it.
+  function isChecked(node, what = '') {
+    const fn = enclosingFunction(node);
+    const area = fn ? sourceCode.getText(fn) : sourceCode.text;
+    const names = new Set([sourceCode.getText(unwrap(node))]);
+    const t = taintOf(node);
+    if (t) names.add(t.from);
+    for (const name of names) {
+      if (!name || name.length > 80) continue;
+      const v = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`(?:includes|has|test|indexOf|isNaN|isInteger|isMongoId|isUUID|isValid|isInt|isAlphanumeric|isNumeric|hasOwn|match|exec)\\(\\s*(?:[A-Za-z_.]+,\\s*)?${v}\\s*[,)]`).test(area)) return true;
+      if (new RegExp(`${v}\\s+in\\s|switch\\s*\\(\\s*${v}\\s*\\)|${v}\\.match\\(`).test(area)) return true;
+      if (what === 'nosql' && new RegExp(`typeof\\s+${v}\\b`).test(area)) return true;
+      if (what === 'path' && /\.startsWith\(|path\.relative\(|['"]\.\.['"/]|realpath/.test(area)) return true;
+      if ((what === 'url' || what === 'redirect') && /\.startsWith\(|\.hostname|\.host\b|\.origin\b|isSafe|isValidUrl|allowed|whitelist|allowlist/i.test(area)) return true;
+    }
+    return false;
+  }
+
+  return { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest };
+}

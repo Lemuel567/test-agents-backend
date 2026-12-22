@@ -1,12 +1,9 @@
 node_modules/
-*.log
-.env
-.env.local
 data/
-*.sqlite
-*.sqlite-journal
-*.sqlite-wal
-*.sqlite-shm
-reports/
+.env
+.env.*
+!.env.example
+*.log
+*.sqlite*
 coverage/
 .DS_Store

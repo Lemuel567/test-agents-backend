@@ -1,0 +1,172 @@
+// The app being checked, held in memory. Nothing from it is ever run or written to disk.
+import { languageOf, isTestPath, isExamplePath, CODE_LANGUAGES, LANGUAGE_NAMES, notHandWritten } from './files.js';
+import { createIgnore } from './gitignore.js';
+import { createResolver } from './resolve.js';
+
+export class SourceFile {
+  #lines = null;
+  #starts = null;
+
+  constructor(path, text) {
+    this.path = path;
+    this.text = text;
+    this.lang = languageOf(path);
+    this.isTest = isTestPath(path);
+    this.isExample = isExamplePath(path);
+    this.isCode = CODE_LANGUAGES.has(this.lang);
+  }
+
+  get name() {
+    return this.path.slice(this.path.lastIndexOf('/') + 1);
+  }
+
+  get dir() {
+    const cut = this.path.lastIndexOf('/');
+    return cut < 0 ? '' : this.path.slice(0, cut);
+  }
+
+  get lines() {
+    this.#lines ??= this.text.split(/\r\n|\r|\n/);
+    return this.#lines;
+  }
+
+  // 1-based line number of a position in the text.
+  lineAt(offset) {
+    if (!this.#starts) {
+      this.#starts = [0];
+      for (const m of this.text.matchAll(/\r\n|\r|\n/g)) this.#starts.push(m.index + m[0].length);
+    }
+    let low = 0;
+    let high = this.#starts.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      if (this.#starts[mid] <= offset) low = mid;
+      else high = mid - 1;
+    }
+    return low + 1;
+  }
+}
+
+function parseJson(text) {
+  try {
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    return null;
+  }
+}
+
+export class Project {
+  #code = null;
+  #answers = new Map();
+  #resolve = null;
+
+  constructor({ name, origin, texts, assets = [], skippedFolders = [], notes = [], incomplete = false }) {
+    this.name = name;
+    this.origin = origin;
+    this.assets = assets;
+    this.skippedFolders = skippedFolders;
+    this.skippedFiles = [];
+    this.notes = notes;
+    this.incomplete = incomplete; // True when the app was too large to read completely.
+    this.all = [];
+    this.files = [];
+    for (const { path, text } of texts) {
+      const file = new SourceFile(path, text);
+      const reason = notHandWritten(path, text);
+      this.all.push(file);
+      if (reason) this.skippedFiles.push({ path, reason });
+      else this.files.push(file);
+    }
+    this.byPath = new Map(this.all.map((f) => [f.path, f]));
+    this.paths = new Set([...this.byPath.keys(), ...assets.map((a) => a.path)]);
+    this.isIgnored = createIgnore(this.all.filter((f) => f.name === '.gitignore'));
+    this.packages = this.files
+      .filter((f) => f.name === 'package.json')
+      .map((file) => ({ file, dir: file.dir, json: parseJson(file.text) }))
+      .filter((p) => p.json && typeof p.json === 'object' && !Array.isArray(p.json))
+      .sort((a, b) => a.dir.length - b.dir.length);
+  }
+
+  // Where an import leads: { kind, path?, actual? }. See resolve.js.
+  resolve(from, module) {
+    this.#resolve ??= createResolver(this);
+    return this.#resolve(from, module);
+  }
+
+  resolveImport(from, module) {
+    const found = this.resolve(from, module);
+    return (found.kind === 'file' && this.byPath.get(found.path)) || null;
+  }
+
+  ofLanguage(...langs) {
+    return this.files.filter((f) => langs.includes(f.lang));
+  }
+
+  // The package.json that applies to a file: the closest one above it.
+  packageFor(path) {
+    let best = null;
+    for (const p of this.packages) if (p.dir === '' || path.startsWith(`${p.dir}/`)) best = p;
+    return best;
+  }
+
+  dependenciesOf(pkg) {
+    const j = pkg?.json ?? {};
+    return { ...j.peerDependencies, ...j.optionalDependencies, ...j.devDependencies, ...j.dependencies };
+  }
+
+  hasPackage(...names) {
+    return this.packages.some((p) => {
+      const deps = this.dependenciesOf(p);
+      return names.some((n) => Object.hasOwn(deps, n));
+    });
+  }
+
+  // First number of the version range, such as 4 for "^4.18.2". Null when unknown.
+  majorVersion(name, path = '') {
+    const range = this.dependenciesOf(this.packageFor(path))[name] ?? this.packages.map((p) => this.dependenciesOf(p)[name]).find(Boolean);
+    const m = /(\d+)(?:\.|$)/.exec(String(range ?? ''));
+    return m ? Number(m[1]) : null;
+  }
+
+  // Code without its comments, for questions about the app as a whole.
+  get codeText() {
+    this.#code ??= this.files
+      .filter((f) => f.isCode && !f.isTest)
+      .map((f) => (/^(python|ruby|shell)$/.test(f.lang) ? f.text.replace(/^\s*#.*$/gm, '') : f.text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$|\s\/\/ .*$/gm, '')))
+      .join('\n');
+    return this.#code;
+  }
+
+  ask(name, question) {
+    if (!this.#answers.has(name)) this.#answers.set(name, question(this.codeText));
+    return this.#answers.get(name);
+  }
+
+  // Whether passwords are turned into slow hashes anywhere.
+  get hashesPasswords() {
+    return this.ask('hash', (code) => /\b(bcrypt|bcryptjs|argon2?|scrypt|pbkdf2)\w*\.\w+\(|\.hash(Sync)?\(|scrypt(Sync)?\(|pbkdf2(Sync)?\(|password_hash\(|make_password|generate_password_hash|set_password|create_user\(|Hash::make|BCryptPasswordEncoder|PasswordHasher|has_secure_password|bcrypt\.GenerateFromPassword|pwd_context|auth\.(signUp|createUser)|createUserWithEmailAndPassword|better-auth|NextAuth/i.test(code));
+  }
+
+  // Whether password hashes are left out when users are read from the database.
+  get hidesPasswords() {
+    return this.ask('hide', (code) => /passw\w*['"]?\s*:\s*\{[^}]*select:\s*false|toJSON[\s\S]{0,400}passw|delete\s+\w+\.passw|omit:\s*\{\s*passw|defaultScope[\s\S]{0,80}passw/i.test(code));
+  }
+
+  // Whether records hold fields that give power or money, such as a role or a balance.
+  get hasPowerFields() {
+    return this.ask('power', (code) => /\b(role|roles|isAdmin|is_admin|admin|balance|credits?|isVerified|is_verified|permissions?|isPremium|plan)\b['"]?\s*[:=]\s*(\{|\[|String|Boolean|Number|DataTypes|Column|models?\.|Enum|Sequelize|Schema|\w+\.(string|boolean|enum))/.test(code))
+      || this.files.some((f) => f.lang === 'schema' && /\b(role|isAdmin|balance|credits)\b/.test(f.text));
+  }
+
+  languageStats() {
+    const lines = {};
+    for (const f of this.files) {
+      if (!LANGUAGE_NAMES[f.lang]) continue;
+      lines[f.lang] = (lines[f.lang] ?? 0) + f.lines.filter((l) => l.trim()).length;
+    }
+    return Object.entries(lines)
+      .map(([lang, count]) => ({ name: LANGUAGE_NAMES[lang], lines: count }))
+      .filter((l) => l.lines > 0)
+      .sort((a, b) => b.lines - a.lines);
+  }
+}

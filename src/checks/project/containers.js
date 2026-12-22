@@ -1,0 +1,116 @@
+// Docker, Docker Compose and GitHub Actions files.
+import { looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+
+const DATABASE_PORTS = { 5432: 'PostgreSQL', 3306: 'MySQL', 27017: 'MongoDB', 6379: 'Redis', 9200: 'Elasticsearch', 1433: 'SQL Server', 11211: 'Memcached', 5984: 'CouchDB', 9042: 'Cassandra', 26257: 'CockroachDB', 8086: 'InfluxDB' };
+const isCompose = (f) => /(^|\/)(docker-)?compose[\w.-]*\.ya?ml$/i.test(f.path);
+const isWorkflow = (f) => /(^|\/)\.github\/(workflows|actions)\/.*\.ya?ml$/i.test(f.path);
+
+export default {
+  id: 'containers',
+  surface: 'Docker and automation files',
+  fields: ['security', 'reliability'],
+  notApplicable: 'The app has no Docker or GitHub Actions files.',
+  applies: (project) => project.files.some((f) => f.lang === 'docker' || isCompose(f) || isWorkflow(f)),
+
+  async run({ project, report }) {
+    for (const file of project.files) {
+      if (file.isTest) continue;
+      const hit = (rule, line, certainty, note, secrets) => report({ rule, file: file.path, line, certainty, note, secrets });
+      if (file.lang === 'docker') readDockerfile(file, hit);
+      else if (isCompose(file)) readCompose(file, hit);
+      else if (isWorkflow(file)) readWorkflow(file, hit);
+    }
+  },
+};
+
+// Joins lines that end in a backslash. Returns { line, word, rest }.
+function instructions(file) {
+  const out = [];
+  let open = null;
+  file.lines.forEach((text, i) => {
+    if (/^\s*#/.test(text) || (!text.trim() && !open)) return;
+    const more = /\\\s*$/.test(text);
+    const part = text.replace(/\\\s*$/, ' ');
+    if (open) open.text += part;
+    else open = { line: i + 1, text: part };
+    if (!more) {
+      const m = /^\s*(\w+)\s+([\s\S]*)$/.exec(open.text);
+      if (m) out.push({ line: open.line, word: m[1].toUpperCase(), rest: m[2].trim() });
+      open = null;
+    }
+  });
+  return out;
+}
+
+function readDockerfile(file, hit) {
+  const list = instructions(file);
+  const stages = new Set();
+  const args = new Map();
+  let from = null;
+  let user = null;
+  for (const { line, word, rest } of list) {
+    if (word === 'ARG') args.set(rest.split('=')[0].trim(), rest.split('=')[1]?.trim());
+    if (word === 'FROM') {
+      const m = /^(?:--\S+\s+)*(\S+)(?:\s+as\s+(\S+))?/i.exec(rest);
+      const image = (m?.[1] ?? '').replace(/\$\{?(\w+)(?::-([^}]*))?\}?/g, (_, name, fallback) => args.get(name) ?? fallback ?? '$');
+      from = { line, image, isStage: stages.has(image) };
+      user = null;
+      if (m?.[2]) stages.add(m[2]);
+      const tag = /@sha256:/.test(image) ? 'pinned' : /:([^/:]+)$/.exec(image)?.[1];
+      if (!from.isStage && image !== 'scratch' && !image.includes('$') && (!tag || tag === 'latest')) hit('docker-latest', line, 'confirmed', tag ? image : `${image} has no version`);
+    }
+    if (word === 'USER') user = rest.split(/[:\s]/)[0];
+    if (word === 'ENV' || word === 'ARG') {
+      for (const m of rest.matchAll(/([A-Za-z_]\w*)(?:=|\s+)("[^"]*"|'[^']*'|\S+)/g)) {
+        const value = m[2].replace(/^["']|["']$/g, '');
+        if (SECRET_FIELD.test(m[1].toLowerCase()) && looksLikeSecret(value, m[1])) hit('docker-secret', line, 'confirmed', `${m[1]} is written out`, [value]);
+      }
+    }
+    if (/^(COPY|ADD)$/.test(word) && /(^|\s|\/)\.env(\.(local|production|prod))?(\s|$)/.test(rest)) hit('docker-secret', line, 'confirmed', 'The .env file is copied into the image');
+  }
+  if (!from) return;
+  const last = user ?? '';
+  if ((!last || /^(root|0)$/.test(last)) && !/nonroot|unprivileged|rootless/i.test(from.image) && !from.isStage) hit('docker-root', from.line, last ? 'confirmed' : 'likely', last ? undefined : 'No USER line was found');
+}
+
+function readCompose(file, hit) {
+  const isLocal = /(dev|local|override|test|debug)/i.test(file.name);
+  const lines = file.lines;
+  lines.forEach((text, i) => {
+    if (/^\s*#/.test(text)) return;
+    const line = i + 1;
+    if (/^\s*privileged:\s*true/.test(text)) hit('compose-privileged', line, 'confirmed', 'privileged: true');
+    if (/\/var\/run\/docker\.sock/.test(text) && !/:ro\b/.test(text)) hit('compose-privileged', line, 'likely', 'The Docker control socket is shared with the container');
+    if (/^\s*(network_mode|pid):\s*["']?host/.test(text)) hit('compose-privileged', line, 'potential', text.trim());
+    if (/^\s*-\s*["']?(SYS_ADMIN|ALL)["']?\s*$/.test(text) && lines.slice(Math.max(0, i - 5), i).some((l) => /cap_add/.test(l))) hit('compose-privileged', line, 'likely', `cap_add: ${text.trim().slice(1).trim()}`);
+    const port = /^\s*-\s*["']?(?:(0\.0\.0\.0|\[::\]):)?(?:\$\{[^}]*\}|(\d+)):(\d+)(?:\/tcp)?["']?\s*(#.*)?$/.exec(text);
+    if (port && DATABASE_PORTS[port[3]]) hit('compose-open-database', line, isLocal ? 'potential' : 'likely', `${DATABASE_PORTS[port[3]]} on port ${port[2] ?? port[3]}`);
+    const setting = /^\s*(?:-\s*)?["']?([A-Za-z_][\w.]*)["']?\s*[:=]\s*(["']?)([^"'#\s]{4,})\2\s*$/.exec(text);
+    if (setting && SECRET_FIELD.test(setting[1].toLowerCase()) && looksLikeSecret(setting[3], setting[1]) && !/^(postgres|mysql|mongo|root|admin|rootpassword|password\w*|example|changeme|dev\w*|test\w*)$/i.test(setting[3])) hit('docker-secret', line, isLocal ? 'potential' : 'likely', `${setting[1]} is written out`, [setting[3]]);
+  });
+}
+
+function readWorkflow(file, hit) {
+  const text = file.text;
+  const strangers = /pull_request_target|workflow_run|issue_comment/.test(text);
+  let inRun = false;
+  let runIndent = 0;
+  file.lines.forEach((l, i) => {
+    if (/^\s*#/.test(l)) return;
+    const line = i + 1;
+    const indent = l.length - l.trimStart().length;
+    const run = /^(\s*)(?:-\s+)?(run|script):\s*(.*)$/.exec(l);
+    if (run) {
+      inRun = true;
+      runIndent = indent;
+    } else if (inRun && l.trim() && indent <= runIndent) inRun = false;
+    const typed = /\$\{\{\s*(github\.(?:event\.(?:issue|pull_request|comment|review|discussion|head_commit|commits)[\w.[\]*]*\.(?:title|body|message|name|email|label|ref)|head_ref)|github\.event\.pull_request\.head\.ref)\s*\}\}/.exec(l);
+    if (inRun && typed) hit('workflow-runs-strangers-code', line, 'likely', `${typed[1]} is written by others and becomes part of a command`);
+    if (/pull_request_target/.test(text) && /ref:\s*\$\{\{\s*github\.event\.pull_request\.head\.(sha|ref)|ref:\s*\$\{\{\s*github\.head_ref/.test(l)) hit('workflow-runs-strangers-code', line, 'likely', 'It checks out a stranger\'s code while your secrets are available');
+    const uses = /^\s*(?:-\s+)?uses:\s*["']?([\w.-]+)\/([\w./-]+)@([\w./-]+)/.exec(l);
+    if (uses && !/^(actions|github)$/.test(uses[1]) && !/^[0-9a-f]{40}$/.test(uses[3])) {
+      const isBranch = /^(main|master|latest|develop|HEAD)$/.test(uses[3]);
+      if (isBranch || strangers || /secrets\./.test(text)) hit('workflow-unpinned-action', line, isBranch ? 'confirmed' : 'potential', `${uses[1]}/${uses[2]}@${uses[3]}`);
+    }
+  });
+}

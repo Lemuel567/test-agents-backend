@@ -1,0 +1,139 @@
+// Small helpers for reading JavaScript syntax trees.
+const WRAPPERS = new Set(['ChainExpression', 'TSNonNullExpression', 'TSAsExpression', 'TSTypeAssertion', 'TSSatisfiesExpression']);
+
+export function unwrap(node) {
+  let n = node;
+  while (n && WRAPPERS.has(n.type)) n = n.expression;
+  return n;
+}
+
+export function isFunction(node) {
+  return node?.type === 'FunctionDeclaration' || node?.type === 'FunctionExpression' || node?.type === 'ArrowFunctionExpression';
+}
+
+// Text of a string that never changes, or null.
+export function staticString(node) {
+  const n = unwrap(node);
+  if (n?.type === 'Literal' && typeof n.value === 'string') return n.value;
+  if (n?.type === 'TemplateLiteral' && n.expressions.length === 0) return n.quasis[0].value.cooked ?? '';
+  return null;
+}
+
+export function propName(member) {
+  if (!member) return null;
+  if (!member.computed) return member.property?.name ?? null;
+  return staticString(member.property);
+}
+
+export function keyName(property) {
+  if (!property?.key) return null;
+  if (!property.computed && property.key.type === 'Identifier') return property.key.name;
+  return property.key.type === 'Literal' ? String(property.key.value) : null;
+}
+
+// ['req', 'body', 'id'] for req.body.id, or null when a part is not a plain name.
+export function pathOf(node) {
+  const parts = [];
+  let n = unwrap(node);
+  while (n?.type === 'MemberExpression') {
+    const name = propName(n);
+    if (name === null) return null;
+    parts.unshift(name);
+    n = unwrap(n.object);
+  }
+  if (n?.type === 'Identifier') parts.unshift(n.name);
+  else if (n?.type === 'ThisExpression') parts.unshift('this');
+  else return null;
+  return parts;
+}
+
+// Last name in a call: save for user.save(), fetch for fetch().
+export function calleeName(call) {
+  const c = unwrap(call?.callee);
+  if (c?.type === 'Identifier') return c.name;
+  return c?.type === 'MemberExpression' ? propName(c) : null;
+}
+
+export function receiverOf(call) {
+  const c = unwrap(call?.callee);
+  return c?.type === 'MemberExpression' ? unwrap(c.object) : null;
+}
+
+export function getProp(object, name) {
+  const o = unwrap(object);
+  return o?.type === 'ObjectExpression' ? o.properties.find((p) => p.type === 'Property' && keyName(p) === name) : undefined;
+}
+
+export function hasSpread(object) {
+  return Boolean(object?.properties?.some((p) => p.type === 'SpreadElement' || p.type === 'ExperimentalSpreadProperty'));
+}
+
+export function isTrue(node) {
+  const n = unwrap(node);
+  return n?.type === 'Literal' && n.value === true;
+}
+
+export function isFalse(node) {
+  const n = unwrap(node);
+  return n?.type === 'Literal' && n.value === false;
+}
+
+export function enclosingFunction(node) {
+  let n = node?.parent;
+  while (n && !isFunction(n)) n = n.parent;
+  return n ?? null;
+}
+
+// Nearest ancestor that satisfies `test`, not looking past `stop`.
+export function ancestor(node, test, stop = () => false) {
+  let n = node?.parent;
+  while (n && !stop(n)) {
+    if (test(n)) return n;
+    n = n.parent;
+  }
+  return null;
+}
+
+// Whether an error thrown at `node` is caught inside the same function.
+export function insideTry(node) {
+  let child = node;
+  let n = node.parent;
+  while (n && !isFunction(n)) {
+    if (n.type === 'TryStatement' && n.block === child && n.handler) return true;
+    child = n;
+    n = n.parent;
+  }
+  return false;
+}
+
+// Name a function was given: function save() {}, const save = () => {}, { save() {} }, exports.save = () => {}.
+export function functionName(fn) {
+  if (!fn) return null;
+  if (fn.id?.name) return fn.id.name;
+  const p = fn.parent;
+  if (p?.type === 'VariableDeclarator' && p.id.type === 'Identifier') return p.id.name;
+  if (p?.type === 'Property' || p?.type === 'MethodDefinition' || p?.type === 'PropertyDefinition') return keyName(p);
+  if (p?.type === 'AssignmentExpression') return pathOf(p.left)?.at(-1) ?? null;
+  return null;
+}
+
+export function shorten(text, max = 60) {
+  const one = text.replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+// Visits every node below `root`. Return false from `visit` to leave a branch out.
+export function walk(root, visit) {
+  const stack = [root];
+  while (stack.length) {
+    const node = stack.pop();
+    if (visit(node) === false) continue;
+    for (const key of Object.keys(node)) {
+      if (key === 'parent' || key === 'loc' || key === 'range' || key === 'tokens' || key === 'comments') continue;
+      const value = node[key];
+      if (Array.isArray(value)) {
+        for (let i = value.length - 1; i >= 0; i--) if (value[i] && typeof value[i].type === 'string') stack.push(value[i]);
+      } else if (value && typeof value.type === 'string') stack.push(value);
+    }
+  }
+}

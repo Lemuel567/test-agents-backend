@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { after, before, test } from 'node:test';
+import lists from '../src/checks/packages/lists.js';
+import problems from '../src/checks/packages/problems.js';
+import { npmPackages, otherPackages, pythonPackages } from '../src/checks/packages/read.js';
+import { makeProject, rulesOf, runCheck } from './helpers.js';
+
+// A local stand-in for the npm registry, PyPI and the OSV database, so that no test needs the internet.
+const NPM = {
+  'left-lib': { versions: { '1.0.0': { deprecated: 'use right-lib' } }, 'dist-tags': { latest: '3.1.0' } },
+  'fine-lib': { versions: { '2.0.0': {} }, 'dist-tags': { latest: '2.0.0' } },
+};
+const RECORDS = {
+  'GHSA-aaaa-bbbb-cccc': { id: 'GHSA-aaaa-bbbb-cccc', aliases: ['CVE-2024-1'], summary: 'Pictures can be read by anyone', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }], database_specific: { severity: 'CRITICAL' }, affected: [{ package: { name: 'acme/photos' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '2.4.1' }] }] }] },
+  'PYSEC-2024-1': { id: 'PYSEC-2024-1', aliases: ['CVE-2024-1', 'GHSA-aaaa-bbbb-cccc'], details: 'The same problem under another name. More text.' },
+};
+let server;
+let services;
+let asked;
+let isBroken = false;
+
+before(async () => {
+  server = http.createServer(async (req, res) => {
+    let body = '';
+    for await (const part of req) body += part;
+    asked.push({ path: req.url, body: body ? JSON.parse(body) : null, agent: req.headers['user-agent'] });
+    const send = (value, status = 200) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+    if (isBroken) return send({}, 503);
+    if (req.url === '/npm/-/npm/v1/security/advisories/bulk') {
+      const sent = JSON.parse(body);
+      const answer = {};
+      if (sent['left-lib']) answer['left-lib'] = [{ id: 1, url: 'https://github.com/advisories/GHSA-1111-2222-3333', title: 'Runs any text\u202e as code', severity: 'critical', vulnerable_versions: '<1.2.0', cvss: { score: 9.8, vectorString: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' } }];
+      if (sent['deep-lib']) answer['deep-lib'] = [{ id: 2, url: 'https://evil.example/x', title: 'Slow pattern', severity: 'high', vulnerable_versions: '>=1.0.0 <1.5.0', cvss: { score: 0, vectorString: null } }];
+      return send(answer);
+    }
+    if (req.url.startsWith('/npm/')) return NPM[decodeURIComponent(req.url.slice(5))] ? send(NPM[decodeURIComponent(req.url.slice(5))]) : send({}, 404);
+    if (req.url === '/pypi/pypi/flask/0.12/json') return send({ info: { version: '0.12' }, vulnerabilities: [{ id: 'PYSEC-2024-1', aliases: ['CVE-2024-1'], fixed_in: ['1.0'], details: 'Text' }, { id: 'GHSA-aaaa-bbbb-cccc', aliases: ['CVE-2024-1'], fixed_in: ['1.0'], details: 'Text' }] });
+    if (req.url === '/pypi/pypi/flask/json') return send({ info: { version: '3.1.0', classifiers: [] } });
+    if (req.url.startsWith('/pypi/')) return send({}, 404);
+    if (req.url === '/osv/v1/querybatch') return send({ results: JSON.parse(body).queries.map((q) => (q.package.name === 'acme/photos' ? { vulns: [{ id: 'GHSA-aaaa-bbbb-cccc' }, { id: 'PYSEC-2024-1' }] } : {})) });
+    const id = /^\/files\/[^/]+\/([\w-]+)\.json$/.exec(req.url)?.[1];
+    return RECORDS[id] ? send(RECORDS[id]) : send({}, 404);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  services = { npm: `${base}/npm`, pypi: `${base}/pypi`, osv: `${base}/osv`, osvFiles: `${base}/files` };
+});
+after(() => server.close());
+
+async function lookUp(files, options = {}) {
+  asked = [];
+  const notes = [];
+  const hits = await runCheck(problems, makeProject(files, { pkg: null, ...options }), { services, note: (text, how) => notes.push({ text, ...how }) });
+  return { hits, notes };
+}
+
+const LOCK = JSON.stringify({
+  name: 'app', lockfileVersion: 3,
+  packages: {
+    '': { dependencies: { 'left-lib': '^1.0.0', 'fine-lib': '^2.0.0' } },
+    'node_modules/left-lib': { version: '1.0.0', dependencies: { 'deep-lib': '^1.0.0' } },
+    'node_modules/fine-lib': { version: '2.0.0' },
+    'node_modules/deep-lib': { version: '1.1.0' },
+  },
+}, null, 2);
+
+test('npm: one finding for each listed package, with what it brings in', async () => {
+  const { hits, notes } = await lookUp({ 'package.json': '{\n  "name": "app",\n  "dependencies": {\n    "left-lib": "^1.0.0",\n    "fine-lib": "^2.0.0"\n  }\n}', 'package-lock.json': LOCK });
+  assert.deepEqual(rulesOf(hits), ['deprecated-package', 'outdated-package', 'vulnerable-package']);
+  const found = hits.filter((h) => h.rule === 'vulnerable-package');
+  assert.deepEqual(found.map((h) => [h.group, h.file, h.line]), [['npm:left-lib', 'package.json', 4], ['npm:left-lib', 'package-lock.json', 20]]);
+  assert.equal(found[0].title, 'left-lib 1.0.0 has 2 known security problems (counting the packages it brings in)');
+  assert.equal(found[0].severity, 'high');
+  assert.equal(found[0].score, 9.8);
+  assert.match(found[0].fix, /^Update left-lib to 1\.2\.0 or later: npm install left-lib@1\.2\.0\. Run "npm audit fix"/);
+  assert.deepEqual(found[0].links, [{ title: 'GHSA-1111-2222-3333', url: 'https://github.com/advisories/GHSA-1111-2222-3333' }]);
+  assert.match(found[0].note, /Runs any text as code/);
+  assert.deepEqual(notes, []);
+});
+
+test('npm: only names and versions are sent', async () => {
+  await lookUp({ 'package.json': '{"name":"secret-project","description":"hidden words","dependencies":{"left-lib":"^1.0.0"}}', 'src/a.js': 'const hidden = 1;' });
+  assert.deepEqual(asked.find((a) => a.body).body, { 'left-lib': ['1.0.0'] });
+  assert.ok(!JSON.stringify(asked).match(/secret-project|hidden/));
+  assert.ok(asked.every((a) => a.agent === 'sentinel-checker'));
+});
+
+test('npm: a package that does not exist is reported, a private one is only noted', async () => {
+  const { hits, notes } = await lookUp({ 'package.json': '{"dependencies":{"fine-lib":"2.0.0","made-up-lib":"1.0.0","@acme/ui":"1.0.0"}}' });
+  assert.deepEqual(hits.filter((h) => h.rule === 'package-not-found').map((h) => h.group), ['made-up-lib']);
+  assert.match(notes[0].text, /@acme\/ui is not on the public npm registry/);
+});
+
+test('Python: the same problem under two names counts once', async () => {
+  const { hits } = await lookUp({ 'requirements.txt': 'flask==0.12\nmade-up-thing\n' });
+  assert.deepEqual(rulesOf(hits), ['outdated-package', 'package-not-found', 'vulnerable-package']);
+  const found = hits.find((h) => h.rule === 'vulnerable-package');
+  assert.equal(found.title, 'flask 0.12 has 1 known security problem');
+  assert.match(found.fix, /pip install "flask>=1\.0"/);
+});
+
+test('other languages go through the OSV database', async () => {
+  const { hits } = await lookUp({ 'composer.lock': JSON.stringify({ packages: [{ name: 'acme/photos', version: 'v2.0.0' }, { name: 'acme/fine', version: '1.0.0' }] }, null, 2) });
+  assert.deepEqual(asked[0].body.queries[0], { package: { name: 'acme/photos', ecosystem: 'Packagist' }, version: '2.0.0' });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].title, 'acme/photos 2.0.0 has 1 known security problem');
+  assert.match(hits[0].fix, /composer require acme\/photos:\^2\.4\.1/);
+});
+
+test('a service that is down is reported, not hidden', async () => {
+  isBroken = true;
+  try {
+    await assert.rejects(lookUp({ 'package.json': '{"dependencies":{"left-lib":"1.0.0"}}' }), /npm registry could not be reached/);
+    const { notes } = await lookUp({ 'package.json': '{"dependencies":{"left-lib":"1.0.0"}}', 'requirements.txt': 'flask==0.12\n' });
+    assert.equal(notes[0].incomplete, true);
+  } finally {
+    isBroken = false;
+  }
+});
+
+test('nothing is looked up when lookups are switched off', async () => {
+  asked = [];
+  await assert.rejects(runCheck(problems, makeProject({}, {}), { services, online: false }), /switched off/);
+  assert.deepEqual(asked, []);
+});
+
+const brief = (list) => list.map((p) => `${p.ecosystem ? `${p.ecosystem}:` : ''}${p.name}@${p.version}${p.dev ? ' dev' : ''}`).sort();
+
+test('reads the npm lock files', () => {
+  const pkg = { 'package.json': '{"dependencies":{"a":"^1.0.0"},"devDependencies":{"@x/b":"^2.0.0"}}' };
+  const from = (files) => brief(npmPackages(makeProject({ ...pkg, ...files }, { pkg: null })));
+  assert.deepEqual(from({ 'yarn.lock': '# yarn lockfile v1\n\n"@x/b@^2.0.0":\n  version "2.1.0"\n\na@^1.0.0:\n  version "1.2.3"\n  dependencies:\n    c "^3.0.0"\n\nc@^3.0.0:\n  version "3.0.1"\n' }), ['@x/b@2.1.0 dev', 'a@1.2.3', 'c@3.0.1']);
+  assert.deepEqual(from({ 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n\npackages:\n\n  '@x/b@2.1.0':\n    resolution: {integrity: x}\n\n  a@1.2.3:\n    resolution: {integrity: x}\n\n  c@3.0.1:\n    resolution: {integrity: x}\n\nsnapshots:\n\n  '@x/b@2.1.0': {}\n\n  a@1.2.3:\n    dependencies:\n      c: 3.0.1\n\n  c@3.0.1: {}\n" }), ['@x/b@2.1.0 dev', 'a@1.2.3', 'c@3.0.1']);
+  assert.deepEqual(from({ 'bun.lock': '{\n  "packages": {\n    "a": ["a@1.2.3", "", { "dependencies": { "c": "^3.0.0" } }, "sha"],\n    "c": ["c@3.0.1", "", {}, "sha"],\n  }\n}' }), ['a@1.2.3', 'c@3.0.1']);
+  assert.deepEqual(from({}), ['@x/b@2.0.0 dev', 'a@1.0.0']);
+});
+
+test('reads the Python lists', () => {
+  const from = (files) => brief(pythonPackages(makeProject(files, { pkg: null })));
+  assert.deepEqual(from({ 'requirements.txt': '# tools\n-r base.txt\nDjango==4.2.1  # web\nrequests[socks]>=2.0\nPillow==9.*\n' }), ['django@4.2.1', 'pillow@null', 'requests@null']);
+  assert.deepEqual(from({ 'poetry.lock': '[[package]]\nname = "Flask"\nversion = "2.0.1"\ndescription = "x"\n\n[[package]]\nname = "click"\nversion = "8.0.0"\n' }), ['click@8.0.0', 'flask@2.0.1']);
+  assert.deepEqual(from({ 'Pipfile.lock': '{"default":{"flask":{"version":"==2.0.1"}},"develop":{"pytest":{"version":"==7.0.0"}}}' }), ['flask@2.0.1', 'pytest@7.0.0']);
+});
+
+test('reads the lists of the other languages', () => {
+  const from = (files) => brief(otherPackages(makeProject(files, { pkg: null })));
+  assert.deepEqual(from({ 'Gemfile.lock': 'GEM\n  remote: https://rubygems.org/\n  specs:\n    rails (6.0.0)\n      actionpack (= 6.0.0)\n    nokogiri (1.10.0-x86_64-linux)\n\nPLATFORMS\n  ruby\n' }), ['RubyGems:nokogiri@1.10.0', 'RubyGems:rails@6.0.0']);
+  assert.deepEqual(from({ 'go.mod': 'module example.com/app\n\ngo 1.21\n\nrequire (\n\tgithub.com/gin-gonic/gin v1.7.0\n\tgolang.org/x/net v0.1.0 // indirect\n)\n\nrequire github.com/a/b v2.0.0+incompatible\n' }), ['Go:github.com/a/b@2.0.0', 'Go:github.com/gin-gonic/gin@1.7.0', 'Go:golang.org/x/net@0.1.0']);
+  assert.deepEqual(from({ 'Cargo.lock': '[[package]]\nname = "app"\nversion = "0.1.0"\n\n[[package]]\nname = "time"\nversion = "0.1.43"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' }), ['crates.io:time@0.1.43']);
+  assert.deepEqual(from({ 'pom.xml': '<project><properties><log.version>2.14.1</log.version></properties><dependencies><dependency><groupId>org.apache.logging.log4j</groupId><artifactId>log4j-core</artifactId><version>${log.version}</version></dependency><dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.12</version><scope>test</scope></dependency></dependencies></project>' }), ['Maven:junit:junit@4.12 dev', 'Maven:org.apache.logging.log4j:log4j-core@2.14.1']);
+  assert.deepEqual(from({ 'app/build.gradle.kts': 'dependencies {\n  implementation("com.squareup.okhttp3:okhttp:3.12.0")\n  testImplementation("junit:junit:4.12")\n}\n' }), ['Maven:com.squareup.okhttp3:okhttp@3.12.0', 'Maven:junit:junit@4.12 dev']);
+  assert.deepEqual(from({ 'App.csproj': '<Project><ItemGroup><PackageReference Include="Newtonsoft.Json" Version="12.0.1" /></ItemGroup></Project>' }), ['NuGet:Newtonsoft.Json@12.0.1']);
+  assert.deepEqual(from({ 'pubspec.lock': 'packages:\n  http:\n    dependency: "direct main"\n    description:\n      name: http\n    source: hosted\n    version: "0.12.0"\n  flutter:\n    dependency: "direct main"\n    source: sdk\n    version: "0.0.0"\n' }), ['Pub:http@0.12.0']);
+});
+
+test('lock files and loose versions', async () => {
+  const run = (files, options) => runCheck(lists, makeProject(files, { pkg: null, ...options }));
+  assert.deepEqual(rulesOf(await run({ 'package.json': '{"dependencies":{"a":"*"}}' }, { origin: 'github' })), ['loose-version', 'no-lockfile']);
+  assert.deepEqual(rulesOf(await run({ 'package.json': '{"dependencies":{"a":"^1.0.0"}}', 'package-lock.json': '{"packages":{}}', 'yarn.lock': '' })), ['two-lockfiles']);
+  assert.deepEqual(rulesOf(await run({ 'requirements.txt': 'flask\n' })), ['loose-version']);
+  assert.deepEqual(rulesOf(await run({ 'composer.json': '{"require":{"a/b":"^1.0"}}' })), ['no-lockfile']);
+});

@@ -1,0 +1,113 @@
+// Runs every check and collects what they find. A check that fails never stops the others.
+import { CODE_CHECKS, SITE_CHECKS } from '../checks/index.js';
+import { RULES } from '../rules/index.js';
+import { isEntryName } from '../checks/project/structure.js';
+
+const IN_TESTS = new Set(['leaked-key', 'leaked-webhook', 'private-key-file', 'database-password-in-url', 'merge-conflict', 'syntax-error']);
+// When both are found on one line, only the first says something new.
+const COVERS = {
+  'sql-injection': ['sql-string-building'], 'command-injection': ['command-string-building'], 'code-from-input': ['code-from-text'],
+  'xss-from-input': ['html-from-variable'], 'leaked-key': ['hardcoded-secret', 'default-secret'], 'leaked-webhook': ['hardcoded-secret'], 'test-key': ['hardcoded-secret'],
+  'browser-api-key': ['hardcoded-secret'], 'database-password-in-url': ['hardcoded-secret'], 'hardcoded-login': ['hardcoded-secret', 'plain-text-password'], 'cors-any-site-login': ['cors-any-site'],
+  'fast-password-hash': ['weak-hash'], 'docker-secret': ['hardcoded-secret'], 'secret-in-public-setting': ['hardcoded-secret'], 'default-secret': ['hardcoded-secret'],
+  'control-no-name': ['fake-link'], 'broken-import': ['wrong-case-import'], 'jwt-not-verified': ['jwt-no-expiry'],
+};
+const LEVELS = ['potential', 'likely', 'confirmed'];
+const lower = (certainty, to) => (LEVELS.indexOf(certainty) > LEVELS.indexOf(to) ? to : certainty);
+
+export async function runChecks(list, subject, context, { onProgress = async () => {}, signal, from = 0, to = 100 } = {}) {
+  const hits = [];
+  const runs = [];
+  const notes = [];
+  const total = list.reduce((n, c) => n + c.share, 0);
+  let done = 0;
+  for (const { check, step, share } of list) {
+    const at = (part) => Math.round(from + ((done + share * part) / total) * (to - from));
+    const run = { id: check.id, surface: check.surface, fields: check.fields, status: 'checked', why: null };
+    runs.push(run);
+    let applies = false;
+    try {
+      applies = check.applies(subject);
+    } catch (err) {
+      console.error(`The check "${check.id}" could not decide whether it applies:`, err);
+    }
+    if (!applies) {
+      run.status = 'not-applicable';
+      run.why = check.notApplicable ?? null;
+      done += share;
+      continue;
+    }
+    await onProgress(at(0), step);
+    signal?.throwIfAborted();
+    if (subject.blocked && check.id !== 'site-connection') {
+      Object.assign(run, { status: 'failed', why: subject.blocked });
+      done += share;
+      continue;
+    }
+    const found = [];
+    try {
+      await check.run({
+        ...context, signal,
+        report: (hit) => {
+          if (!RULES[hit.rule]) throw new Error(`Unknown rule: ${hit.rule}`);
+          found.push({ certainty: 'confirmed', ...hit, check: check.id });
+        },
+        note: (text, { incomplete = false } = {}) => {
+          notes.push(text);
+          if (incomplete) Object.assign(run, { status: 'partial', why: text });
+        },
+        progress: async (part) => onProgress(at(part), step),
+      });
+    } catch (err) {
+      signal?.throwIfAborted();
+      const known = /could not be (reached|opened)|switched off|took too long/i.test(err?.message ?? '');
+      if (known) notes.push(err.message);
+      else console.error(`The check "${check.id}" stopped:`, err);
+      Object.assign(run, { status: found.length ? 'partial' : 'failed', why: known ? err.message : 'This check stopped because of an internal problem, so its results may be incomplete.' });
+    }
+    for (const h of found) hits.push(h);
+    done += share;
+  }
+  return { hits, runs, notes };
+}
+
+// Checks the code, the live site, or both. Either may be null.
+export async function scanApp({ project = null, site = null }, { online = true, services, allowLocal = false, onProgress, signal } = {}) {
+  const middle = project && site ? 65 : project ? 100 : 0;
+  const code = project ? await runChecks(CODE_CHECKS, project, { project, online, ...(services && { services }) }, { onProgress, signal, from: 0, to: middle }) : null;
+  const live = site ? await runChecks(SITE_CHECKS, site, { site, allowLocal }, { onProgress, signal, from: middle, to: 100 }) : null;
+  return {
+    hits: tidy([...(code?.hits ?? []), ...(live?.hits ?? [])], project),
+    runs: [...(code?.runs ?? []), ...(live?.runs ?? [])],
+    notes: [...(project?.notes ?? []), ...(site?.notes ?? []), ...(code?.notes ?? []), ...(live?.notes ?? [])],
+  };
+}
+
+// Leaves out what does not matter, and lowers the certainty where the surroundings give reason to.
+export function tidy(hits, project) {
+  const seen = new Set();
+  const kept = [];
+  for (const hit of hits) {
+    const rule = RULES[hit.rule];
+    const file = hit.file ? project?.byPath.get(hit.file) : null;
+    if (file?.isTest && rule.field !== 'testing') {
+      if (!IN_TESTS.has(hit.rule)) continue;
+      hit.certainty = lower(hit.certainty, 'potential');
+    }
+    if (file?.isExample) {
+      if (rule.field !== 'security') continue;
+      hit.certainty = lower(hit.certainty, 'potential');
+    }
+    if (hit.rule === 'syntax-error' && project?.loadedFiles && !project.loadedFiles.has(hit.file) && !isEntryName(file?.name ?? '') && /^(javascript|typescript)$/.test(file?.lang ?? '')) {
+      hit.certainty = 'potential';
+      hit.note = `${hit.note}. Nothing else loads this file, so it may not matter`;
+    }
+    const key = [hit.rule, hit.group ?? '', hit.file ?? hit.url ?? '', hit.line ?? '', hit.line ? '' : hit.note ?? ''].join('|');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push(hit);
+  }
+  const atLine = new Map();
+  for (const h of kept) if (h.file && h.line) (atLine.get(`${h.file}:${h.line}`) ?? atLine.set(`${h.file}:${h.line}`, new Set()).get(`${h.file}:${h.line}`)).add(h.rule);
+  return kept.filter((h) => !h.file || !h.line || ![...atLine.get(`${h.file}:${h.line}`)].some((other) => COVERS[other]?.includes(h.rule)));
+}

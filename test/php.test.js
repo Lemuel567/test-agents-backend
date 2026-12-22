@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import check from '../src/checks/text/php.js';
+import { makeProject, rulesOf, runCheck } from './helpers.js';
+
+const CASES = [
+  ['sql-injection', 'variable in quotes', "<?php\n$id = $_GET['id'];\n$r = mysqli_query($c, \"SELECT * FROM users WHERE id = '$id'\");", "<?php\n$id = (int) $_GET['id'];\n$r = mysqli_query($c, \"SELECT * FROM users WHERE id = $id\");"],
+  ['sql-injection', 'joined', "<?php\n$sql = 'SELECT * FROM users WHERE name = \"' . $_POST['name'] . '\"';\n$c->query($sql);", "<?php\n$q = $c->prepare('SELECT * FROM users WHERE name = ?');\n$q->execute([$_POST['name']]);"],
+  ['sql-injection', 'escaped', "<?php\n$n = trim($_POST['n']);\n$c->query(\"INSERT INTO t (n) VALUES ('$n')\");", "<?php\n$n = mysqli_real_escape_string($c, trim($_POST['n']));\n$c->query(\"INSERT INTO t (n) VALUES ('$n')\");"],
+  ['xss-from-input', 'echo', "<p><?php echo $_GET['q']; ?></p>", "<p><?php echo htmlspecialchars($_GET['q']); ?></p>"],
+  ['xss-from-input', 'short echo', "<p><?= $_GET['q'] ?></p>", "<p><?= htmlspecialchars($_GET['q']) ?></p>"],
+  ['html-from-variable', 'stored text', "<?php while ($row = $r->fetch_assoc()) { ?><td><?php echo $row['comment']; ?></td><?php } ?>", "<?php while ($row = $r->fetch_assoc()) { ?><td><?php echo htmlspecialchars($row['comment']); ?></td><?php } ?>"],
+  ['file-include-input', 'include', "<?php\ninclude 'pages/' . $_GET['page'] . '.php';", "<?php\n$page = $_GET['page'];\nif (in_array($page, ['home', 'about'], true)) { include \"pages/$page.php\"; }"],
+  ['command-injection', 'shell_exec', "<?php\necho shell_exec('ping ' . $_POST['ip']);", "<?php\necho shell_exec('ping ' . escapeshellarg($_POST['ip']));"],
+  ['code-from-input', 'eval', "<?php\neval($_REQUEST['code']);", "<?php\nevaluate($x);"],
+  ['unsafe-deserialization', 'unserialize', "<?php\n$o = unserialize($_COOKIE['cart']);", "<?php\n$o = json_decode($_COOKIE['cart'], true);"],
+  ['path-traversal', 'readfile', "<?php\nreadfile('files/' . $_GET['f']);", "<?php\nreadfile('files/' . basename($_GET['f']));"],
+  ['open-redirect', 'header', "<?php\nheader('Location: ' . $_GET['next']);\nexit;", "<?php\nheader('Location: home.php');\nexit;"],
+  ['redirect-without-exit', 'login check', "<?php\nif (!isset($_SESSION['user'])) {\n  header('Location: login.php');\n}\necho 'secret';", "<?php\nif (!isset($_SESSION['user'])) {\n  header('Location: login.php');\n  exit;\n}\necho 'secret';"],
+  ['removed-function', 'mysql_query', "<?php\n$r = mysql_query('SELECT 1');", "<?php\n$r = mysqli_query($c, 'SELECT 1');"],
+  ['db-no-password', 'root', "<?php\n$c = mysqli_connect('localhost', 'root', '', 'shop');", "<?php\n$c = mysqli_connect(getenv('DB_HOST'), getenv('DB_USER'), getenv('DB_PASS'), 'shop');"],
+  ['fast-password-hash', 'md5', "<?php\n$p = md5($_POST['password']);", "<?php\n$p = password_hash($_POST['password'], PASSWORD_DEFAULT);"],
+  ['plain-text-password', 'comparison', "<?php\nif ($row['password'] == $password) { $_SESSION['ok'] = 1; }", "<?php\nif (password_verify($password, $row['password'])) { $_SESSION['ok'] = 1; }\nif ($password != $confirm) { echo 'No'; }"],
+  ['error-details-leak', 'die with details', "<?php\n$r = mysqli_query($c, 'SELECT 1') or die(mysqli_error($c));", "<?php\n$r = mysqli_query($c, 'SELECT 1');\nif (!$r) { error_log(mysqli_error($c)); }"],
+  ['upload-unrestricted', 'move_uploaded_file', "<?php\nmove_uploaded_file($_FILES['f']['tmp_name'], 'up/' . $_FILES['f']['name']);", "<?php\n$ext = pathinfo($_FILES['f']['name'], PATHINFO_EXTENSION);\nif (in_array($ext, ['png'])) { move_uploaded_file($_FILES['f']['tmp_name'], 'up/' . bin2hex(random_bytes(8)) . '.png'); }"],
+  ['predictable-token', 'rand', "<?php\n$otp = rand(100000, 999999);", "<?php\n$otp = random_int(100000, 999999);"],
+  ['mass-assignment', 'Laravel', "<?php\nUser::create($request->all());", "<?php\nUser::create($request->only('name', 'email'));"],
+  ['csrf-off', 'forms', "<?php\nsession_start();\nif ($_SESSION['id']) { $q = $c->prepare('UPDATE users SET bio = ? WHERE id = ?'); $q->execute([$_POST['bio'], $_SESSION['id']]); }", "<?php\nsession_start();\nif ($_SESSION['id'] && hash_equals($_SESSION['csrf'], $_POST['csrf'])) { $q = $c->prepare('UPDATE users SET bio = ? WHERE id = ?'); $q->execute([$_POST['bio'], $_SESSION['id']]); }"],
+];
+
+for (const [rule, name, flawed, clean] of CASES) {
+  test(`${rule}: ${name}`, async () => {
+    const bad = await runCheck(check, makeProject({ 'page.php': flawed }, { pkg: null }));
+    assert.ok(rulesOf(bad).includes(rule), `missed in flawed code. Found: ${rulesOf(bad)}`);
+    const good = await runCheck(check, makeProject({ 'page.php': clean }, { pkg: null }));
+    assert.ok(!rulesOf(good).includes(rule), `false alarm in clean code: ${JSON.stringify(good.filter((h) => h.rule === rule))}`);
+  });
+}
+
+test('line numbers are right in pages that mix HTML and PHP', async () => {
+  const hits = await runCheck(check, makeProject({ 'a.php': '<html>\n<body>\n<?php /* a\nb */ $q = $_GET["q"]; ?>\n<p>\n<?= $q ?>\n</p>' }, { pkg: null }));
+  assert.deepEqual(hits.map((h) => [h.rule, h.line]), [['xss-from-input', 6]]);
+});

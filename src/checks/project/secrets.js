@@ -1,0 +1,124 @@
+// Looks for passwords and keys in every text file, including settings files and finished bundles.
+import { KEY_PATTERNS } from '../../engine/mask.js';
+import { isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+
+const DB_URL = /\b(postgres(?:ql)?|mysql2?|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|cockroachdb):\/\/([^\s:/@'"`<>{}$]+):([^\s@'"`]+)@([^\s/'"`?]+)/gi;
+const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.(eyJ[A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]{16,}/g;
+const PUBLIC_PREFIX = /^(VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|NUXT_PUBLIC_|GATSBY_|PUBLIC_|VUE_APP_)/;
+const PRIVATE_NAME = /SECRET|PRIVATE|PASSWORD|SERVICE_ROLE|SERVICE_KEY|DB_|DATABASE|MONGO|JWT_S|OPENAI|ANTHROPIC|SENDGRID|TWILIO_AUTH|SMTP/;
+const SAMPLE_ENV = /\.(example|sample|template|dist|defaults?|test|ci|schema)$|(example|sample|template)\.env$|^env\.(example|sample)/i;
+const CONFIG_LANGS = new Set(['json', 'yaml', 'config', 'xml', 'env', 'terraform']);
+const NOT_CONFIG = /(^|\/)(package(-lock)?|composer|tsconfig[\w.]*|jsconfig|manifest|openapi|swagger|[\w.-]*schema[\w.-]*|angular|nx|turbo|lerna|renovate)\.(json|ya?ml)$|(^|\/)(locales?|i18n|lang|langs|translations?|messages)\/|(^|\/)(docker-)?compose[\w.-]*\.ya?ml$|(^|\/)\.github\//i;
+
+// Values that say about themselves that they are only an example.
+const SAYS_SAMPLE = /sample|example|dummy|change.?(me|this)|placeholder|your|replace|insert|xxx|foobar|^(this|my).*(secret|key|password)|supersecret|not.?(a.?)?(real|secure)/i;
+
+function isMadeUp(value) {
+  if (/EXAMPLE|SAMPLE|DUMMY|PLACEHOLDER|FAKE|REDACTED|YOUR|x{6,}|0{8,}|1234567|abcdefg/i.test(value)) return true;
+  const body = value.replace(/^[a-z]+[-_](live|test|ant|proj)?[-_]?/i, '');
+  return new Set(body).size < 6; // Only a few different characters, such as "aaaa…".
+}
+
+function payloadOf(part) {
+  try {
+    return JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export default {
+  id: 'secrets',
+  surface: 'Passwords and keys in files',
+  fields: ['security'],
+  applies: () => true,
+
+  async run({ project, report }) {
+    for (const file of project.all) {
+      if (/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(file.path) || file.lang === 'lock') continue;
+      findKeys(file, project, report);
+      if (file.lang === 'env') readEnv(file, project, report);
+      else if (CONFIG_LANGS.has(file.lang) && !NOT_CONFIG.test(file.path) && !file.isTest) readConfig(file, report);
+      if (/(^|\/)(firestore|storage|database)\.rules(\.json)?$/.test(file.path)) readFirebaseRules(file, report);
+    }
+  },
+};
+
+function findKeys(file, project, report) {
+  const isSample = file.isTest || file.isExample || file.lang === 'docs';
+  const hit = (rule, index, certainty, note, secret) => report({ rule, file: file.path, line: file.lineAt(index), certainty: isSample && certainty !== 'potential' ? 'potential' : certainty, note, secrets: secret ? [secret] : [] });
+  // A .env file that git ignores is where keys belong. readEnv() handles those.
+  const isPrivateEnv = file.lang === 'env' && !SAMPLE_ENV.test(file.name);
+
+  for (const { name, re, level } of KEY_PATTERNS) {
+    for (const m of file.text.matchAll(re)) {
+      if (name === 'Private key') {
+        const body = file.text.slice(m.index + m[0].length, m.index + 400).replace(/\\n|\s|["'+]/g, '');
+        if (!/^[A-Za-z0-9+/=:,.-]{60,}/.test(body) || isMadeUp(body.slice(0, 80))) continue;
+        hit('private-key-file', m.index, 'confirmed');
+        continue;
+      }
+      if (isPrivateEnv || isMadeUp(m[0])) continue;
+      if (level === 'public') {
+        if (!/firebase|authDomain|messagingSenderId|maps\.googleapis/i.test(file.text)) hit('browser-api-key', m.index, 'potential', name, m[0]);
+        else if (/maps\.googleapis/i.test(file.text)) hit('browser-api-key', m.index, 'likely', name, m[0]);
+      } else hit(level === 'low' ? 'test-key' : /webhook|bot token/i.test(name) ? 'leaked-webhook' : 'leaked-key', m.index, 'confirmed', name, m[0]);
+    }
+  }
+  for (const m of file.text.matchAll(JWT)) {
+    const claims = payloadOf(m[1]);
+    if (claims?.role === 'service_role' && !isPrivateEnv) hit('leaked-key', m.index, 'confirmed', 'Supabase service key. It skips every access rule in your database', m[0]);
+  }
+  if (!isPrivateEnv) {
+    for (const m of file.text.matchAll(DB_URL)) {
+      if (isSamplePassword(m[3], m[4]) || /^\s*(#|\/\/|\*)/.test(file.lines[file.lineAt(m.index) - 1])) continue;
+      hit('database-password-in-url', m.index, 'confirmed', `${m[1]} at ${m[4]}`, m[3]);
+    }
+  }
+  void project;
+}
+
+function readEnv(file, project, report) {
+  const isSample = SAMPLE_ENV.test(file.name);
+  let secrets = 0;
+  file.lines.forEach((text, i) => {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][\w.]*)\s*=\s*(["']?)(.*?)\2\s*(?:#.*)?$/.exec(text);
+    if (!m || !m[3]) return;
+    const [, name, , value] = m;
+    if (PUBLIC_PREFIX.test(name) && PRIVATE_NAME.test(name) && !/ANON|PUBLISHABLE|PUBLIC_KEY/.test(name)) report({ rule: 'secret-in-public-setting', file: file.path, line: i + 1, certainty: isSample ? 'likely' : 'confirmed', note: name, secrets: [value] });
+    const hasPassword = /:\/\/[^\s:/@]+:([^\s@]+)@([^\s/]+)/.exec(value);
+    const isSecret = (SECRET_FIELD.test(name.toLowerCase()) && looksLikeSecret(value, name)) || (hasPassword && !isSamplePassword(hasPassword[1], hasPassword[2])) || KEY_PATTERNS.some((k) => k.level !== 'public' && new RegExp(k.re.source).test(value) && !isMadeUp(value));
+    if (!isSecret || (isSample && SAYS_SAMPLE.test(value))) return;
+    secrets++;
+    if (isSample && !hasPassword && !KEY_PATTERNS.some((k) => new RegExp(k.re.source).test(value))) report({ rule: 'hardcoded-secret', file: file.path, line: i + 1, certainty: 'potential', note: `${name} looks like a real value`, secrets: [value] });
+  });
+  if (isSample || !secrets || file.isExample || file.isTest) return;
+  const ignored = project.isIgnored(file.path);
+  const note = `${secrets} ${secrets === 1 ? 'value looks' : 'values look'} secret`;
+  if (project.origin === 'github') report({ rule: 'env-file-included', file: file.path, line: 1, certainty: 'confirmed', note });
+  else if (ignored) report({ rule: 'env-file-in-zip', file: file.path, line: 1, certainty: 'confirmed', note });
+  else report({ rule: 'env-file-included', file: file.path, line: 1, certainty: 'likely', note });
+}
+
+function readConfig(file, report) {
+  file.lines.forEach((text, i) => {
+    const m = file.lang === 'xml'
+      ? /<([\w.-]+)>([^<]{4,})<\/\1>|(?:name|key)="([\w.:-]+)"\s+(?:value|connectionString)="([^"]{4,})"/i.exec(text)
+      : /^\s*(?:-\s+)?["']?([\w.-]+)["']?\s*[:=]\s*(["']?)([^"'#,]{4,}?)\2\s*,?\s*(?:#.*)?$/.exec(text);
+    if (!m) return;
+    const name = file.lang === 'xml' ? m[1] ?? m[3] : m[1];
+    const value = file.lang === 'xml' ? m[2] ?? m[4] : m[3];
+    if (SECRET_FIELD.test(name) && looksLikeSecret(value, name) && !(/(^|\/)(\.travis|\.gitlab-ci|\.circleci|\.github|test|ci)/.test(file.path) && SAYS_SAMPLE.test(value)) && !/^[\w-]*\.(json|ya?ml|pem|key|crt)$/.test(value)) report({ rule: 'hardcoded-secret', file: file.path, line: i + 1, certainty: file.isExample ? 'potential' : 'likely', note: `The value of "${name}" is written out`, secrets: [value] });
+    const connection = /\b(?:password|pwd)\s*=\s*([^;"']{4,})/i.exec(text);
+    if (connection && /(server|data source|host)\s*=/i.test(text) && looksLikeSecret(connection[1], 'password')) report({ rule: 'database-password-in-url', file: file.path, line: i + 1, certainty: 'confirmed', note: 'Connection text with a password', secrets: [connection[1]] });
+  });
+}
+
+function readFirebaseRules(file, report) {
+  const text = file.text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+  for (const m of text.matchAll(/allow\s+([\w,\s]*(?:read|write|create|update|delete)[\w,\s]*?)\s*(?::\s*if\s+(true)\s*)?;/g)) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `${m[1].trim().replace(/\s+/g, ' ')} is allowed for everyone` });
+  for (const m of text.matchAll(/request\.time\s*<\s*timestamp\.date\((\d{4}),\s*(\d+),\s*(\d+)\)/g)) {
+    if (new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) > new Date()) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `Test mode: open to everyone until ${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` });
+  }
+  if (file.name.endsWith('.json')) for (const m of text.matchAll(/"\.(read|write)"\s*:\s*"?true"?/g)) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `Everyone can ${m[1]}` });
+}

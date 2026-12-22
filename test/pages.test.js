@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import pages from '../src/checks/web/pages.js';
+import { makeProject, rulesOf, runCheck } from './helpers.js';
+
+const page = (body, head = '') => `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Corner shop in Accra</title>\n<meta name="description" content="Fresh food, delivered.">\n<meta property="og:title" content="Corner shop">\n<link rel="icon" href="data:,">\n${head}</head>\n<body>\n<h1>Corner shop</h1>\n${body}\n</body>\n</html>\n`;
+const run = (files, options) => runCheck(pages, makeProject(files, { pkg: null, ...options }));
+
+test('a well-made page is quiet', async () => {
+  const html = page('<img src="data:," alt="A loaf"><label for="q">Search</label><input id="q"><button>Go</button><a href="#top">Top</a><button aria-label="Close"><i class="x"></i></button><h2>Bread</h2><h3>Rye</h3>', '<script src="data:," defer></script>\n');
+  assert.deepEqual(await run({ 'index.html': html }), []);
+});
+
+const FLAWS = [
+  ['image-no-alt', '<img src="data:,">'],
+  ['input-no-label', '<input type="text" placeholder="Name">'],
+  ['control-no-name', '<button><i class="fa fa-trash"></i></button>'],
+  ['control-no-name', '<a href="https://x.example"><img src="data:," alt=""></a>'],
+  ['click-no-keyboard', '<div onclick="open()">Open</div>'],
+  ['fake-link', '<a href="javascript:void(0)">Open</a>'],
+  ['tab-order', '<button tabindex="3">Go</button>'],
+  ['media-access', '<video src="data:," autoplay></video>'],
+  ['frame-no-title', '<iframe src="https://x.example"></iframe>'],
+  ['aria-misuse', '<div aria-labeledby="x">Hi</div>'],
+  ['aria-misuse', '<div role="buton">Hi</div>'],
+  ['heading-order', '<h2>A</h2><h4>B</h4>'],
+  ['duplicate-id', '<p id="a">1</p><p id="a">2</p>'],
+  ['password-in-address', '<form method="get" action="/login"><label>P <input type="password"></label></form>'],
+  ['password-in-address', '<form action="/login"><label>P <input type="password"></label></form>'],
+  ['password-over-http', '<form method="post" action="http://shop.example/login"><label>P <input type="password"></label></form>'],
+  ['site-mixed-content', '<img alt="x" src="http://shop.example/a.png">'],
+  ['script-no-integrity', '<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.min.js"></script>'],
+  ['broken-link', '<a href="about.html">About</a>'],
+  ['missing-image', '<img alt="x" src="images/logo.png">'],
+  ['broken-import', '<script src="app.js"></script>'],
+];
+for (const [rule, body] of FLAWS) {
+  test(`${rule}: ${body.slice(0, 60)}`, async () => assert.deepEqual(rulesOf(await run({ 'index.html': page(body) })), [rule]));
+}
+
+test('missing parts of the head', async () => {
+  const html = '<html><head><title>Document</title></head><body><p>Hi</p></body></html>';
+  assert.deepEqual(rulesOf(await run({ 'index.html': html })), ['no-description', 'no-icon', 'no-link-preview', 'no-page-language', 'no-page-title', 'no-viewport']);
+  assert.deepEqual(rulesOf(await run({ 'index.html': page('', '<meta name="robots" content="noindex">').replace('initial-scale=1', 'initial-scale=1, maximum-scale=1') })), ['hidden-from-search', 'zoom-disabled']);
+});
+
+test('template code does not hide or cause problems', async () => {
+  assert.deepEqual(await run({ 'a.ejs': '<% if (user) { %>\n<img src="<%= user.photo %>" alt="<%= user.name %>">\n<button><%= label %></button>\n<%- include("footer") %>\n<% } %>' }), []);
+  assert.deepEqual((await run({ 'a.ejs': '<p><%- comment.text %></p>\n<img src="<%= x %>">' })).map((h) => `${h.rule}:${h.line}`), ['html-from-variable:1', 'image-no-alt:2']);
+  assert.deepEqual(rulesOf(await run({ 'a.php': '<?php $a = 1; ?>\n<input name="q">\n<button><?= $label ?></button>' })), ['input-no-label']);
+});
+
+test('Vue templates', async () => {
+  assert.deepEqual((await run({ 'A.vue': '<script setup>\nconst a = "<img>";\n</script>\n<template>\n  <img :src="a" :alt="b">\n  <img :src="a">\n  <div @click="go">Go</div>\n  <p v-html="text"></p>\n</template>' })).map((h) => `${h.rule}:${h.line}`).sort(), ['click-no-keyboard:7', 'html-from-variable:8', 'image-no-alt:6']);
+});
+
+test('focus styles that were removed', async () => {
+  assert.deepEqual((await run({ 'a.css': 'a { color: red; }\nbutton:focus { outline: none; }\n' })).map((h) => `${h.rule}:${h.line}`), ['focus-hidden:2']);
+  assert.deepEqual(await run({ 'a.css': 'button:focus { outline: none; box-shadow: 0 0 0 3px blue; }\n' }), []);
+  assert.deepEqual(await run({ 'a.css': 'button:focus { outline: none; }\nbutton:focus-visible { outline: 2px solid blue; }\n' }), []);
+  assert.deepEqual(rulesOf(await run({ 'a.jsx': 'export const A = () => <input aria-label="a" className="p-2 outline-none" />;' })), ['focus-hidden']);
+  assert.deepEqual(await run({ 'a.jsx': 'export const A = () => <input aria-label="a" className="outline-none focus:ring-2" />;' }), []);
+});
+
+test('trackers need a consent question, sign-up forms need a privacy page', async () => {
+  const tracker = "<script>gtag('config', 'G-AB12CD34EF')</script>";
+  assert.deepEqual(rulesOf(await run({ 'index.html': page(tracker) })), ['trackers']);
+  assert.deepEqual(await run({ 'index.html': page(`${tracker}<div class="cookie-banner"></div>`) }), []);
+  const form = '<form method="post"><h2>Sign up</h2><label>Mail <input type="email"></label></form>';
+  assert.deepEqual(rulesOf(await run({ 'index.html': page(form) })), ['no-privacy-page']);
+  assert.deepEqual(await run({ 'index.html': page(`${form}<a href="privacy.html">Privacy policy</a>`), 'privacy.html': page('') }), []);
+});

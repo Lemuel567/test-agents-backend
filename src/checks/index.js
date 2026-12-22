@@ -1,0 +1,48 @@
+// Every check, in the order they run. Later checks use what earlier ones found out about the app.
+import js from './js/index.js';
+import python from './text/python.js';
+import php from './text/php.js';
+import others from './text/others.js';
+import structure from './project/structure.js';
+import api from './project/api.js';
+import secrets from './project/secrets.js';
+import containers from './project/containers.js';
+import upkeep from './project/upkeep.js';
+import tests from './project/tests.js';
+import docs from './project/docs.js';
+import packageLists from './packages/lists.js';
+import packageProblems from './packages/problems.js';
+import pages from './web/pages.js';
+import siteConnection from './site/connection.js';
+import siteHeaders from './site/headers.js';
+import siteBrowser from './site/browser.js';
+import sitePages from './site/pages.js';
+import siteLinks from './site/links.js';
+import siteSpeed from './site/speed.js';
+
+// `step` is shown while the check runs. `share` is roughly how much of the time it takes.
+export const CODE_CHECKS = [
+  { check: js, step: 'Reading the JavaScript and TypeScript', share: 30 },
+  { check: python, step: 'Reading the Python', share: 4 },
+  { check: php, step: 'Reading the PHP', share: 4 },
+  { check: others, step: 'Reading the other program code', share: 3 },
+  { check: structure, step: 'Following how the files fit together', share: 3 },
+  { check: api, step: 'Mapping the server addresses', share: 3 },
+  { check: secrets, step: 'Looking for passwords and keys', share: 5 },
+  { check: containers, step: 'Reading the Docker and automation files', share: 1 },
+  { check: pages, step: 'Checking the pages and styles', share: 6 },
+  { check: upkeep, step: 'Looking for copies and leftovers', share: 4 },
+  { check: tests, step: 'Looking at the tests', share: 2 },
+  { check: docs, step: 'Checking the docs and setup', share: 2 },
+  { check: packageLists, step: 'Reading the package lists', share: 1 },
+  { check: packageProblems, step: 'Looking up known problems in the packages', share: 12 },
+];
+
+export const SITE_CHECKS = [
+  { check: siteConnection, step: 'Checking the secure connection', share: 2 },
+  { check: siteHeaders, step: 'Checking the safety headers and cookies', share: 2 },
+  { check: siteBrowser, step: 'Opening the pages in a browser', share: 40 },
+  { check: sitePages, step: 'Reading the live pages', share: 8 },
+  { check: siteLinks, step: 'Following the links', share: 20 },
+  { check: siteSpeed, step: 'Checking the speed', share: 12 },
+];

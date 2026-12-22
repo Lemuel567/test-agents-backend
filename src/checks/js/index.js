@@ -1,0 +1,200 @@
+// Runs every JavaScript and TypeScript check on every script in the app, including scripts inside HTML and Vue files.
+import { Linter } from 'eslint';
+import tsParser from '@typescript-eslint/parser';
+import a11y from 'eslint-plugin-jsx-a11y';
+import reactHooks from 'eslint-plugin-react-hooks';
+import globals from 'globals';
+import { browserRules } from './browser.js';
+import { bugRules, labelRules, reactRules } from './bugs.js';
+import { commonRules } from './common.js';
+import { CORE, NOT_FOR_TYPESCRIPT, noteFor } from './core.js';
+import { factRules } from './facts.js';
+import { serverRules } from './server.js';
+import { sideOf } from './side.js';
+import { createTaint } from './taint.js';
+import { scriptsIn } from './scripts.js';
+
+const FILES = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'].map((e) => `**/*.${e}`);
+const TIME_LIMIT = 150_000;
+const KNOWN_GLOBALS = new Set(['browser', 'node', 'nodeBuiltin', 'es2025', 'es2026', 'worker', 'serviceworker', 'jest', 'mocha', 'jasmine', 'vitest', 'jquery', 'webextensions', 'amd', 'commonjs', 'greasemonkey', 'devtools', 'vue', 'bunBuiltin', 'denoBuiltin', 'chai', 'embertest', 'protractor', 'mongo', 'audioWorklet']
+  .flatMap((env) => Object.keys(globals[env] ?? {}))
+  .concat('google', 'gtag', 'dataLayer', 'ga', 'fbq', 'FB', 'gapi', 'grecaptcha', 'hcaptcha', 'turnstile', 'Stripe', 'PaystackPop', 'FlutterwaveCheckout', 'paypal', 'Razorpay', 'cy', 'Cypress', 'React', 'ReactDOM', 'Vue', 'axios', '_', 'moment', 'dayjs', 'bootstrap', 'Swal', 'Chart', 'L', 'firebase', 'gsap', 'ScrollTrigger', 'THREE', 'd3', 'io', 'Swiper', 'AOS', 'Popper', 'hljs', 'Prism', 'marked', 'DOMPurify', 'mapboxgl', 'emailjs', 'particlesJS', 'Typed', 'Splide', 'anime', 'p5', 'tf', 'cv', 'faceapi', '__DEV__', '__APP_VERSION__', 'define', 'chrome', 'browser', 'Deno', 'Bun', 'importScripts', 'workbox', 'SpreadsheetApp', 'DriveApp', 'Logger', 'Utilities', 'UrlFetchApp', 'wx', 'uni', 'getApp', 'Page', 'App', 'Component'));
+
+// ESLint calls are synchronous, so the file being read can be shared this way.
+let current = null;
+
+function mergeVisitors(parts) {
+  const merged = {};
+  for (const part of parts) {
+    for (const [selector, fn] of Object.entries(part)) {
+      const before = merged[selector];
+      merged[selector] = before ? (node) => { before(node); fn(node); } : fn;
+    }
+  }
+  return merged;
+}
+
+const plugin = {
+  rules: {
+    all: {
+      meta: { type: 'problem', schema: [] },
+      create({ sourceCode }) {
+        const { file, project, side, hit, facts, asyncExports } = current;
+        const taint = createTaint(sourceCode, { side, path: file.path });
+        const env = { src: sourceCode, taint, hit, file, project, side, facts, asyncExports, text: sourceCode.text };
+        const parts = [factRules(env), {
+          'TSEnumMember'(node) { current.declared.add(`${node.loc.start.line}:${node.id.name}`); },
+          'TSParameterProperty'(node) { current.declared.add(`${node.loc.start.line}:${(node.parameter.left ?? node.parameter).name}`); },
+          'TSModuleDeclaration'(node) { current.declaredRanges.push([node.loc.start.line, node.loc.end.line]); },
+        }];
+        if (!file.isTest) {
+          parts.push(commonRules(env), bugRules(env));
+          if (side !== 'browser') parts.push(serverRules(env));
+          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env));
+        }
+        return mergeVisitors(parts);
+      },
+    },
+  },
+};
+
+const coreRules = Object.fromEntries(Object.entries(CORE).map(([id, [, options = []]]) => [id, ['error', ...options]]));
+
+function configFor({ typescript, jsx, sourceType, isTest, side, isPart }) {
+  const rules = isTest ? {} : { ...coreRules };
+  if (typescript) for (const id of NOT_FOR_TYPESCRIPT) delete rules[id];
+  if (side === 'server') for (const id of Object.keys(rules)) if (id.startsWith('jsx-a11y/')) delete rules[id];
+  if (isPart) {
+    delete rules['no-unused-vars'];
+    delete rules['no-unused-expressions'];
+    delete rules['no-undef'];
+  } else if (sourceType === 'script' && rules['no-unused-vars']) rules['no-unused-vars'] = ['error', { ...CORE['no-unused-vars'][1][0], vars: 'local' }];
+  return [{
+    files: FILES,
+    plugins: { sentinel: plugin, 'jsx-a11y': a11y, 'react-hooks': reactHooks },
+    linterOptions: { reportUnusedDisableDirectives: 'off' },
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType,
+      ...(typescript ? { parser: tsParser, parserOptions: { ecmaFeatures: { jsx }, warnOnUnsupportedTypeScriptVersion: false } } : { parserOptions: { ecmaFeatures: { jsx: true } } }),
+    },
+    rules: { 'sentinel/all': 'error', ...rules },
+  }];
+}
+
+const configs = new Map();
+function config(options) {
+  const key = JSON.stringify(options);
+  if (!configs.has(key)) configs.set(key, configFor(options));
+  return configs.get(key);
+}
+
+function attempts(file, script) {
+  const isTs = script.typescript;
+  const isModule = /^\s*(?:import\s*[\w{*'"]|export\s+(?:default|const|let|var|function|class|async|\{|\*|type|interface|enum|abstract)|import\.meta)/m.test(script.code) || /\bimport\.meta\b/.test(script.code);
+  const type = script.isModule || isModule || /\.m[jt]s$/.test(file.path) ? 'module' : /\brequire\(|module\.exports|\bexports\.\w+\s*=/.test(script.code) ? 'commonjs' : 'script';
+  const first = { typescript: isTs, jsx: !isTs || /\.tsx$/.test(file.path) || Boolean(script.isPart), sourceType: isTs ? 'module' : type };
+  if (isTs) return [first, { ...first, jsx: !first.jsx }];
+  const others = ['module', 'commonjs', 'script'].filter((t) => t !== type && !(isModule && t !== 'module'));
+  return [first, ...others.map((sourceType) => ({ ...first, sourceType })), { typescript: true, jsx: true, sourceType: 'module' }];
+}
+
+function definesNames(text) {
+  return new Set([...text.matchAll(/^(?:var|let|const|function\*?|async function|class)\s+([A-Za-z_$][\w$]*)|^window\.([A-Za-z_$][\w$]*)\s*=/gm)].map((m) => m[1] ?? m[2]));
+}
+
+// Whether pages load scripts that are not part of the upload. Those may define any name.
+function usesUnknownScripts(project) {
+  const known = new Set(project.files.map((f) => f.name));
+  return project.files.some((f) => /^(html|php|template)$/.test(f.lang)
+    && [...f.text.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].some(([, src]) => /^(https?:)?\/\//.test(src) || !known.has(src.split(/[?#]/)[0].split('/').at(-1))));
+}
+
+export default {
+  id: 'code-js',
+  surface: 'JavaScript and TypeScript code',
+  fields: ['security', 'privacy', 'reliability', 'performance', 'accessibility', 'quality'],
+  notApplicable: 'The app has no JavaScript or TypeScript code.',
+  applies: (project) => project.files.some((f) => scriptsIn(f, { quick: true })),
+
+  async run({ project, report, note, progress }) {
+    const linter = new Linter({ configType: 'flat' });
+    const files = project.files.filter((f) => scriptsIn(f, { quick: true }));
+    const facts = new Map();
+    const waiting = [];
+    const started = Date.now();
+    const autoImports = project.hasPackage('nuxt', 'unplugin-auto-import', '@nuxt/kit');
+    const outsideScripts = usesUnknownScripts(project);
+    const shared = new Set();
+    for (const f of files) if (!/^\s*(import|export)\s/m.test(f.text)) for (const n of definesNames(f.text)) shared.add(n);
+
+    const asyncNames = new Map();
+    const asyncExports = (from, module, name) => {
+      if (!module.startsWith('.')) return false;
+      const target = project.resolveImport(from, module);
+      if (!target) return false;
+      if (!asyncNames.has(target.path)) asyncNames.set(target.path, new Set([...target.text.matchAll(/export\s+(default\s+)?async\s+function\s*(\w*)|export\s+const\s+(\w+)\s*=\s*async\b|exports\.(\w+)\s*=\s*async\b/g)].map((m) => (m[1] ? 'default' : (m[2] || m[3] || m[4])))));
+      return asyncNames.get(target.path).has(name);
+    };
+
+    let done = 0;
+    for (const file of files) {
+      if (Date.now() - started > TIME_LIMIT) {
+        note(`Reading the JavaScript took too long, so the last ${files.length - done} files were not checked.`);
+        break;
+      }
+      const side = sideOf(file, project);
+      const fileFacts = { path: file.path, side, imports: [], exports: {}, routes: [], uses: [] };
+      facts.set(file.path, fileFacts);
+      for (const script of scriptsIn(file)) {
+        const hits = [];
+        const hit = (rule, node, certainty, text, secrets) => hits.push({ rule, line: node.loc.start.line, certainty, note: text, secrets });
+        let messages = [];
+        let failure = null;
+        for (const attempt of attempts(file, script)) {
+          hits.length = 0;
+          Object.assign(fileFacts, { imports: [], exports: {}, routes: [], uses: [] });
+          current = { file, project, side, hit, facts: fileFacts, asyncExports, declared: new Set(), declaredRanges: [] };
+          const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
+          messages = linter.verify(script.code, config({ ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart) }), { filename: name, allowInlineConfig: false });
+          const fatal = messages.find((m) => m.fatal);
+          if (!fatal) {
+            failure = null;
+            break;
+          }
+          failure ??= fatal;
+        }
+        if (failure) {
+          const flow = /@flow\b/.test(script.code.slice(0, 500));
+          const templated = script.isPart ? /<\?php|<%|\{\{|\{%/.test(script.code) : /<%|\{%|\{\{[^}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
+          if (!flow && !templated) report({ rule: 'syntax-error', file: file.path, line: failure.line, certainty: 'confirmed', note: failure.message.replace(/^Parsing error:\s*/, '').split('\n')[0] });
+          continue;
+        }
+        for (const h of hits) report({ ...h, file: file.path });
+        for (const m of messages) {
+          const entry = CORE[m.ruleId];
+          if (!entry) continue;
+          const lines = file.lines;
+          if (/eslint-disable/.test(lines[m.line - 1] ?? '') || /eslint-disable-next-line/.test(lines[m.line - 2] ?? '')) continue;
+          const name = /['"`]([^'"`]+)['"`]/.exec(m.message)?.[1];
+          if (m.ruleId === 'no-alert' && !/alert/.test(m.message)) continue;
+          if (/-has-content$/.test(m.ruleId) && lines.slice(m.line - 1, m.line + 25).join('\n').split('>')[0].includes('{...')) continue;
+          if (m.ruleId === 'no-unused-vars' && (current.declared.has(`${m.line}:${name}`) || current.declaredRanges.some(([a, b]) => m.line >= a && m.line <= b) || /\.d\.ts$/.test(file.path))) continue;
+          const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? 'confirmed', note: noteFor(m.ruleId, m.message) ?? undefined };
+          if (m.ruleId === 'no-undef') {
+            if (autoImports || KNOWN_GLOBALS.has(name)) continue;
+            const isModule = fileFacts.imports.length || /^\s*export\s/m.test(script.code);
+            if (!isModule) {
+              waiting.push({ item, name });
+              continue;
+            }
+          }
+          report(item);
+        }
+      }
+      if (++done % 25 === 0) await progress(done / files.length);
+    }
+    for (const { item, name } of waiting) if (!shared.has(name) && !outsideScripts) report(item);
+    project.facts = facts;
+  },
+};

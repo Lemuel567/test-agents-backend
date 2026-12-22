@@ -1,0 +1,205 @@
+// Turns a ZIP, a folder or a GitHub link into a Project. Entries are read into memory only, with firm limits.
+import { readdir, readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import yauzl from 'yauzl';
+import { assetKind, foldersToSkip, LOCK_FILES } from './files.js';
+import { Project } from './project.js';
+
+export const LIMITS = {
+  zipBytes: 100 * 1024 * 1024,
+  entries: 250_000,
+  textFiles: 15_000,
+  fileBytes: 1_500_000,
+  lockBytes: 25_000_000,
+  totalBytes: 120_000_000,
+};
+
+// A problem the person can do something about. Its message is shown to them as it is.
+export class UserError extends Error {}
+
+const MANY = new Intl.NumberFormat('en-US');
+
+function decode(buffer) {
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.toString('utf16le').slice(1);
+  if (buffer.subarray(0, 8000).includes(0)) return null; // Binary.
+  return buffer.toString('utf8').replace(/^\uFEFF/, '');
+}
+
+function safePath(raw) {
+  const p = raw.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+  if (!p || p.startsWith('/') || /^[a-z]:/i.test(p) || p.includes('\0') || p.split('/').includes('..')) return null;
+  return p;
+}
+
+// Chooses what to read. `list` holds { path, size, read() }.
+async function buildProject(list, { name, origin }) {
+  const notes = [];
+  const decide = foldersToSkip(list.map((e) => e.path));
+  let wanted = list.filter((e) => !decide(e.path));
+  const isCode = (e) => /\.(js|jsx|ts|tsx|mjs|cjs|vue|svelte|astro|py|php|rb|java|kt|go|rs|cs|swift|dart|html|css|c|cpp|scala)$/i.test(e.path);
+  let skipKinds = ['tool', 'installed', 'output'];
+  if (!wanted.some(isCode) && list.some((e) => decide(e.path)?.kind === 'output' && isCode(e))) {
+    // Only finished build files were sent, so look at those instead.
+    skipKinds = ['tool', 'installed'];
+    wanted = list.filter((e) => !skipKinds.includes(decide(e.path)?.kind));
+    notes.push('Only finished build files were found, not the source code. Many checks need the source code, so send that if you have it.');
+  }
+
+  const folders = new Map();
+  for (const e of list) {
+    const skip = decide(e.path);
+    if (!skip || !skipKinds.includes(skip.kind)) continue;
+    const known = folders.get(skip.dir) ?? { path: skip.dir, kind: skip.kind, files: 0 };
+    known.files++;
+    folders.set(skip.dir, known);
+  }
+
+  const texts = [];
+  const assets = [];
+  const tooBig = [];
+  let total = 0;
+  let stopped = false;
+  for (const e of wanted) {
+    if (/(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i.test(e.path)) continue;
+    const kind = assetKind(e.path);
+    if (kind) {
+      assets.push({ path: e.path, size: e.size, kind });
+      continue;
+    }
+    if (e.size > (LOCK_FILES.test(e.path) ? LIMITS.lockBytes : LIMITS.fileBytes)) {
+      tooBig.push(e.path);
+      assets.push({ path: e.path, size: e.size, kind: 'large' });
+      continue;
+    }
+    if (texts.length >= LIMITS.textFiles || total + e.size > LIMITS.totalBytes) {
+      stopped = true;
+      break;
+    }
+    const buffer = await e.read();
+    total += buffer.length;
+    const text = decode(buffer);
+    if (text === null) assets.push({ path: e.path, size: e.size, kind: 'binary' });
+    else texts.push({ path: e.path, text });
+  }
+  if (stopped) notes.push(`The app is very large. Only the first ${MANY.format(texts.length)} files were read.`);
+  if (tooBig.length) notes.push(`${tooBig.length === 1 ? 'One file was' : `${MANY.format(tooBig.length)} files were`} too big to read: ${tooBig.slice(0, 3).join(', ')}${tooBig.length > 3 ? ' and others' : ''}.`);
+  if (!texts.length) throw new UserError('No readable files were found. Check that you sent the folder with your code in it.');
+  return new Project({ name, origin, texts, assets, skippedFolders: [...folders.values()].filter((f) => f.kind !== 'tool'), notes, incomplete: stopped });
+}
+
+function openZip(buffer) {
+  return new Promise((resolve, reject) => {
+    yauzl.fromBuffer(buffer, { lazyEntries: true, autoClose: false, strictFileNames: false }, (err, zip) => (err ? reject(err) : resolve(zip)));
+  });
+}
+
+function readEntry(zip, entry, limit) {
+  return new Promise((resolve, reject) => {
+    zip.openReadStream(entry, (err, stream) => {
+      if (err) return reject(err);
+      const chunks = [];
+      let size = 0;
+      stream.on('data', (c) => {
+        size += c.length;
+        if (size > limit) stream.destroy(new UserError('A file in the ZIP is larger than it claims to be, so it was not read.'));
+        else chunks.push(c);
+      });
+      stream.on('end', () => resolve(Buffer.concat(chunks)));
+      stream.on('error', reject);
+    });
+  });
+}
+
+function listEntries(zip) {
+  return new Promise((resolve, reject) => {
+    const entries = [];
+    if (zip.entryCount > LIMITS.entries) return reject(new UserError(`The ZIP holds more than ${MANY.format(LIMITS.entries)} files. Leave out installed packages, such as node_modules.`));
+    zip.on('entry', (entry) => {
+      const isLink = ((entry.externalFileAttributes >>> 16) & 0xf000) === 0xa000;
+      const p = safePath(entry.fileName);
+      if (p && !p.endsWith('/') && !isLink) {
+        if (entry.generalPurposeBitFlag & 1) return reject(new UserError('The ZIP is protected with a password. Send one without a password.'));
+        entries.push({ path: p, size: entry.uncompressedSize, read: () => readEntry(zip, entry, entry.uncompressedSize) });
+      }
+      zip.readEntry();
+    });
+    zip.on('end', () => resolve(entries));
+    zip.on('error', reject);
+    zip.readEntry();
+  });
+}
+
+function stripCommonFolder(entries) {
+  const real = entries.filter((e) => !e.path.startsWith('__MACOSX/'));
+  const first = real[0]?.path.split('/')[0];
+  if (!first || !real.every((e) => e.path.startsWith(`${first}/`))) return { entries: real, folder: null };
+  return { entries: real.map((e) => ({ ...e, path: e.path.slice(first.length + 1) })), folder: first };
+}
+
+export async function projectFromZip(buffer, { name, origin = 'zip' } = {}) {
+  let zip;
+  try {
+    zip = await openZip(buffer);
+    const { entries, folder } = stripCommonFolder(await listEntries(zip));
+    return await buildProject(entries, { name: name || folder || 'Your app', origin });
+  } catch (err) {
+    if (err instanceof UserError) throw err;
+    throw new UserError('This ZIP file could not be opened. It may be damaged. Create it again and retry.');
+  } finally {
+    zip?.close();
+  }
+}
+
+export async function projectFromFolder(dir, { name } = {}) {
+  const entries = [];
+  const walk = async (current, prefix) => {
+    for (const item of await readdir(current, { withFileTypes: true })) {
+      if (item.isSymbolicLink()) continue;
+      const rel = prefix ? `${prefix}/${item.name}` : item.name;
+      const full = path.join(current, item.name);
+      if (item.isDirectory()) {
+        if (item.name !== '.git') await walk(full, rel);
+      } else if (item.isFile()) {
+        entries.push({ path: rel, size: (await stat(full)).size, read: () => readFile(full) });
+      }
+      if (entries.length > LIMITS.entries) throw new UserError('The folder holds too many files.');
+    }
+  };
+  await walk(dir, '');
+  return buildProject(entries, { name: name || path.basename(path.resolve(dir)), origin: 'folder' });
+}
+
+// Accepts the forms people paste: a repository page, a branch page, a clone address or owner/name.
+export function parseGithubLink(input) {
+  const text = String(input ?? '').trim();
+  const m = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)?([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:\/tree\/([^?#]+))?\/?(?:[?#].*)?$/.exec(text);
+  if (!m || /^\.+$/.test(m[2])) return null;
+  let ref = null;
+  try {
+    ref = m[3] ? decodeURIComponent(m[3]).replace(/\/$/, '') : null;
+  } catch {
+    return null;
+  }
+  if (ref && (!/^[\w./@+-]{1,200}$/.test(ref) || ref.includes('..'))) return null;
+  return { owner: m[1], repo: m[2], ref };
+}
+
+export async function projectFromGithub({ owner, repo, ref }, { signal } = {}) {
+  const address = `https://codeload.github.com/${owner}/${repo}/zip/${ref ? ref.split('/').map(encodeURIComponent).join('/') : 'HEAD'}`;
+  let response;
+  try {
+    response = await fetch(address, { signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])]), headers: { 'user-agent': 'sentinel-checker' }, redirect: 'error' });
+  } catch {
+    throw new UserError('GitHub could not be reached. Check the internet connection and try again.');
+  }
+  if (response.status === 404) throw new UserError('GitHub has no public code at this link. The project may be private or empty, or the link may have a typo. For a private project, upload a ZIP instead.');
+  if (!response.ok) throw new UserError(`GitHub did not hand over the code (answer ${response.status}). Try again in a few minutes, or upload a ZIP.`);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > LIMITS.zipBytes) throw new UserError(`This project is larger than ${LIMITS.zipBytes / 1024 / 1024} MB. Upload a ZIP with only your own code.`);
+    chunks.push(chunk);
+  }
+  return projectFromZip(Buffer.concat(chunks), { name: repo, origin: 'github' });
+}

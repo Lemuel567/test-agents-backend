@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import containers from '../src/checks/project/containers.js';
+import secrets from '../src/checks/project/secrets.js';
+import { makeProject, runCheck } from './helpers.js';
+
+const list = async (check, files, options) => (await runCheck(check, makeProject(files, { pkg: null, ...options }))).map((h) => `${h.rule} ${h.file}:${h.line} ${h.certainty}`).sort();
+// Built from parts, so that no scanner takes this test file for a leak.
+const random = 'q7Zp2LmX9vRt4KsW8nYc3HbJ';
+const stripe = ['sk', 'live', random].join('_');
+const jwt = (claims) => ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', Buffer.from(JSON.stringify(claims)).toString('base64url'), `${random}${random}`].join('.');
+
+test('real keys are found in any file, made-up ones are not', async () => {
+  assert.deepEqual(await list(secrets, { 'src/pay.js': `const k = '${stripe}';\n` }), ['leaked-key src/pay.js:1 confirmed']);
+  assert.deepEqual(await list(secrets, { 'src/pay.js': `const k = '${['sk', 'live', 'xxxxxxxxxxxxxxxxxxxxxxxx'].join('_')}';\nconst a = 'AKIA${'IOSFODNN7EXAMPLE'}';\n` }), []);
+  assert.deepEqual(await list(secrets, { 'README.md': `Key: ${stripe}\n` }), ['leaked-key README.md:1 potential']);
+});
+
+test('a .env file is judged by where the code came from', async () => {
+  const env = `PORT=3000\nJWT_SECRET=${random}\nSTRIPE_KEY=${stripe}\n`;
+  assert.deepEqual(await list(secrets, { '.env': env, '.gitignore': '.env\n' }), ['env-file-in-zip .env:1 confirmed']);
+  assert.deepEqual(await list(secrets, { '.env': env }), ['env-file-included .env:1 likely']);
+  assert.deepEqual(await list(secrets, { '.env': env, '.gitignore': '.env\n' }, { origin: 'github' }), ['env-file-included .env:1 confirmed']);
+  assert.deepEqual(await list(secrets, { '.env': 'PORT=3000\nAPI_URL=https://a.example\n' }), []);
+  assert.deepEqual(await list(secrets, { '.env.example': 'JWT_SECRET=change-me\nDB_PASSWORD=\nSTRIPE_KEY=sk_live_xxx\n' }), []);
+});
+
+test('secrets with a public name, database addresses and settings files', async () => {
+  assert.deepEqual(await list(secrets, { '.env.example': 'VITE_STRIPE_SECRET_KEY=your-key\nVITE_API_URL=http://localhost\nNEXT_PUBLIC_SUPABASE_ANON_KEY=your-key\n' }), ['secret-in-public-setting .env.example:1 likely']);
+  assert.deepEqual(await list(secrets, { 'db.js': `connect('mongodb+srv://shop:${random}@cluster0.abc.mongodb.net/x');\nconnect('postgres://postgres:postgres@localhost:5432/x');\n` }), ['database-password-in-url db.js:1 confirmed']);
+  assert.deepEqual(await list(secrets, { 'config/app.yml': `db:\n  password: "Tr0ub4dor&3xy"\n  host: a\n  token: \${TOKEN}\n` }), ['hardcoded-secret config/app.yml:2 likely']);
+  assert.deepEqual(await list(secrets, { 'locales/en.json': '{ "password": "Enter1234", "token": "Kode12345" }' }), []);
+});
+
+test('Supabase service keys are found, public ones are not', async () => {
+  assert.deepEqual(await list(secrets, { 'src/db.js': `const k = '${jwt({ role: 'service_role' })}';\n` }), ['leaked-key src/db.js:1 confirmed']);
+  assert.deepEqual(await list(secrets, { 'src/db.js': `const k = '${jwt({ role: 'anon' })}';\n` }), []);
+});
+
+test('private keys and open Firebase rules', async () => {
+  const pem = `-----BEGIN ${'PRIVATE KEY'}-----\n${`${random}${random}abcdefQWERTY0987`.repeat(3)}\n-----END ${'PRIVATE KEY'}-----\n`;
+  assert.deepEqual(await list(secrets, { 'certs/server.key': pem }), ['private-key-file certs/server.key:1 confirmed']);
+  assert.deepEqual(await list(secrets, { 'docs.js': "const header = '-----BEGIN PRIVATE KEY-----';\n" }), []);
+  assert.deepEqual(await list(secrets, { 'firestore.rules': 'match /a/{b} {\n  allow read, write: if true;\n}\n' }), ['firebase-open-rules firestore.rules:2 confirmed']);
+  assert.deepEqual(await list(secrets, { 'firestore.rules': 'match /a/{b} {\n  allow read, write: if request.auth != null;\n}\n' }), []);
+});
+
+test('Dockerfiles', async () => {
+  assert.deepEqual(await list(containers, { Dockerfile: `FROM node\nENV API_SECRET=${random}\nCOPY .env ./\nCMD ["node", "a.js"]\n` }), ['docker-latest Dockerfile:1 confirmed', 'docker-root Dockerfile:1 likely', 'docker-secret Dockerfile:2 confirmed', 'docker-secret Dockerfile:3 confirmed']);
+  assert.deepEqual(await list(containers, { Dockerfile: 'ARG V=22\nFROM node:${V}-alpine AS build\nRUN npm ci\nFROM node:22-alpine\nCOPY --from=build /app /app\nUSER node\nCMD ["node", "a.js"]\n' }), []);
+});
+
+test('Compose files', async () => {
+  assert.deepEqual(await list(containers, { 'docker-compose.yml': 'services:\n  db:\n    image: postgres:17\n    ports:\n      - "5432:5432"\n  app:\n    privileged: true\n' }), ['compose-open-database docker-compose.yml:5 likely', 'compose-privileged docker-compose.yml:7 confirmed']);
+  assert.deepEqual(await list(containers, { 'docker-compose.yml': 'services:\n  db:\n    image: postgres:17\n    ports:\n      - "127.0.0.1:5432:5432"\n  app:\n    ports:\n      - "3000:3000"\n' }), []);
+});
+
+test('GitHub Actions', async () => {
+  assert.deepEqual(await list(containers, { '.github/workflows/a.yml': 'on: pull_request_target\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v5\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - run: |\n          echo "${{ github.event.pull_request.title }}"\n      - uses: someone/deploy@main\n' }),
+    ['workflow-runs-strangers-code .github/workflows/a.yml:7 likely', 'workflow-runs-strangers-code .github/workflows/a.yml:9 likely', 'workflow-unpinned-action .github/workflows/a.yml:10 confirmed']);
+  assert.deepEqual(await list(containers, { '.github/workflows/a.yml': 'on: push\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v5\n      - run: npm test\n' }), []);
+});

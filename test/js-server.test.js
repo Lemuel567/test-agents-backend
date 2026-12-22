@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import check from '../src/checks/js/index.js';
+import { makeProject, rulesOf, runCheck } from './helpers.js';
+
+const route = (body, head = '') => `const express = require('express');\nconst router = express.Router();\n${head}\nrouter.post('/x', async (req, res) => {\n  try {\n${body}\n  } catch (err) { res.status(500).json({ error: 'Failed' }); }\n});\nmodule.exports = router;\n`;
+
+// rule, name, flawed code, clean code
+const CASES = [
+  ['sql-injection', 'joined text', route("const id = req.query.id;\nconst rows = await db.query('SELECT * FROM users WHERE id = ' + id);\nres.json({ rows });"), route("const rows = await db.query('SELECT * FROM users WHERE id = ?', [req.query.id]);\nres.json({ rows });")],
+  ['sql-injection', 'template text', route('const { name } = req.body;\nconst sql = `SELECT id FROM users WHERE name = \'${name}\'`;\nawait pool.query(sql);'), route('const id = Number(req.body.id);\nawait pool.query(`SELECT id FROM users WHERE id = ${id}`);')],
+  ['sql-injection', 'text added in steps', route("let sql = 'SELECT id FROM items WHERE 1=1';\nif (req.query.q) sql += \" AND name LIKE '%\" + req.query.q + \"%'\";\nawait db.query(sql);"), route("let sql = 'SELECT id FROM items WHERE 1=1';\nconst values = [];\nif (req.query.q) { sql += ' AND name LIKE ?'; values.push(req.query.q); }\nawait db.query(sql, values);")],
+  ['sql-injection', 'through a helper function', "const express = require('express');\nconst app = express();\nfunction find(name) { return db.query(`SELECT * FROM t WHERE name = '${name}'`); }\napp.get('/f', (req, res) => { find(req.query.name).then((r) => res.json({ r })).catch(() => res.sendStatus(500)); });", "const express = require('express');\nconst app = express();\nfunction find(name) { return db.query('SELECT * FROM t WHERE name = ?', [name]); }\napp.get('/f', (req, res) => { find(req.query.name).then((r) => res.json({ r })).catch(() => res.sendStatus(500)); });"],
+  ['sql-injection', 'sort column with a list of allowed names', route('await db.query(`SELECT id FROM t ORDER BY ${req.query.sort}`);'), route("const sort = req.query.sort;\nif (!['name', 'date'].includes(sort)) return res.sendStatus(400);\nawait db.query(`SELECT id FROM t ORDER BY ${sort}`);")],
+  ['sql-injection', 'tagged template is safe', route('await prisma.$queryRawUnsafe(`SELECT * FROM users WHERE id = ${req.body.id}`);'), route('await prisma.$queryRaw`SELECT * FROM users WHERE id = ${req.body.id}`;')],
+  ['sql-string-building', 'unknown value in quotes', "exports.find = (name) => db.query(\"SELECT * FROM users WHERE name = '\" + name + \"'\");", "exports.find = (ids) => db.query(`SELECT * FROM users WHERE id IN (${ids.map(() => '?').join(',')})`, ids);"],
+  ['command-injection', 'exec with a name', route("exec('ping -c 1 ' + req.body.host, () => {});", "const { exec } = require('child_process');"), route("execFile('ping', ['-c', '1', req.body.host], () => {});", "const { execFile } = require('child_process');")],
+  ['command-injection', 'promisified exec', route('await run(`convert ${req.body.file} out.png`);', "const { promisify } = require('util');\nconst run = promisify(require('child_process').exec);"), route("await run('uptime');", "const { promisify } = require('util');\nconst run = promisify(require('child_process').exec);")],
+  ['command-string-building', 'unknown part', "const cp = require('child_process');\nexports.log = (branch) => cp.exec(`git log ${branch}`);", "const cp = require('child_process');\nexports.log = () => cp.exec('git log');"],
+  ['code-from-input', 'eval', route('const total = eval(req.body.sum);\nres.json({ total });'), route('const total = Number(req.body.sum);\nres.json({ total });')],
+  ['nosql-injection', 'login search', route("const user = await User.findOne({ email: req.body.email });\nres.json({ ok: Boolean(user) });", "const User = require('./User');"), route("const user = await User.findOne({ email: String(req.body.email) });\nres.json({ ok: Boolean(user) });", "const User = require('./User');")],
+  ['nosql-injection', 'checked by a library', route("const { email } = req.body;\nconst user = await User.findOne({ email });\nres.json({ ok: Boolean(user) });", "const User = require('./User');"), route("const { email } = schema.parse(req.body);\nconst user = await User.findOne({ email });\nres.json({ ok: Boolean(user) });", "const User = require('./User');")],
+  ['path-traversal', 'file by name', route("res.sendFile(path.join(__dirname, 'files', req.query.name));", "const path = require('path');"), route("res.sendFile(path.join(__dirname, 'files', path.basename(req.query.name)));", "const path = require('path');")],
+  ['path-traversal', 'readFile', route("const t = await fs.promises.readFile('./docs/' + req.params.doc);\nres.json({ t: String(t) });", "const fs = require('fs');"), route("const file = path.resolve('./docs', req.params.doc);\nif (!file.startsWith(ROOT)) return res.sendStatus(400);\nconst t = await fs.promises.readFile(file);\nres.json({ t: String(t) });", "const fs = require('fs');\nconst path = require('path');")],
+  ['ssrf', 'fetch any address', route('const r = await fetch(req.body.url);\nif (!r.ok) throw new Error();\nres.json({ size: 1 });'), route('const r = await fetch(`https://api.example.com/items/${req.body.id}`);\nif (!r.ok) throw new Error();\nres.json({ size: 1 });')],
+  ['ssrf', 'axios', route('const r = await axios.get(req.query.image);\nres.json({ size: r.data.length });', "const axios = require('axios');"), route('const r = await axios.get(process.env.API + req.query.image);\nres.json({ size: r.data.length });', "const axios = require('axios');")],
+  ['open-redirect', 'after login', route('res.redirect(req.query.next);'), route('res.redirect(`/users/${req.params.id}`);')],
+  ['xss-from-input', 'answer with HTML', route('res.send(`<h1>Hello ${req.query.name}</h1>`);'), route('res.json({ name: req.query.name });')],
+  ['xss-from-input', 'cleaned first', route("res.send('Hi ' + req.query.name);"), route("res.send('<p>Hi ' + escapeHtml(req.query.name) + '</p>');")],
+  ['template-injection', 'handlebars', route('const html = Handlebars.compile(req.body.template)({});\nres.json({ html });', "const Handlebars = require('handlebars');"), route("const html = Handlebars.compile('<b>{{name}}</b>')({ name: req.body.name });\nres.json({ html });", "const Handlebars = require('handlebars');")],
+  ['mass-assignment', 'create', route("const u = await User.create(req.body);\nres.json({ id: u.id });", "const User = require('./User');"), route("const { name, email } = req.body;\nconst u = await User.create({ name, email });\nres.json({ id: u.id });", "const User = require('./User');")],
+  ['mass-assignment', 'update with spread', route("await User.findByIdAndUpdate(req.user.id, { $set: { ...req.body } });\nres.sendStatus(204);", "const User = require('./User');"), route("await User.findByIdAndUpdate(req.user.id, { $set: { bio: req.body.bio } });\nres.sendStatus(204);", "const User = require('./User');")],
+  ['plain-text-password', 'comparison', route("const user = await User.findOne({ email: String(req.body.email) });\nif (user.password !== req.body.password) return res.sendStatus(401);\nres.sendStatus(204);", "const User = require('./User');"), route("const user = await User.findOne({ email: String(req.body.email) });\nif (!(await bcrypt.compare(req.body.password, user.password))) return res.sendStatus(401);\nif (req.body.password !== req.body.confirmPassword) return res.sendStatus(400);\nres.sendStatus(204);", "const User = require('./User');\nconst bcrypt = require('bcrypt');")],
+  ['plain-text-password', 'in the search', route("const { email, password } = req.body;\nconst user = await User.findOne({ email: String(email), password });\nres.json({ ok: Boolean(user) });", "const User = require('./User');"), route("const { email } = req.body;\nconst user = await User.findOne({ email: String(email) });\nres.json({ ok: Boolean(user) });", "const User = require('./User');")],
+  ['fast-password-hash', 'sha256', route("const hash = crypto.createHash('sha256').update(req.body.password).digest('hex');\nres.json({ ok: hash.length });", "const crypto = require('crypto');"), route("const hash = await bcrypt.hash(req.body.password, 12);\nres.json({ ok: hash.length });", "const bcrypt = require('bcrypt');")],
+  ['weak-hash', 'sha1', "const crypto = require('crypto');\nexports.sign = (order) => crypto.createHash('sha1').update(order).digest('hex');", "const crypto = require('crypto');\nexports.etag = (body) => { const etag = crypto.createHash('md5').update(body).digest('hex'); return etag; };"],
+  ['predictable-token', 'reset code', "exports.start = (user) => { const resetToken = Math.random().toString(36).slice(2); user.resetToken = resetToken; };", "const crypto = require('crypto');\nexports.start = (user) => { user.resetToken = crypto.randomUUID(); const colour = Math.random(); return colour; };"],
+  ['jwt-not-verified', 'decode only', "const jwt = require('jsonwebtoken');\nmodule.exports = (req, res, next) => { req.user = jwt.decode(req.headers.authorization); next(); };", "const jwt = require('jsonwebtoken');\nmodule.exports = (req, res, next) => { req.user = jwt.verify(req.headers.authorization, process.env.JWT_SECRET); next(); };"],
+  ['jwt-no-expiry', 'sign', "const jwt = require('jsonwebtoken');\nexports.token = (u) => jwt.sign({ id: u.id }, process.env.JWT_SECRET);", "const jwt = require('jsonwebtoken');\nexports.token = (u) => jwt.sign({ id: u.id }, process.env.JWT_SECRET, { expiresIn: '1h' });"],
+  ['hardcoded-secret', 'jwt secret', "const jwt = require('jsonwebtoken');\nexports.token = (u) => jwt.sign({ id: u.id }, 'mysecret', { expiresIn: '1h' });", "const jwt = require('jsonwebtoken');\nconst secret = process.env.JWT_SECRET;\nexports.token = (u) => jwt.sign({ id: u.id }, secret, { expiresIn: '1h' });"],
+  ['hardcoded-secret', 'password in settings', "const mysql = require('mysql2');\nmodule.exports = mysql.createPool({ host: process.env.DB_HOST, user: 'app', password: 'Tr0ub4dor&3' });", "const mysql = require('mysql2');\nmodule.exports = mysql.createPool({ host: process.env.DB_HOST, user: 'app', password: process.env.DB_PASSWORD });\nexports.labels = { password: 'Password', apiKey: 'your-api-key', token: 'YOUR_TOKEN_HERE' };"],
+  ['default-secret', 'fallback', "module.exports.secret = process.env.JWT_SECRET || 'dev-secret-123';", "const secret = process.env.JWT_SECRET;\nif (!secret) throw new Error('JWT_SECRET is not set');\nmodule.exports = { secret, port: process.env.PORT || '3000', expires: process.env.JWT_EXPIRES_IN || '7d' };"],
+  ['hardcoded-login', 'admin check', route("if (req.body.username === 'admin' && req.body.password === 'admin123') return res.sendStatus(204);\nres.sendStatus(401);"), route("if (!req.body.password) return res.sendStatus(400);\nif (typeof req.body.password !== 'string') return res.sendStatus(400);\nres.sendStatus(204);")],
+  ['tls-check-off', 'agent', "const https = require('https');\nmodule.exports = new https.Agent({ rejectUnauthorized: false });", "const https = require('https');\nmodule.exports = new https.Agent({ keepAlive: true });"],
+  ['tls-check-off', 'whole app', "process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';\nrequire('https');", "process.env.TZ = 'UTC';\nrequire('https');"],
+  ['cors-any-site', 'no settings', "const cors = require('cors');\nconst app = require('express')();\napp.use(cors());", "const cors = require('cors');\nconst app = require('express')();\napp.use(cors({ origin: process.env.FRONTEND_URL }));"],
+  ['cors-any-site-login', 'copies the origin', "const app = require('express')();\napp.use((req, res, next) => { res.setHeader('Access-Control-Allow-Origin', req.headers.origin); res.setHeader('Access-Control-Allow-Credentials', 'true'); next(); });", "const app = require('express')();\nconst allowed = new Set(['https://a.example']);\napp.use((req, res, next) => { if (allowed.has(req.headers.origin)) { res.setHeader('Access-Control-Allow-Origin', req.headers.origin); res.setHeader('Access-Control-Allow-Credentials', 'true'); } next(); });"],
+  ['weak-login-cookie', 'no settings', route("res.cookie('token', 'x');"), route("res.cookie('token', 'x', { httpOnly: true, secure: true, sameSite: 'lax' });\nres.cookie('theme', 'dark');")],
+  ['session-memory-store', 'express-session', "const session = require('express-session');\nrequire('express')().use(session({ secret: process.env.S, cookie: { secure: true } }));", "const session = require('express-session');\nrequire('express')().use(session({ secret: process.env.S, store, cookie: { secure: true } }));"],
+  ['whole-folder-served', 'express.static', "const express = require('express');\nexpress().use(express.static(__dirname));", "const express = require('express');\nexpress().use(express.static(__dirname + '/public'));"],
+  ['whole-folder-served', 'the folder above', "const express = require('express');\nconst path = require('path');\nexpress().use('/files', express.static(path.join(__dirname, '..')));", "const express = require('express');\nconst path = require('path');\nexpress().use('/files', express.static(path.join(__dirname, '..', 'uploads')));"],
+  ['error-details-leak', 'whole error', "const app = require('express')();\napp.use((err, req, res, next) => { res.status(500).json({ error: err.stack }); });", "const app = require('express')();\napp.use((err, req, res, next) => { console.error(err); res.status(500).json({ error: 'Something went wrong' }); });"],
+  ['upload-unrestricted', 'multer', "const multer = require('multer');\nmodule.exports = multer({ dest: 'uploads/' });", "const multer = require('multer');\nmodule.exports = multer({ dest: 'uploads/', limits: { fileSize: 1e6 }, fileFilter: onlyImages });"],
+  ['regex-from-input', 'RegExp', route("const re = new RegExp(req.query.q);\nres.json({ ok: re.source });"), route("const re = new RegExp(escapeRegex(req.query.q));\nres.json({ ok: re.source });")],
+  ['whole-user-sent', 'user record', route("const user = await User.findById(req.user.id);\nres.json(user);", "const User = require('./User');"), route("const user = await User.findById(req.user.id).select('name avatar');\nres.json(user);", "const User = require('./User');")],
+  ['personal-data-in-logs', 'password', route("console.log('login', req.body.password);\nres.sendStatus(204);"), route("console.log('login', req.user.id);\nres.sendStatus(204);")],
+  ['query-in-loop', 'for of', route("for (const id of ids) { const p = await Product.findById(id); list.push(p); }\nres.json({ list });", "const Product = require('./Product');\nconst ids = [1];\nconst list = [];"), route("const list = await Product.find({ _id: { $in: ids } });\nres.json({ list });", "const Product = require('./Product');\nconst ids = [1];")],
+  ['blocking-call', 'readFileSync in a request', route("const t = fs.readFileSync('./a.txt', 'utf8');\nres.json({ t });", "const fs = require('fs');"), route("res.json({ t: start });", "const fs = require('fs');\nconst start = fs.readFileSync('./a.txt', 'utf8');")],
+  ['load-everything', 'all products', route("const all = await Product.find({});\nres.json({ all });", "const Product = require('./Product');"), route("const all = await Product.find({}).limit(20);\nres.json({ all });", "const Product = require('./Product');")],
+  ['hardcoded-port', 'listen', "const app = require('express')();\napp.listen(3000);", "const app = require('express')();\napp.listen(process.env.PORT || 3000);"],
+  ['unsafe-deserialization', 'node-serialize', route("const o = serialize.unserialize(req.cookies.profile);\nres.json({ o });", "const serialize = require('node-serialize');"), route("const o = JSON.parse(req.body.profile);\nres.json({ o });")],
+  ['hardcoded-localhost', 'database', "const mongoose = require('mongoose');\nmongoose.connect('mongodb://localhost:27017/shop').catch(console.error);", "const mongoose = require('mongoose');\nmongoose.connect(process.env.MONGO_URL || 'mongodb://localhost:27017/shop').catch(console.error);"],
+  ['foreach-async', 'loop', route("items.forEach(async (i) => { await save(i); });\nres.sendStatus(204);", 'const items = [];\nasync function save(i) { return i; }'), route("await Promise.all(items.map((i) => save(i)));\nres.sendStatus(204);", 'const items = [];\nasync function save(i) { return i; }')],
+  ['missing-await', 'save()', route("const u = new User();\nu.save();\nres.sendStatus(204);", "const User = require('./User');"), route("const u = new User();\nawait u.save();\nres.sendStatus(204);", "const User = require('./User');")],
+  ['swallowed-error', 'empty catch', "exports.a = async () => { try { await work(); } catch (e) {} };\nasync function work() { return 1; }", "exports.a = async () => { try { await work(); } catch (e) { console.error(e); } };\nasync function work() { return 1; }"],
+];
+
+for (const [rule, name, flawed, clean] of CASES) {
+  test(`${rule}: ${name}`, async () => {
+    const bad = await runCheck(check, makeProject({ 'server/x.js': flawed }));
+    assert.ok(rulesOf(bad).includes(rule), `missed in flawed code. Found: ${rulesOf(bad)}`);
+    const good = await runCheck(check, makeProject({ 'server/x.js': clean }));
+    assert.ok(!rulesOf(good).includes(rule), `false alarm in clean code: ${JSON.stringify(good.filter((h) => h.rule === rule))}`);
+  });
+}
+
+test('Express 5 query values are plain text, so they are not a NoSQL risk', async () => {
+  const code = route("const user = await User.findOne({ email: req.query.email });\nres.json({ ok: Boolean(user) });", "const User = require('./User');");
+  const old = await runCheck(check, makeProject({ 'server/x.js': code }));
+  const recent = await runCheck(check, makeProject({ 'server/x.js': code }, { pkg: { dependencies: { express: '^5.1.0', mongoose: '^8.0.0' } } }));
+  assert.ok(rulesOf(old).includes('nosql-injection'));
+  assert.ok(!rulesOf(recent).includes('nosql-injection'));
+});
+
+test('TypeScript code gets the same checks', async () => {
+  const code = "import express, { type Request, type Response } from 'express';\nconst app = express();\nenum Role { Admin, User }\nclass Repo { constructor(private readonly pool: Pool) {} find(id: string) { return this.pool.query(`SELECT * FROM t WHERE id = '${id}'`); } }\nexport const repo = new Repo(pool as Pool);\napp.get('/a', async (r: Request, s: Response) => { await db.query(`SELECT * FROM t WHERE id = ${r.query.id as string}`); });\nexport { Role };";
+  const hits = await runCheck(check, makeProject({ 'src/server.ts': code }));
+  assert.ok(rulesOf(hits).includes('sql-injection'));
+  assert.ok(rulesOf(hits).includes('sql-string-building'));
+  assert.ok(!hits.some((h) => h.rule === 'unused-code'), JSON.stringify(hits.filter((h) => h.rule === 'unused-code')));
+});
+
+test('NestJS and Next.js inputs are recognised', async () => {
+  const nest = await runCheck(check, makeProject({ 'src/a.controller.ts': "import { Controller, Get, Query } from '@nestjs/common';\n@Controller('a')\nexport class A { constructor(private db: Db) {}\n @Get() find(@Query('q') q: string) { return this.db.query(`SELECT * FROM t WHERE a = '${q}'`); } }" }));
+  assert.ok(rulesOf(nest).includes('sql-injection'));
+  const next = await runCheck(check, makeProject({ 'app/api/x/route.ts': "import { NextResponse } from 'next/server';\nexport async function POST(request: Request, { params }: { params: { id: string } }) { const body = await request.json(); await db.query(`UPDATE t SET a = '${body.a}' WHERE id = 1`); return NextResponse.json({ id: params.id }); }" }, { pkg: { dependencies: { next: '15.0.0' } } }));
+  assert.ok(rulesOf(next).includes('sql-injection'));
+});

@@ -1,23 +1,41 @@
 {
   "name": "sentinel-backend",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "SENTINEL — application testing engine. Orchestrates security, quality, architecture and usability analysis of an authorized target application.",
+  "description": "SENTINEL checks an app's code and live pages for flaws in 11 fields, from security to accessibility, and explains how to fix them.",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "scripts": {
-    "start": "node src/index.js",
-    "dev": "node --watch src/index.js",
-    "test": "node --test",
-    "selftest": "node scripts/selftest.js"
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "start:local": "node --disable-warning=ExperimentalWarning src/index.js --allow-local-sites",
+    "dev": "node --disable-warning=ExperimentalWarning --watch src/index.js --allow-local-sites",
+    "check": "node --disable-warning=ExperimentalWarning src/cli.js",
+    "test": "node --disable-warning=ExperimentalWarning --test --test-reporter=spec \"test/**/*.test.js\""
   },
   "dependencies": {
-    "better-sqlite3": "^13.2.0",
-    "express": "^5.3.0"
+    "@typescript-eslint/parser": "^8.77.0",
+    "axe-core": "^4.14.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "express": "^5.3.0",
+    "globals": "^17.15.1",
+    "parse5": "^8.1.1",
+    "semver": "^7.8.6",
+    "typescript": "~6.0.3",
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "fflate": "^0.8.4"
+  },
+  "overrides": {
+    "eslint-plugin-jsx-a11y": {
+      "eslint": "$eslint"
+    }
   },
   "optionalDependencies": {
-    "playwright": "^1.66.1"
+    "playwright-core": "^1.66.1"
   }
 }

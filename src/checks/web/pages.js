@@ -1,0 +1,195 @@
+// HTML pages, templates and stylesheets inside the app.
+import { examinePage, parsePage, withoutTemplateCode } from './examine.js';
+
+const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
+const IS_MAIL = /(^|\/)(e?mails?|newsletters?|mjml|notifications?)[\w-]*(\/|\.)/i;
+const TRACKERS = [
+  [/google-analytics\.com|googletagmanager\.com|\bgtag\(\s*['"]config|react-ga4?['"]|G-[A-Z0-9]{8,12}\b|UA-\d{6,}-\d/, 'Google Analytics'],
+  [/connect\.facebook\.net|\bfbq\(\s*['"]init/, 'Meta (Facebook) Pixel'],
+  [/static\.hotjar\.com|\bhjid\b|react-hotjar/, 'Hotjar'],
+  [/clarity\.ms\/tag/, 'Microsoft Clarity'],
+  [/analytics\.tiktok\.com/, 'TikTok Pixel'],
+  [/cdn\.segment\.com|@segment\/analytics/, 'Segment'],
+  [/cdn\.mxpnl\.com|mixpanel-browser/, 'Mixpanel'],
+  [/fullstory\.com\/s\/fs|@fullstory\/browser/, 'FullStory'],
+  [/snap\.licdn\.com/, 'LinkedIn Insight'],
+  [/sc-static\.net\/scevent/, 'Snapchat Pixel'],
+];
+const CONSENT = /cookie-?consent|cookie-?banner|cookiebot|onetrust|osano|usercentrics|klaro|tarteaucitron|iubenda|termly|consent[_-]?(mode|manager|banner)|\bgtag\(\s*['"]consent|react-cookie-consent|GDPR/i;
+// Ways to switch off cleaning in template languages: [languages, pattern, how it is written]
+const RAW = [
+  [/\.(ejs)$/, /<%-(?!\s*(?:include|partial|contentFor|body|-?%>|JSON\.stringify|await include))\s*([^%]+?)-?%>/g, '<%- %>'],
+  [/\.(hbs|handlebars|mustache)$/, /\{\{\{\s*(?!body|>|content|yield)([^}]+)\}\}\}/g, '{{{ }}}'],
+  [/\.(njk|twig|jinja2?|j2|html|htm|swig)$/, /\{\{\s*([^}|]+?)\s*\|\s*(?:safe|raw)\b[^}]*\}\}/g, '|safe'],
+  [/\.blade\.php$/, /\{!!\s*([\s\S]+?)\s*!!\}/g, '{!! !!}'],
+  [/\.vue$/, /\bv-html\s*=\s*"([^"]+)"/g, 'v-html'],
+  [/\.svelte$/, /\{@html\s+([^}]+)\}/g, '{@html}'],
+  [/\.(pug|jade)$/, /(?:!\{([^}]+)\}|^\s*[\w.#-]*!=\s*(.+)$)/gm, '!='],
+  [/\.cshtml$/, /@Html\.Raw\(\s*([^)]+)\)/g, 'Html.Raw'],
+  [/\.(erb)$/, /<%==\s*([^%]+)%>|<%=\s*raw\s+([^%]+)%>/g, 'raw'],
+  [/\.html$/, /\bth:utext\s*=\s*"([^"]+)"|\bng-bind-html\s*=\s*"([^"]+)"/g, 'unescaped text'],
+];
+
+export default {
+  id: 'pages',
+  surface: 'Web pages, templates and styles',
+  fields: ['accessibility', 'web', 'privacy', 'security', 'performance'],
+  notApplicable: 'The app has no web pages, templates or styles.',
+  applies: (project) => project.files.some((f) => PAGE_LANGS.test(f.lang) || f.lang === 'css' || /\.(jsx|tsx)$/.test(f.path)),
+
+  async run({ project, report }) {
+    const pages = project.files.filter((f) => PAGE_LANGS.test(f.lang) && !f.isTest);
+    const hasIconFile = [...project.paths].some((p) => /(^|\/)(favicon|icon|apple-icon|apple-touch-icon)[\w.-]*\.(ico|png|svg|tsx?|jsx?)$/i.test(p));
+    let hasTop = false;
+    for (const file of pages) {
+      const hit = (rule, where, certainty, note) => report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note });
+      findRawHtml(file, project, report);
+      if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|liquid)$/.test(file.path)) continue;
+      const isTemplate = file.lang !== 'html' || /\{\{|\{%|<%/.test(file.text);
+      let source = isTemplate ? withoutTemplateCode(file.text) : file.text;
+      if (file.lang === 'vue') source = onlyMarkup(source);
+      if (file.lang === 'svelte' || file.lang === 'astro') source = onlyMarkup(source.replace(/^---[\s\S]*?\n---/, (m) => m.replace(/[^\n]/g, ' ')), true);
+      const page = parsePage(source, file.text);
+      const isSpa = /<(div|main)\s+id=["'](root|app|__next|___gatsby|q-app|svelte)["']|<app-root|<div id="?mount/i.test(source);
+      examinePage(page, hit, { isTemplate, isSpa, hasIconFile });
+      if (page.isFull && page.hasHead) hasTop = true;
+      if (isSpa && !/<h1[\s>]|(component|as|variant)=["']h1["']|level=\{1\}|createElement\(\s*['"]h1/.test(project.codeText)) hit('no-main-heading', 1, 'likely', 'No h1 was found in the whole app');
+      if (file.lang === 'html' && !isTemplate) findBrokenLinks(page, file, project, hit);
+    }
+    if (!hasTop && project.hasPackage('next')) checkNext(project, report);
+    for (const file of project.files) if (!file.isTest) findHiddenFocus(file, report);
+    findTrackers(project, report);
+    findPrivacyPage(project, report);
+  },
+};
+
+// Keeps the markup of a component file. Scripts and styles become spaces.
+function onlyMarkup(text, whole = false) {
+  const blank = (m) => m.replace(/[^\n]/g, ' ');
+  const out = text.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, blank);
+  if (whole) return out;
+  const start = out.search(/<template\b/i);
+  const end = out.lastIndexOf('</template>');
+  if (start < 0 || end < 0) return blank(out);
+  const open = out.indexOf('>', start) + 1;
+  return blank(out.slice(0, open)) + out.slice(open, end);
+}
+
+function findRawHtml(file, project, report) {
+  for (const [name, pattern, how] of RAW) {
+    if (!name.test(file.path)) continue;
+    for (const m of file.text.matchAll(pattern)) {
+      const value = (m[1] ?? m[2] ?? '').trim();
+      if (!value || /sanitize|purify|escape|JSON|csrf|asset|url\(|icon|svg|i18n|translate|\bt\(|csp|nonce|messages?\.\w*html/i.test(value)) continue;
+      report({ rule: 'html-from-variable', file: file.path, line: file.lineAt(m.index), certainty: 'potential', note: `${value.replace(/\s+/g, ' ').slice(0, 60)} is shown with ${how}` });
+    }
+  }
+  void project;
+}
+
+function findBrokenLinks(page, file, project, hit) {
+  const usesRouter = project.hasPackage('react-router-dom', 'react-router', 'vue-router', '@angular/router', 'next', 'nuxt', '@sveltejs/kit', 'gatsby');
+  for (const el of page.elements) {
+    const value = el.tag === 'a' || el.tag === 'link' ? el.attrs.href : /^(img|script|iframe|video|audio|source)$/.test(el.tag) ? el.attrs.src : null;
+    if (!value || /^(#|[a-z][a-z0-9+.-]*:|\/\/|%|\{|\$)/i.test(value.trim()) || /[{}$<%]/.test(value)) continue;
+    let path;
+    try {
+      path = decodeURIComponent(value.split(/[?#]/)[0]);
+    } catch {
+      continue;
+    }
+    if (!path || path === '/' || path === './') continue;
+    const isPage = el.tag === 'a';
+    if (isPage && (usesRouter || (path.startsWith('/') && !/\.html?$/.test(path)))) continue;
+    if (/^\/?(src|@vite|node_modules|build|dist)\//.test(path) && !isPage && !project.paths.has(path.replace(/^\//, ''))) {
+      if (!path.includes('src/')) continue;
+    }
+    const here = file.dir ? `${file.dir}/` : '';
+    const roots = path.startsWith('/') ? ['', here].flatMap((base) => ['', 'public/', 'static/', 'src/', 'app/', 'www/', 'assets/'].map((r) => base + r)) : [here, 'public/', 'static/', `${here}public/`];
+    const exists = roots.some((root) => {
+      const full = normalise(root + path.replace(/^\//, ''));
+      return full !== null && (project.paths.has(full) || project.paths.has(`${full}.html`) || project.paths.has(`${full.replace(/\/$/, '')}/index.html`) || project.paths.has(`${full.replace(/\/$/, '')}/index.php`) || [...['.php']].some((e) => project.paths.has(full + e)));
+    });
+    const isElsewhere = path.startsWith('/') && [...project.paths].some((p) => p.endsWith(path));
+    if (exists || isElsewhere || project.incomplete || project.skippedFolders.some((f) => normalise((file.dir ? `${file.dir}/` : '') + path)?.startsWith(f.path))) continue;
+    const folded = normalise((path.startsWith('/') || !file.dir ? '' : `${file.dir}/`) + path.replace(/^\//, ''))?.toLowerCase();
+    const other = [...project.paths].find((p) => p.toLowerCase() === folded);
+    if (other) hit('wrong-case-import', el, 'confirmed', `It says "${value}", but the file is "${other.split('/').at(-1)}"`);
+    else hit(isPage ? 'broken-link' : /^(script|link)$/.test(el.tag) && !/icon/i.test(el.attrs.rel ?? '') ? 'broken-import' : 'missing-image', el, 'likely', `"${value.slice(0, 80)}" is not in the project`);
+  }
+}
+
+function normalise(path) {
+  const out = [];
+  for (const part of path.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (!out.length) return null;
+      out.pop();
+    } else out.push(part);
+  }
+  return out.join('/');
+}
+
+function checkNext(project, report) {
+  const layout = project.files.find((f) => /(^|\/)(app\/layout|pages\/_app|pages\/_document|pages\/index)\.\w+$/.test(f.path));
+  if (!layout) return;
+  const code = project.codeText;
+  if (!/<title|\bmetadata\b|generateMetadata|NextSeo/.test(code)) report({ rule: 'no-page-title', file: layout.path, line: 1, certainty: 'likely' });
+  if (!/description['"]?\s*[:=]|NextSeo/.test(code)) report({ rule: 'no-description', file: layout.path, line: 1, certainty: 'likely' });
+}
+
+function findHiddenFocus(file, report) {
+  const sheets = file.lang === 'css' ? [{ css: file.text, from: 0 }] : /^(html|vue|svelte|astro|template|php)$/.test(file.lang) ? [...file.text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => ({ css: m[1], from: m.index + m[0].indexOf('>') + 1 })) : [];
+  for (const { css, from } of sheets) {
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+    if (!/outline(-style|-width)?\s*:\s*(none|0)\b/.test(clean) || /:focus-visible[^{]*\{[^}]*(outline(?!\s*:\s*(none|0))|box-shadow|border|ring)/.test(clean)) continue;
+    const blocks = [...clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+    for (const m of blocks) {
+      const selector = m[1].trim();
+      if (!/outline(-style|-width)?\s*:\s*(none|0)\b/.test(m[2])) continue;
+      const isFocus = /:focus(?!-within)/.test(selector);
+      const isControl = /(^|[\s,>+~])(\*|a|button|input|select|textarea|:root|html|body)(?=[\s,:.[]|$)/.test(selector);
+      if ((!isFocus && !isControl) || /:focus:not\(:focus-visible\)|:active|:hover/.test(selector)) continue;
+      if (/box-shadow\s*:\s*(?!none)|border(-\w+)?\s*:\s*(?!none|0)|background(-color)?\s*:|text-decoration\s*:\s*underline|@apply/.test(m[2]) && isFocus) continue;
+      // The same selector may get another style further on.
+      const name = selector.split(',')[0].replace(/:focus.*$/, '').trim().split(/\s+/).at(-1);
+      if (name && blocks.some((o) => o.index !== m.index && /:focus/.test(o[1]) && (o[1].includes(name) || /^\s*(\*|:focus)/.test(o[1])) && /box-shadow\s*:\s*(?!none)|border(-\w+)?\s*:\s*(?!none|0)|outline\s*:\s*(?!none|0)|background/.test(o[2]))) continue;
+      report({ rule: 'focus-hidden', file: file.path, line: file.lineAt(from + m.index + m[1].length - m[1].trimStart().length), certainty: isFocus ? 'confirmed' : 'likely', note: selector.replace(/\s+/g, ' ').slice(0, 80) });
+    }
+  }
+  if (/\.(jsx|tsx|vue|svelte|astro|html|php|ejs|hbs|erb)$/.test(file.path)) {
+    for (const m of file.text.matchAll(/\bclass(?:Name)?\s*=\s*\{?\s*["'`]([^"'`]*\boutline-none\b[^"'`]*)["'`]/g)) {
+      if (/focus(-visible|-within)?:(ring|border|bg|shadow|outline(?!-none)|underline|text)|data-\[|peer-focus|group-focus/.test(m[1])) continue;
+      report({ rule: 'focus-hidden', file: file.path, line: file.lineAt(m.index), certainty: 'likely', note: 'outline-none without another focus style' });
+    }
+  }
+}
+
+function findTrackers(project, report) {
+  const texts = project.files.filter((f) => !f.isTest && !f.isExample && (f.isCode || PAGE_LANGS.test(f.lang)));
+  if (texts.some((f) => CONSENT.test(f.text)) || project.packages.some((p) => CONSENT.test(Object.keys(project.dependenciesOf(p)).join(' ')))) return;
+  const seen = new Set();
+  for (const f of texts) {
+    for (const [pattern, name] of TRACKERS) {
+      const m = pattern.exec(f.text);
+      if (!m || seen.has(name)) continue;
+      seen.add(name);
+      report({ rule: 'trackers', file: f.path, line: f.lineAt(m.index), certainty: 'likely', note: name });
+    }
+  }
+}
+
+function findPrivacyPage(project, report) {
+  const all = project.files.filter((f) => !f.isTest && f.lang !== 'docs');
+  if (all.some((f) => /privacy[\s_-]?(policy|notice|statement|page)?/i.test(f.path) || /privacy[\s_-]*(policy|notice|statement)|\/privacy\b|datenschutz|confidentialit/i.test(f.text))) return;
+  for (const f of all) {
+    if (!PAGE_LANGS.test(f.lang) && !/\.(jsx|tsx|js)$/.test(f.path)) continue;
+    const isSignUp = /sign[\s_-]?up|register|create[\s_-]?(an[\s_-])?account/i.test(f.path + f.text);
+    const m = /<(?:input|TextField|Input|Form\.Control|Field)\b[^>]*\btype=["'](email|tel)["']/i.exec(f.text);
+    if (m && isSignUp) {
+      report({ rule: 'no-privacy-page', file: f.path, line: f.lineAt(m.index), certainty: 'likely' });
+      return;
+    }
+  }
+}
