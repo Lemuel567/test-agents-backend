@@ -5,7 +5,8 @@ const PUBLIC_PATH = /(^|[/_-])(log-?in|sign-?in|sign-?up|register|log-?out|sign-
 const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?)(\/|$)/i;
 const OPEN_BY_DESIGN = /(^|\/)(products?|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?)(\/|$)/i;
 const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
-const LOGIN_PATH = /(^|[/_-])(log-?in|sign-?in|authenticate|token|session)s?\/?$/i;
+const LOGIN_PATH = /(^|[/_-])(log-?in|sign-?in|auth|authenticate|token|session)s?\/?$/i;
+const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notification|callback)/i;
 const ADMIN_PATH = /(^|\/)(admin\w*|back-?office|superuser)(\/|$)/i;
 const LIMITER = /rate-?limit|slow-?down|throttl|limiter|brute|loginAttempts|failedAttempts|failed_attempts|login_attempts|lockUntil|locked_until|tooManyRequests|status\(429\)|django-?axes|slowapi|flask_limiter/i;
 const GUARD_WORDS = (g) => GUARD_NAME.test(g) || g === 'login check';
@@ -49,6 +50,13 @@ export default {
         report({ rule: 'no-owner-check', ...where, certainty: changes && r.handler.writes ? 'likely' : 'potential', note: name });
       }
     }
+
+    for (const r of routes) {
+      if (r.handler.byForm && (r.guards.length || r.handler.auth) && !r.handler.role && !r.guards.some((g) => ROLE_NAME.test(g)) && !PUBLIC_PATH.test(r.path)) report({ rule: 'no-owner-check', file: r.file, line: r.line, certainty: 'likely', note: `${r.method} ${r.path}. The ID comes from the form` });
+      if (/^(POST|ALL)$/.test(r.method) && WEBHOOK_PATH.test(r.path) && r.handler.known !== false && !r.handler.signed && !r.guards.length) report({ rule: 'webhook-not-verified', file: r.file, line: r.line, certainty: r.handler.writes ? 'likely' : 'potential', note: `${r.method} ${r.path}` });
+    }
+    checkPasswordRule(project, routes, report);
+    checkForms(project, routes, report);
 
     const login = routes.find((r) => /^(POST|ALL)$/.test(r.method) && LOGIN_PATH.test(r.path) && !/refresh|logout|csrf/i.test(r.path));
     if (login && !limited) report({ rule: 'login-no-rate-limit', file: login.file, line: login.line, certainty: 'likely', note: `${login.method} ${login.path}` });
@@ -189,15 +197,38 @@ function dedupe(list) {
   });
 }
 
+// Whether any code loads one of these packages. Being on the package list is not enough.
+const loads = (project, names) => [...(project.facts?.values() ?? [])].some((f) => f.imports.some((i) => names.test(i.source)));
+
 function checkHeaders(project, report) {
-  if (!project.hasPackage('express') || project.hasPackage('helmet', '@fastify/helmet', 'lusca')) return;
-  if (/helmet|X-Frame-Options|Content-Security-Policy/i.test(project.codeText)) return;
+  if (!project.hasPackage('express') || loads(project, /^(helmet|lusca|@fastify\/helmet)$/)) return;
+  if (/X-Frame-Options|Content-Security-Policy|\bnosecone\b/i.test(project.codeText)) return;
+  const isListed = project.hasPackage('helmet', 'lusca');
   for (const f of project.files) {
     if (f.isTest || f.isExample || !/^(javascript|typescript)$/.test(f.lang)) continue;
     const m = /\bexpress\(\)/.exec(f.text);
     if (m) {
-      report({ rule: 'no-security-headers', file: f.path, line: f.lineAt(m.index), certainty: 'likely' });
+      report({ rule: 'no-security-headers', file: f.path, line: f.lineAt(m.index), certainty: 'likely', note: isListed ? 'helmet is on the package list, but nothing uses it' : undefined });
       return;
     }
+  }
+}
+
+// Sign-ups that store a password without any rule for it, anywhere in the code.
+function checkPasswordRule(project, routes, report) {
+  const signUp = routes.find((r) => r.method === 'POST' && /(^|[/_-])(register|sign-?up)([/_-]|$)/i.test(r.path)) ?? routes.find((r) => r.method === 'POST' && SIGN_UP.test(r.path));
+  if (!signUp || !/\.(js|ts|mjs|cjs|jsx|tsx|mts|cts)$/.test(signUp.file) || !project.hashesPasswords) return;
+  if (/pass(word|wd)?\w*['"]?[^;]{0,160}?(\bmin\w*\s*[(:=]|\.length\b|isLength|isStrong|\.matches\(|\.test\(|\bpattern\b|regex|zxcvbn|[mM]inLength)|PASS\w*(REGEX|_RE|PATTERN)|@supabase|firebase|better-auth|clerk|auth0/i.test(project.codeText)) return;
+  report({ rule: 'no-password-rule', file: signUp.file, line: signUp.line, certainty: 'likely', note: `${signUp.method} ${signUp.path}` });
+}
+
+// Forms in an app that logs people in with a session cookie, and no sign of a one-time code or a SameSite cookie.
+function checkForms(project, routes, report) {
+  if (!loads(project, /^(express-session|cookie-session)$/) || !/urlencoded\s*\(/.test(project.codeText) || !routes.some((r) => r.method === 'POST' && !PUBLIC_PATH.test(r.path))) return;
+  if (loads(project, /csurf|csrf|xsrf|lusca/) || /csrf|xsrf|sameSite/i.test(project.codeText)) return;
+  for (const f of project.facts.values()) {
+    const use = f.imports.find((i) => /^(express-session|cookie-session)$/.test(i.source));
+    const file = use && project.byPath.get(f.path);
+    if (file && !file.isTest && !file.isExample) return void report({ rule: 'csrf-off', file: f.path, line: use.line, certainty: 'likely', note: 'Logins use a cookie, and no form carries a one-time code' });
   }
 }

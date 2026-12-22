@@ -13,6 +13,9 @@ const NOT_CONFIG = /(^|\/)(package(-lock)?|composer|tsconfig[\w.]*|jsconfig|mani
 // Values that say about themselves that they are only an example.
 const SAYS_SAMPLE = /sample|example|dummy|change.?(me|this)|placeholder|your|replace|insert|xxx|foobar|^(this|my).*(secret|key|password)|supersecret|not.?(a.?)?(real|secure)/i;
 
+// In a sample file, words such as "email-server-password" explain what belongs there.
+const JUST_WORDS = /^[a-z]+([-_. ][a-z]+)*$/i;
+
 function isMadeUp(value) {
   if (/EXAMPLE|SAMPLE|DUMMY|PLACEHOLDER|FAKE|REDACTED|YOUR|x{6,}|0{8,}|1234567|abcdefg/i.test(value)) return true;
   const body = value.replace(/^[a-z]+[-_](live|test|ant|proj)?[-_]?/i, '');
@@ -53,7 +56,7 @@ function findKeys(file, project, report) {
   for (const { name, re, level } of KEY_PATTERNS) {
     for (const m of file.text.matchAll(re)) {
       if (name === 'Private key') {
-        const body = file.text.slice(m.index + m[0].length, m.index + 400).replace(/\\n|\s|["'+]/g, '');
+        const body = file.text.slice(m.index + m[0].length, m.index + 400).replace(/\\[rn]|\s|["'`+]/g, '');
         if (!/^[A-Za-z0-9+/=:,.-]{60,}/.test(body) || isMadeUp(body.slice(0, 80))) continue;
         hit('private-key-file', m.index, 'confirmed');
         continue;
@@ -88,7 +91,7 @@ function readEnv(file, project, report) {
     if (PUBLIC_PREFIX.test(name) && PRIVATE_NAME.test(name) && !/ANON|PUBLISHABLE|PUBLIC_KEY/.test(name)) report({ rule: 'secret-in-public-setting', file: file.path, line: i + 1, certainty: isSample ? 'likely' : 'confirmed', note: name, secrets: [value] });
     const hasPassword = /:\/\/[^\s:/@]+:([^\s@]+)@([^\s/]+)/.exec(value);
     const isSecret = (SECRET_FIELD.test(name.toLowerCase()) && looksLikeSecret(value, name)) || (hasPassword && !isSamplePassword(hasPassword[1], hasPassword[2])) || KEY_PATTERNS.some((k) => k.level !== 'public' && new RegExp(k.re.source).test(value) && !isMadeUp(value));
-    if (!isSecret || (isSample && SAYS_SAMPLE.test(value))) return;
+    if (!isSecret || (isSample && (SAYS_SAMPLE.test(value) || JUST_WORDS.test(value)))) return;
     secrets++;
     if (isSample && !hasPassword && !KEY_PATTERNS.some((k) => new RegExp(k.re.source).test(value))) report({ rule: 'hardcoded-secret', file: file.path, line: i + 1, certainty: 'potential', note: `${name} looks like a real value`, secrets: [value] });
   });

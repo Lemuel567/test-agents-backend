@@ -133,6 +133,12 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     if (found) hit('nosql-injection', call, 'likely', `${found.t.from} goes into the search unchecked`);
   }
 
+  // req.body or req.query itself, not one of its fields.
+  function isWholeRequest(node) {
+    const t = node ? taintOf(node) : null;
+    return t && /(^|\.)(body|query)$/.test(t.from) ? t.from : null;
+  }
+
   function isWholeBody(node) {
     const t = taintOf(node);
     return t && t.kind === 'body' && !t.clean.includes('mass') && /(^|\.)(body|json\(\)|parseBody\(\)|formData\(\))$/.test(t.from) ? t : null;
@@ -377,8 +383,11 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     const values = arg?.type === 'ObjectExpression' ? arg.properties.filter((p) => p.type === 'Property').map((p) => unwrap(p.value)) : [arg];
     for (const v of values) {
       if (v?.type !== 'Identifier') continue;
-      let init = unwrap(findVariable(v)?.defs[0]?.node?.init);
+      const def = findVariable(v)?.defs[0];
+      let init = unwrap(def?.node?.init);
       if (init?.type === 'AwaitExpression') init = unwrap(init.argument);
+      // User.findAll().then((users) => res.json(users))
+      if (def?.type === 'Parameter' && calleeName(def.node.parent) === 'then') init = receiverOf(def.node.parent);
       if (init?.type !== 'CallExpression') continue;
       const code = src.getText(init);
       const model = /^(?:this\.)?(?:prisma|db|models?)\.(\w+)\.(?:find|create|update)|^(\w+)\.(?:find|create|update)/.exec(code);
@@ -429,6 +438,10 @@ export function serverRules({ src, taint, hit, file, project, text }) {
   }
 
   return {
+    // Code kept as text, such as "libxml.parseXml(data, { noent: true })" for a sandbox.
+    'Literal'(node) {
+      if (typeof node.value === 'string' && /\bnoent\s*:\s*true/.test(node.value)) hit('xxe', node, 'likely', 'noent: true makes the reader follow links inside the file');
+    },
     'TemplateLiteral': checkSql,
     'BinaryExpression[operator="+"]': checkSql,
     'AssignmentExpression'(node) {
@@ -466,6 +479,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       if (!name) return;
       const from = importOf(node.callee);
       const module = from?.module;
+      const on = receiverOf(node);
 
       if (module === 'child_process' || module === 'shelljs' || module === 'execa') {
         const shell = /^(exec|execSync|command|execaCommand|execCommand)$/.test(name) || isTrue(getProp(node.arguments.at(-1), 'shell')?.value) || pathOf(node.callee)?.at(-1) === 'execAsync';
@@ -484,6 +498,15 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       if ((module === 'ejs' && /^(render|compile)$/.test(name)) || (/^(pug|jade|handlebars|nunjucks|dot|lodash|underscore|velocityjs)$/.test(module ?? '') && /^(render|compile|renderString|template)$/.test(name))) {
         const t = taintOf(node.arguments[0]);
         if (t) hit('template-injection', node, 'likely', `${t.from} becomes part of the template`);
+      }
+      if (module === 'mathjs' && /^(eval|evaluate)$/.test(name)) {
+        const t = taintOf(node.arguments[0]);
+        if (t) hit('code-from-input', node, 'potential', `mathjs works out what ${t.from} says. Old versions could be made to run any code, so keep it up to date`);
+      }
+      if (name === 'render' && isResponse(on)) {
+        const values = unwrap(node.arguments[1]);
+        const whole = [values, ...(values?.type === 'ObjectExpression' ? values.properties.filter((p) => p.type === 'SpreadElement').map((p) => p.argument) : [])].map(isWholeRequest).find(Boolean);
+        if (whole) hit('template-settings-from-input', node, 'likely', `${whole} is passed to the template as a whole`);
       }
       if (/^libxmljs2?$/.test(module ?? '') && isTrue(getProp(objectOf(node.arguments[1]), 'noent')?.value)) hit('xxe', node, 'likely', 'noent: true makes the reader follow links inside the file');
       if (module === 'node-serialize' && name === 'unserialize') hit('unsafe-deserialization', node, 'confirmed', 'node-serialize runs functions hidden in the data');
@@ -514,7 +537,6 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       checkLoops(node, name);
       checkLoadAll(node, name);
 
-      const on = receiverOf(node);
       if (/^(create|insert|insertOne|save|add|build|push)$/.test(name) && on) checkStoredPassword(node, node.arguments);
       if (WRITE_CALLS.test(name) && on && (/^[A-Z]/.test(lastName(on)) || /prisma|db|knex|model|repo|collection/i.test(src.getText(on).slice(0, 60)))) checkMassAssignment(node, node.arguments, name);
       if (name === 'assign' && on?.name === 'Object' && unwrap(node.arguments[0])?.type === 'Identifier' && isWholeBody(node.arguments[1])) hit('mass-assignment', node, project.hasPowerFields ? 'likely' : 'potential', 'Every field of the request is copied over');

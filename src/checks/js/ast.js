@@ -117,6 +117,19 @@ export function functionName(fn) {
   return null;
 }
 
+// The code of a node with its comments blanked out, so that a commented-out fix does not count.
+const withoutComments = new WeakMap();
+export function codeOf(src, node) {
+  if (!node) return '';
+  if (!withoutComments.has(node)) {
+    const [start] = node.range;
+    let code = src.getText(node);
+    for (const c of src.getCommentsInside(node)) code = code.slice(0, c.range[0] - start) + ' '.repeat(c.range[1] - c.range[0]) + code.slice(c.range[1] - start);
+    withoutComments.set(node, code);
+  }
+  return withoutComments.get(node);
+}
+
 export function shorten(text, max = 60) {
   const one = text.replace(/\s+/g, ' ').trim();
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;

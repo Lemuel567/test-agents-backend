@@ -1,5 +1,5 @@
 // Follows values through one file: which variables hold something a visitor can choose, and which text never changes.
-import { calleeName, enclosingFunction, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap } from './ast.js';
+import { calleeName, codeOf, enclosingFunction, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap } from './ast.js';
 
 const REQUEST = /^_?(req|request)$/;
 const REQUEST_TYPE = /^(Request|NextRequest|FastifyRequest|NextApiRequest|IncomingMessage|HttpRequest|ExpressRequest|AuthRequest|AuthenticatedRequest|RequestWithUser)$/;
@@ -387,19 +387,34 @@ export function createTaint(sourceCode, { side, path = '' }) {
     return out;
   }
 
+  // Whether the outcome of a test decides if `use` is reached. In "if (url.match(x)) log(url)" it does not.
+  function decides(index, use) {
+    let child = sourceCode.getNodeByRangeIndex(index);
+    for (let n = child?.parent; n && !isFunction(n); child = n, n = n.parent) {
+      if (n.type === 'ExpressionStatement') return n.expression.type === 'LogicalExpression' || n.expression.type === 'ConditionalExpression';
+      if (n.type !== 'IfStatement') continue;
+      if (n.test !== child) return true;
+      const holdsUse = (part) => part && part.range[0] <= use.range[0] && part.range[1] >= use.range[1];
+      return holdsUse(n.consequent) || holdsUse(n.alternate) || /\b(return|throw|continue|break|next\(|res\.|reply\.)/.test(sourceCode.getText(n.consequent)) || Boolean(n.alternate);
+    }
+    return true;
+  }
+
   // Whether the surrounding function compares the value with a list, a pattern or a type before using it.
   function isChecked(node, what = '') {
     const fn = enclosingFunction(node);
-    const area = fn ? sourceCode.getText(fn) : sourceCode.text;
+    const area = codeOf(sourceCode, fn ?? sourceCode.ast);
+    const start = (fn ?? sourceCode.ast).range[0];
+    const passes = (re) => [...area.matchAll(new RegExp(re, 'g'))].some((m) => decides(start + m.index + Math.max(0, m[0].search(/\w/)), node));
     const names = new Set([sourceCode.getText(unwrap(node))]);
     const t = taintOf(node);
     if (t) names.add(t.from);
     for (const name of names) {
       if (!name || name.length > 80) continue;
       const v = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (new RegExp(`(?:includes|has|test|indexOf|isNaN|isInteger|isMongoId|isUUID|isValid|isInt|isAlphanumeric|isNumeric|hasOwn|match|exec)\\(\\s*(?:[A-Za-z_.]+,\\s*)?${v}\\s*[,)]`).test(area)) return true;
-      if (new RegExp(`${v}\\s+in\\s|switch\\s*\\(\\s*${v}\\s*\\)|${v}\\.match\\(`).test(area)) return true;
-      if (what === 'nosql' && new RegExp(`typeof\\s+${v}\\b`).test(area)) return true;
+      if (passes(`(?:includes|has|test|indexOf|isNaN|isInteger|isMongoId|isUUID|isValid|isInt|isAlphanumeric|isNumeric|hasOwn|match|exec)\\(\\s*(?:[A-Za-z_.]+,\\s*)?${v}\\s*[,)]`)) return true;
+      if (passes(`${v}\\s+in\\s|switch\\s*\\(\\s*${v}\\s*\\)|${v}\\.match\\(`)) return true;
+      if (what === 'nosql' && passes(`typeof\\s+${v}\\b`)) return true;
       if (what === 'path' && /\.startsWith\(|path\.relative\(|['"]\.\.['"/]|realpath/.test(area)) return true;
       if ((what === 'url' || what === 'redirect') && /\.startsWith\(|\.hostname|\.host\b|\.origin\b|isSafe|isValidUrl|allowed|whitelist|allowlist/i.test(area)) return true;
     }

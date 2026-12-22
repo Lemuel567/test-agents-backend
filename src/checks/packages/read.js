@@ -137,6 +137,7 @@ export function npmProjects(project) {
 }
 
 // Everything to look up on npm: { name, version, exact, dev, file, line, via }. `via` is the listed package that brings it in.
+// Without a lock file, `version` is the lowest one that `range` allows and `exact` is false.
 export function npmPackages(project) {
   const out = new Map();
   const projects = npmProjects(project);
@@ -162,7 +163,7 @@ export function npmPackages(project) {
     for (const [name, range] of [...Object.entries(normal), ...Object.entries(dev)]) {
       if (typeof range !== 'string' || !semver.validRange(range) || /^(\*|x|)$/.test(range.trim())) continue;
       const version = semver.minVersion(range)?.version;
-      if (version) add({ name, version, exact: Boolean(semver.valid(range)), dev: !(name in normal), direct: true, via: name, file: pkg.file.path, line: lineOf(pkg.file, `"${name}"`) });
+      if (version) add({ name, version, range, exact: Boolean(semver.valid(range)), dev: !(name in normal), direct: true, via: name, file: pkg.file.path, line: lineOf(pkg.file, `"${name}"`) });
     }
   }
   for (const [lock, { normal, dev }] of lists) {

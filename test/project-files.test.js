@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import containers from '../src/checks/project/containers.js';
+import docs from '../src/checks/project/docs.js';
+import privateData from '../src/checks/project/private-data.js';
 import secrets from '../src/checks/project/secrets.js';
 import { makeProject, runCheck } from './helpers.js';
 
@@ -23,6 +25,29 @@ test('a .env file is judged by where the code came from', async () => {
   assert.deepEqual(await list(secrets, { '.env': env, '.gitignore': '.env\n' }, { origin: 'github' }), ['env-file-included .env:1 confirmed']);
   assert.deepEqual(await list(secrets, { '.env': 'PORT=3000\nAPI_URL=https://a.example\n' }), []);
   assert.deepEqual(await list(secrets, { '.env.example': 'JWT_SECRET=change-me\nDB_PASSWORD=\nSTRIPE_KEY=sk_live_xxx\n' }), []);
+});
+
+test('a sample settings file may hold words, but no real password', async () => {
+  assert.deepEqual(await list(secrets, { '.env.example': 'SMTP_PASSWORD=email-server-password\nJWT_SECRET=thisisasamplesecret\nDB_PASSWORD=postgres\n' }), []);
+  assert.deepEqual(await list(secrets, { '.env.example': `JWT_SECRET=${random}\n` }), ['hardcoded-secret .env.example:1 potential']);
+});
+
+test('settings that the system provides need no explanation, own ones do', async () => {
+  const files = { 'app.py': "import os\nos.environ['PYTHONSTARTUP']\nos.environ['VIRTUAL_ENV']\nos.environ['SHOP_API_URL']\n", 'README.md': '# Shop\n' };
+  const found = (await runCheck(docs, makeProject(files, { pkg: null }))).filter((h) => h.rule === 'settings-not-documented');
+  assert.deepEqual(found.map((h) => h.note), ['SHOP_API_URL']);
+});
+
+test('very private details that are stored as plain text', async () => {
+  const model = (field) => ({ 'models/user.js': `const { Schema, model } = require('mongoose');\nconst schema = new Schema({\n  name: String,\n  ${field}\n});\nmodule.exports = model('User', schema);\n` });
+  assert.deepEqual(await list(privateData, model('cardNumber: { type: String },')), ['sensitive-data-plain models/user.js:4 likely']);
+  assert.deepEqual(await list(privateData, model('cardLast4: { type: String },')), []);
+  assert.deepEqual(await list(privateData, model('cardNumber: { type: String, set: encryptText },')), []);
+  assert.deepEqual(await list(privateData, { 'db.sql': 'CREATE TABLE people (\n  id INT PRIMARY KEY,\n  passport_number VARCHAR(20),\n  ssn_encrypted TEXT\n);\n' }), []);
+  assert.deepEqual(await list(privateData, { 'db.sql': 'CREATE TABLE people (\n  id INT PRIMARY KEY,\n  passport_number VARCHAR(20)\n);\n' }), ['sensitive-data-plain db.sql:3 likely']);
+  assert.deepEqual(await list(privateData, { 'schema.prisma': 'model User {\n  id Int @id\n  // ssn String\n  cvv String\n}\n' }), ['sensitive-data-plain schema.prisma:4 likely']);
+  assert.deepEqual(await list(privateData, { 'shop/models.py': 'from django.db import models\n\nclass Person(models.Model):\n    ssn = models.CharField(max_length=9)\n' }), ['sensitive-data-plain shop/models.py:4 likely']);
+  assert.deepEqual(await list(privateData, { 'dao.js': 'exports.save = (users, ssn, iban) => {\n  const user = {};\n  /* user.ssn = encrypt(ssn); */\n  user.ssn = ssn;\n  user.iban = iban;\n  return users.updateOne({}, { $set: user });\n};\n' }), ['sensitive-data-plain dao.js:4 likely', 'sensitive-data-plain dao.js:5 potential']);
 });
 
 test('secrets with a public name, database addresses and settings files', async () => {

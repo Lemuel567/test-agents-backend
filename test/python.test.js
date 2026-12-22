@@ -51,6 +51,11 @@ for (const [rule, name, flawed, clean] of CASES) {
   });
 }
 
+test('running a file of the app as code is only worth a look', async () => {
+  const hits = await runCheck(check, makeProject({ 'a.py': "def load(path, text):\n    exec(compile(open(path).read(), path, 'exec'))\n    exec(text)\n" }, { pkg: null }));
+  assert.deepEqual(hits.filter((h) => h.rule === 'code-from-text').map((h) => `${h.line} ${h.certainty}`), ['2 potential', '3 likely']);
+});
+
 test('line numbers survive brackets, triple quotes and comments', async () => {
   const code = '"""Docs\nmore docs"""\n# comment = eval(x)\nvalues = [\n    1,  # one\n    2,\n]\n\ndef run(text):\n    return eval(text)\n';
   const hits = await runCheck(check, makeProject({ 'a.py': code }, { pkg: null }));

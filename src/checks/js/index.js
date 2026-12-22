@@ -9,6 +9,7 @@ import { bugRules, labelRules, reactRules } from './bugs.js';
 import { commonRules } from './common.js';
 import { CORE, NOT_FOR_TYPESCRIPT, noteFor } from './core.js';
 import { factRules } from './facts.js';
+import { logicRules } from './logic.js';
 import { serverRules } from './server.js';
 import { sideOf } from './side.js';
 import { createTaint } from './taint.js';
@@ -43,13 +44,23 @@ const plugin = {
         const taint = createTaint(sourceCode, { side, path: file.path });
         const env = { src: sourceCode, taint, hit, file, project, side, facts, asyncExports, text: sourceCode.text };
         const parts = [factRules(env), {
+          'Program:exit'(program) {
+            const isStrict = program.sourceType === 'module' || program.body[0]?.directive === 'use strict';
+            const all = isStrict || sourceCode.parserServices?.isTypeScript ? [] : sourceCode.scopeManager.globalScope.through;
+            for (const ref of all) {
+              const name = ref.identifier.name;
+              if (!ref.isWrite() || KNOWN_GLOBALS.has(name) || current.implied.has(name) || sourceCode.scopeManager.globalScope.set.has(name)) continue;
+              current.implied.add(name);
+              if (!current.isPart) hit('shared-variable', ref.identifier, side === 'browser' ? 'potential' : 'confirmed', `"${name}"`);
+            }
+          },
           'TSEnumMember'(node) { current.declared.add(`${node.loc.start.line}:${node.id.name}`); },
           'TSParameterProperty'(node) { current.declared.add(`${node.loc.start.line}:${(node.parameter.left ?? node.parameter).name}`); },
           'TSModuleDeclaration'(node) { current.declaredRanges.push([node.loc.start.line, node.loc.end.line]); },
         }];
         if (!file.isTest) {
           parts.push(commonRules(env), bugRules(env));
-          if (side !== 'browser') parts.push(serverRules(env));
+          if (side !== 'browser') parts.push(serverRules(env), logicRules(env));
           if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env));
         }
         return mergeVisitors(parts);
@@ -154,7 +165,7 @@ export default {
         for (const attempt of attempts(file, script)) {
           hits.length = 0;
           Object.assign(fileFacts, { imports: [], exports: {}, routes: [], uses: [] });
-          current = { file, project, side, hit, facts: fileFacts, asyncExports, declared: new Set(), declaredRanges: [] };
+          current = { file, project, side, hit, facts: fileFacts, asyncExports, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
           const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
           messages = linter.verify(script.code, config({ ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart) }), { filename: name, allowInlineConfig: false });
           const fatal = messages.find((m) => m.fatal);
@@ -166,7 +177,8 @@ export default {
         }
         if (failure) {
           const flow = /@flow\b/.test(script.code.slice(0, 500));
-          const templated = script.isPart ? /<\?php|<%|\{\{|\{%/.test(script.code) : /<%|\{%|\{\{[^}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
+          // A page that a program puts together is only complete once it runs. In PHP, \" and ' . $x . ' give that away.
+          const templated = script.isPart ? /<\?|<%|\{\{|\{%/.test(script.code) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]/.test(script.code)) : /<%|\{%|\{\{[^}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
           if (!flow && !templated) report({ rule: 'syntax-error', file: file.path, line: failure.line, certainty: 'confirmed', note: failure.message.replace(/^Parsing error:\s*/, '').split('\n')[0] });
           continue;
         }
@@ -182,7 +194,7 @@ export default {
           if (m.ruleId === 'no-unused-vars' && (current.declared.has(`${m.line}:${name}`) || current.declaredRanges.some(([a, b]) => m.line >= a && m.line <= b) || /\.d\.ts$/.test(file.path))) continue;
           const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? 'confirmed', note: noteFor(m.ruleId, m.message) ?? undefined };
           if (m.ruleId === 'no-undef') {
-            if (autoImports || KNOWN_GLOBALS.has(name)) continue;
+            if (autoImports || KNOWN_GLOBALS.has(name) || current.implied.has(name)) continue;
             const isModule = fileFacts.imports.length || /^\s*export\s/m.test(script.code);
             if (!isModule) {
               waiting.push({ item, name });

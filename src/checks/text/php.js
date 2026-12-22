@@ -196,7 +196,7 @@ function checkFile(file, project, report) {
       const from = taintOf(c.args[0] ?? '', 'file', code);
       if (!from || checked(c.args[0] ?? '') || /realpath|str_starts_with|\.\.\//.test(whole)) continue;
       if (/^(curl_init|get_headers)$/.test(c.name)) hit('ssrf', line, 'likely', `${from} decides which address is opened`);
-      else if (!/^\$_FILES/.test(from) || !/tmp_name/.test(code)) hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
+      else if (!/^\$_FILES/.test(from)) hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
     }
     if (/CURLOPT_URL\s*,/.test(bare)) {
       const from = taintOf(bare.slice(bare.indexOf('CURLOPT_URL') + 12), 'url', code);
@@ -213,7 +213,7 @@ function checkFile(file, project, report) {
       checkExit(list, i, hit);
     }
 
-    for (const c of callsIn(code, /^mysql_(connect|query|fetch_\w+|select_db|num_rows|real_escape_string|error|pconnect|result)$/)) hit('removed-function', line, 'confirmed', `${c.name}()`);
+    for (const c of callsIn(bare, /^mysql_(connect|query|fetch_\w+|select_db|num_rows|real_escape_string|error|pconnect|result)$/)) hit('removed-function', line, 'confirmed', `${c.name}()`);
     for (const c of callsIn(code, /^(mysqli_connect|mysqli|PDO|mysql_connect|mysqli_real_connect|pg_connect)$/)) checkConnection(c, line, hit);
     if (/\b(display_errors)['"]?\s*,\s*['"]?(1|on|true|E_ALL)/i.test(code)) hit('error-details-leak', line, 'likely', 'display_errors shows PHP errors to every visitor');
     if (/\b(die|exit|echo|print)\b[\s\S]*(mysqli_error|mysql_error|->error\b|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
@@ -238,7 +238,8 @@ function checkFile(file, project, report) {
       const uses = ['sql', 'html', 'file', 'shell', 'code', 'url'];
       const safeFor = new Set(uses.filter((u) => !taintOf(value, u, code)));
       const from = checked(value) ? null : uses.map((u) => taintOf(value, u, code)).find(Boolean);
-      if (from && !safeFor.has('html') && s.strings.some((q) => /<[a-z][^>]*>/i.test(q.value)) && !SQL.test(s.strings[0].value)) hit('xss-from-input', line, 'likely', `${from} is joined into HTML`);
+      const inHtml = s.strings.some((q, k) => /<[a-z][^>]*>/i.test(q.value) && holesOf(s, k).some((h) => taintOf(h.expression, 'html', h.expression)));
+      if (from && inHtml) hit('xss-from-input', line, 'likely', `${from} is joined into HTML`);
       if (from) tainted.set(name, { from, safeFor });
       else if (operator === '=') tainted.delete(name);
     }
@@ -254,25 +255,34 @@ function checkFile(file, project, report) {
   if (/move_uploaded_file/.test(whole) && !/pathinfo|mime_content_type|finfo_|getimagesize|in_array|allowed|exif_imagetype/i.test(whole)) hit('upload-unrestricted', file.lineAt(Math.max(0, file.text.indexOf('move_uploaded_file'))), 'likely', 'The type of the file is never checked');
 }
 
+// The values inside a text or joined to it with dots: { expression, before }.
+function holesOf(s, k) {
+  const q = s.strings[k];
+  const holes = [];
+  if (q.quote !== "'") for (const m of q.value.matchAll(/\{?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+(?:\(\))?)*\}?/g)) holes.push({ expression: m[0], before: q.value.slice(0, m.index) });
+  const ahead = /(\$\w+(?:\[[^\]]*\]|->\w+)*)\s*\.\s*$/.exec(s.bare.slice(0, q.start));
+  if (ahead) holes.push({ expression: ahead[1], before: '' });
+  let before = q.value;
+  let at = q.end;
+  for (let n = k; n < s.strings.length; n++) {
+    const next = s.strings[n + 1];
+    const between = s.bare.slice(at, next?.start ?? s.bare.length);
+    if (!/^\s*\./.test(between)) break;
+    const expression = between.replace(/^\s*\.\s*|\s*\.\s*$/g, '').replace(/[;)]\s*$/, '');
+    if (/\$|\(/.test(expression)) holes.push({ expression, before });
+    if (!next || !/\.\s*$/.test(between)) break;
+    if (next.quote !== "'") for (const m of next.value.matchAll(/\{?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+)*\}?/g)) holes.push({ expression: m[0], before: next.value.slice(0, m.index) });
+    before = next.value;
+    at = next.end;
+  }
+  return holes;
+}
+
 function checkQueries(s, taintOf, checked, hit) {
   for (let k = 0; k < s.strings.length; k++) {
     const q = s.strings[k];
     if (!SQL.test(q.value) || !SQL_CASE.test(q.value)) continue;
-    const holes = [];
-    if (q.quote !== "'") for (const m of q.value.matchAll(/\{?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+(?:\(\))?)*\}?/g)) holes.push({ expression: m[0], before: q.value.slice(0, m.index) });
-    let before = q.value;
-    let at = q.end;
-    for (let n = k; n < s.strings.length; n++) {
-      const next = s.strings[n + 1];
-      const between = s.bare.slice(at, next?.start ?? s.bare.length);
-      if (!/^\s*\./.test(between)) break;
-      const expression = between.replace(/^\s*\.\s*|\s*\.\s*$/g, '').replace(/[;)]\s*$/, '');
-      if (/\$|\(/.test(expression)) holes.push({ expression, before });
-      if (!next || !/\.\s*$/.test(between)) break;
-      if (next.quote !== "'") for (const m of next.value.matchAll(/\{?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+)*\}?/g)) holes.push({ expression: m[0], before: next.value.slice(0, m.index) });
-      before = next.value;
-      at = next.end;
-    }
+    const holes = holesOf(s, k);
     if (!holes.length) continue;
     const bad = holes.map((h) => ({ h, from: taintOf(h.expression, 'sql', h.expression) })).find((x) => x.from && !checked(x.h.expression));
     if (bad) hit('sql-injection', s.line, 'likely', `${bad.from} goes into the query`);

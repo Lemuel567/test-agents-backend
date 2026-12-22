@@ -45,6 +45,52 @@ test('async handlers without a safety net are found in Express 4 only', async ()
   assert.deepEqual((await check(files, { pkg: { dependencies: { express: '^5.0.0' } } })).hits, []);
 });
 
+test('calls to a server are not taken for addresses of one', async () => {
+  const { endpoints } = await check({
+    'src/lib/client.js': "import axios from 'axios';\nexport const api = axios.create({ baseURL: '/api' });\n",
+    'src/lib/auth.js': "import { api } from './client.js';\nexport const login = (data) => api.post('/auth/login', data);\nexport async function me() { const r = await api.get('/auth/me'); return r.data; }\nexport const remove = (id) => { api.delete(`/users/${id}`).then(() => {}).catch(console.error); };\n",
+    'server.js': "const express = require('express');\nconst app = express();\nconst PREFIX = '/v1';\n['a', 'b'].forEach((page) => app.get(`${PREFIX}/help/${page}`, (req, res) => res.end()));\n",
+  }, { pkg: { dependencies: { express: '^4.0.0', axios: '^1.0.0' } } });
+  assert.deepEqual(endpoints, ['GET /v1/help/:page no']);
+});
+
+test('an ID that comes from the form needs an owner check too', async () => {
+  const app = (body) => ({
+    'server.js': `const express = require('express');\nconst { protect } = require('./auth');\nconst User = require('./user');\nconst app = express();\napp.post('/profile/edit', protect, async (req, res, next) => { try {\n${body}\n} catch (e) { next(e); } });\n`,
+    'auth.js': auth, 'user.js': "module.exports = require('mongoose').model('User');\n",
+  });
+  const save = "user.name = req.body.name;\nawait user.save();\nres.render('edit', { id: req.user.id });";
+  assert.deepEqual((await check(app(`const user = await User.findOne({ where: { id: req.body.id } });\n${save}`), { pkg })).hits, ['no-owner-check POST /profile/edit. The ID comes from the form likely']);
+  assert.deepEqual((await check(app(`const user = await User.findOne({ where: { id: req.user.id } });\n${save}`), { pkg })).hits, []);
+  assert.deepEqual((await check(app(`const user = await User.findOne({ where: { id: req.body.id } });\nif (user.id !== req.user.id) return res.sendStatus(403);\n${save}`), { pkg })).hits, []);
+});
+
+test('messages from a payment service need proof of who sent them', async () => {
+  const app = (body) => ({ 'server.js': `const express = require('express');\nconst Order = require('./order');\nconst app = express();\napp.post('/stripe/webhook', async (req, res, next) => { try {\n${body}\nawait Order.updateOne({ _id: String(event.data.id) }, { paid: true });\nres.end(); } catch (e) { next(e); } });\n`, 'order.js': "module.exports = require('mongoose').model('Order');\n" });
+  assert.deepEqual((await check(app('const event = req.body;'), { pkg })).hits, ['webhook-not-verified POST /stripe/webhook likely']);
+  assert.deepEqual((await check(app("const event = stripe.webhooks.constructEvent(req.body, req.headers['stripe-signature'], process.env.WHSEC);"), { pkg })).hits, []);
+});
+
+test('sign-up without any rule for passwords', async () => {
+  const app = (rule) => ({ 'server.js': `const express = require('express');\nconst bcrypt = require('bcrypt');\nconst User = require('./user');\nconst app = express();\napp.post('/api/users', async (req, res, next) => { try { ${rule} const password = await bcrypt.hash(req.body.password, 12); await User.create({ email: String(req.body.email), password }); res.end(); } catch (e) { next(e); } });\n`, 'user.js': "module.exports = require('mongoose').model('User');\n" });
+  assert.ok((await check(app(''), { pkg })).rules.includes('no-password-rule'));
+  assert.ok(!(await check(app('if (req.body.password.length < 12) return res.sendStatus(400);'), { pkg })).rules.includes('no-password-rule'));
+});
+
+test('forms with a login cookie need a one-time code or a SameSite cookie', async () => {
+  const app = (cookie, extra = '') => ({ 'server.js': `const express = require('express');\nconst session = require('express-session');\n${extra}const app = express();\napp.use(express.urlencoded({ extended: false }));\napp.use(session({ secret: process.env.S, ${cookie} }));\napp.post('/profile', (req, res) => { res.end(); });\n` });
+  assert.ok((await check(app(''), { pkg })).rules.includes('csrf-off'));
+  assert.ok(!(await check(app("cookie: { sameSite: 'lax' }"), { pkg })).rules.includes('csrf-off'));
+  assert.ok(!(await check(app('', "const csrf = require('csrf-csrf');\n"), { pkg })).rules.includes('csrf-off'));
+});
+
+test('a protection package that is listed but never used does not count', async () => {
+  const listed = { dependencies: { ...pkg.dependencies, helmet: '^8.0.0', 'react-helmet-async': '^2.0.0' } };
+  const files = (line) => ({ 'server.js': `const express = require('express');\n${line}\nconst app = express();\n`, 'src/App.jsx': "import { HelmetProvider } from 'react-helmet-async';\nexport default () => <HelmetProvider />;\n" });
+  assert.ok((await check(files("// const helmet = require('helmet');"), { pkg: listed })).rules.includes('no-security-headers'));
+  assert.ok(!(await check(files("const helmet = require('helmet');"), { pkg: listed })).rules.includes('no-security-headers'));
+});
+
 test('login without a limit, and an app without protective headers', async () => {
   const code = (extra) => ({ 'server.js': `const express = require('express');\n${extra}const app = express();\napp.post('/login', (req, res) => { res.end(); });\n` });
   assert.deepEqual((await check(code(''), { pkg })).rules, ['login-no-rate-limit', 'no-security-headers']);

@@ -1,5 +1,6 @@
 // How the files fit together: missing files, circles, files nobody loads, and packages that are used but not listed.
 import { isBuiltin } from '../../engine/resolve.js';
+import { pythonLinks } from './python-links.js';
 
 const ENTRY_NAME = /^(index|main|app|server|start|worker|sw|service-?worker|cli|bin|setup|bootstrap|entry[\w-]*|middleware|instrumentation|proxy|knexfile|ormconfig|gulpfile|gruntfile|jakefile|plopfile|hygen|commitlint\w*|ecosystem[\w.-]*|_app|_document|_layout|background|content|popup|options|preload|electron|expo-env|next-env|env|global|globals|types?|setupTests|reportWebVitals|manifest|robots|sitemap|polyfills?|seed\w*|migrat\w*)$/i;
 const ENTRY_PATH = /(^|\/)(pages|app|routes|api|functions|scripts?|bin|tools?|tasks?|cron|jobs|migrations?|seed(er)?s?|commands|plugins|public|static|supabase|netlify|workers?|config|layouts|content|server\/(api|routes|middleware|plugins)|composables|\.[\w-]+)\//i;
@@ -8,12 +9,15 @@ const CONFIG_NAME = /(^\.)|\.config\.|\.d\.[mc]?ts$|rc\.[cm]?js$/;
 // Used by tools rather than by code, or needed by another package at run time.
 const SILENT_PACKAGE = /^(@types\/|eslint|prettier|typescript$|ts-node$|tsx$|nodemon$|husky$|lint-staged$|concurrently$|cross-env$|rimraf$|postcss|autoprefixer$|tailwindcss|@tailwindcss\/|sass|less$|node-sass$|@babel\/|babel-|webpack|vite|rollup|esbuild|@vitejs\/|@swc\/|parcel|gulp|grunt|jest|vitest|mocha|chai|cypress|@playwright\/|playwright|@testing-library\/|msw$|pg$|pg-hstore$|mysql2?$|sqlite3$|better-sqlite3$|tedious$|mariadb$|oracledb$|react-dom$|react-scripts$|react-native|expo|next$|@next\/|nuxt$|sharp$|encoding$|bufferutil$|utf-8-validate$|aws-crt$|@prisma\/client$|prisma$|tslib$|core-js$|regenerator-runtime$|zone\.js$|@angular\/|rxjs$|@nestjs\/|reflect-metadata$|serve$|pm2$|dotenv|source-map-support$|install$|npm$|yarn$|pnpm$|@fontsource|workbox|@expo\/|@emotion\/|ajv$|graphql$|kysely$|ts-loader$|css-loader$|style-loader$|file-loader$|html-webpack-plugin$|patch-package$|postinstall|supertest$|@swc|@capacitor\/|cordova)/;
 
+const FOLLOWED = /^(JavaScript|TypeScript|Vue|Svelte|Astro|Python)$/;
+const NOT_PROGRAMS = /^(CSS|HTML|Templates|SQL|Shell scripts)$/;
+
 export default {
   id: 'structure',
   surface: 'How the files fit together',
   fields: ['reliability', 'architecture', 'dependencies'],
-  notApplicable: 'The app has no JavaScript or TypeScript files to follow.',
-  applies: (project) => project.files.some((f) => /^(javascript|typescript|vue|svelte|astro)$/.test(f.lang)),
+  notApplicable: 'The app has no program code.',
+  applies: (project) => project.files.some((f) => f.isCode),
 
   async run({ project, report, note }) {
     const facts = project.facts ?? new Map();
@@ -58,6 +62,10 @@ export default {
         }
       }
     }
+
+    for (const [path, links] of pythonLinks(project)) edges.set(path, links);
+    const main = project.languageStats().find((l) => !NOT_PROGRAMS.test(l.name));
+    if (main && !FOLLOWED.test(main.name)) note(`SENTINEL cannot follow which ${main.name} files load each other, so circles and unused files were not looked for there.`, { incomplete: true });
 
     project.loadedFiles = loaded;
     if (project.incomplete) note('The app was too large to read completely, so missing and unused files are not reported.');

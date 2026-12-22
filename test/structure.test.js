@@ -59,6 +59,22 @@ test('packages that nothing uses are found, tools are not', async () => {
   assert.deepEqual(found, ['unused-dependency package.json:4']);
 });
 
+test('Python files are followed as well', async () => {
+  const circle = await check({ 'shop/__init__.py': '', 'shop/cart.py': 'import json\nfrom shop.prices import total\n\ndef add():\n    return total\n', 'shop/prices.py': 'from .cart import add\n\ntotal = 1\n' }, { pkg: null });
+  assert.deepEqual(circle, ['circular-imports shop/cart.py:2']);
+  const fine = await check({ 'shop/cart.py': 'from shop.prices import total\n', 'shop/prices.py': 'def later():\n    from .cart import add\n    return add\n\ntotal = 1\n', 'shop/json.py': 'from . import cart\n' }, { pkg: null });
+  assert.deepEqual(fine, []);
+});
+
+test('one huge file is found in any language, and it is said when files cannot be followed', async () => {
+  const notes = [];
+  const php = makeProject({ 'index.php': `<?php\n${'$a = 1;\n'.repeat(700)}` }, { pkg: null });
+  const hits = await runCheck(structure, php, { note: (text, how) => notes.push([text, how?.incomplete]) });
+  assert.deepEqual(hits.map((h) => h.rule), ['one-big-file']);
+  assert.match(notes[0][0], /cannot follow which PHP files/);
+  assert.equal(notes[0][1], true);
+});
+
 test('files nobody loads are found, entry files are not', async () => {
   const found = await check({ 'src/index.js': "import { a } from './a.js';\na();\n", 'src/a.js': 'export const a = () => 1;\n', 'src/oldThing.js': 'export const z = () => 1;\n' }, { pkg: none });
   assert.deepEqual(found, ['unused-file src/oldThing.js:1']);

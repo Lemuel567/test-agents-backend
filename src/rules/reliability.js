@@ -37,6 +37,13 @@ export default {
     why: 'The app will stop with "is not defined" when it gets here. This is usually a typo or a missing import.',
     fix: 'Check the spelling, or import what is missing.',
   },
+  'shared-variable': {
+    field: 'reliability', severity: 'medium',
+    title: 'Variables are shared by accident',
+    why: 'They were never declared with const or let, so they belong to the whole program. On a server all visitors use the same one, and one person can be shown the data of another.',
+    fix: 'Write const or let in front of the first use.',
+    example: 'const output = { name: user.name }',
+  },
   'broken-logic': {
     field: 'reliability', severity: 'medium',
     title: 'A condition or loop cannot work as written',
@@ -215,6 +222,12 @@ export default {
     title: 'Passwords or personal data are written to the log',
     why: 'Logs are often copied, kept for years and read by many people. Private data in them leaks easily.',
     fix: 'Remove these lines, or log only an ID.',
+  },
+  'sensitive-data-plain': {
+    field: 'privacy', severity: 'medium', cwe: 'CWE-312',
+    title: 'Very private details are stored as plain text',
+    why: 'Card, bank and identity numbers can be read by anyone who gets a copy of the database or a backup.',
+    fix: 'Avoid storing them: a payment service can keep card details for you. Otherwise encrypt the field, and keep the key outside the database.',
   },
   'whole-user-sent': {
     field: 'privacy', severity: 'medium', cwe: 'CWE-201',

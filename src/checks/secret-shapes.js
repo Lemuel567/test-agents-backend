@@ -12,6 +12,7 @@ export function looksLikeSecret(value, name = '') {
   if (/^[a-z]+([A-Z][a-z]+)+$/.test(v) && !/\d/.test(v)) return false; // Name of a variable.
   if (/^[a-z]+([-_.:][a-z]+)+$/i.test(v) && !/\d/.test(v) && !/secret|key|pass/i.test(v)) return false; // Name of a file, event or class.
   if (/^(password|passwd|pwd|pass)$/i.test(name.replace(/^.*[_.-]/, ''))) return !/^(text|string|current-password|new-password|required|invalid|hashed?|strong|weak)$/i.test(v);
+  if (/^[a-z]+[-_:.]?\d{1,4}$/i.test(v)) return false; // Such as "user:2" or "step3".
   if (/^[A-Za-z]+$/.test(v) && v.length < 12) return /secret|key|token|pass/i.test(name) && /^(jwt|session|cookie)/i.test(name);
   return true;
 }

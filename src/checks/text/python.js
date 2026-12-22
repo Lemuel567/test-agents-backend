@@ -328,7 +328,7 @@ function checkSinks(l, taintOf, guarded, env) {
     const first = at(c);
     const from = taintOf(first) ?? (/\binput\(/.test(first) ? 'input()' : null);
     if (from) hit('code-from-input', line, 'likely', `${from} is run as code`);
-    else if (changes(first)) hit('code-from-text', line, 'likely', `${brief(c.args[0] ?? '')} is run as code`);
+    else if (changes(first)) hit('code-from-text', line, /\.read(_text)?\(|\bopen\(/.test(first) ? 'potential' : 'likely', `${brief(c.args[0] ?? '')} is run as code`);
   }
   for (const c of callsIn(code, /^(c?[Pp]ickle\.loads?|dill\.loads?|marshal\.loads?|jsonpickle\.decode|shelve\.open)$/)) hit('unsafe-deserialization', line, taintOf(at(c)) ? 'likely' : 'potential', `${c.name}() can run code hidden in the data`);
   for (const c of callsIn(code, /^yaml\.(load|load_all|unsafe_load)$/)) if (!/SafeLoader|BaseLoader/.test(c.inside)) hit('unsafe-deserialization', line, taintOf(at(c)) ? 'likely' : 'potential', `${c.name}() can create any object. Use yaml.safe_load()`);

@@ -10,6 +10,7 @@ import containers from './project/containers.js';
 import upkeep from './project/upkeep.js';
 import tests from './project/tests.js';
 import docs from './project/docs.js';
+import privateData from './project/private-data.js';
 import packageLists from './packages/lists.js';
 import packageProblems from './packages/problems.js';
 import pages from './web/pages.js';
@@ -29,6 +30,7 @@ export const CODE_CHECKS = [
   { check: structure, step: 'Following how the files fit together', share: 3 },
   { check: api, step: 'Mapping the server addresses', share: 3 },
   { check: secrets, step: 'Looking for passwords and keys', share: 5 },
+  { check: privateData, step: 'Looking at what personal data is stored', share: 1 },
   { check: containers, step: 'Reading the Docker and automation files', share: 1 },
   { check: pages, step: 'Checking the pages and styles', share: 6 },
   { check: upkeep, step: 'Looking for copies and leftovers', share: 4 },

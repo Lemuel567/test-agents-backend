@@ -1,5 +1,5 @@
 // Collects what other checks need to know about a file: imports, exports, web addresses it answers, and what its functions do.
-import { calleeName, functionName, insideTry, isFunction, keyName, pathOf, receiverOf, staticString, unwrap, walk } from './ast.js';
+import { calleeName, codeOf, functionName, insideTry, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
 
 const METHODS = /^(get|post|put|patch|delete|del|all)$/;
 export const LOGIN_CHECK = /\b(?:req|request|ctx|context|socket|res)\.(?:user|session|auth|userId|currentUser|account|admin|locals\.user|state\.user|jwt|decoded|token)\b|getServerSession|getSession\(|currentUser\(|\bauth\(\)|getAuth\(|getToken\(|\bverify\(|verifyToken|verifyJwt|verifyIdToken|auth\.getUser|isAuthenticated\(|headers\.authorization|headers\[['"]authorization|get\(['"]authorization|requireAuth|requireUser|requireLogin|checkAuth|ensureAuth|validateRequest\(|isLoggedIn|locals\.(?:user|session)|CurrentUser/i;
@@ -9,12 +9,20 @@ export const ROLE_NAME = /admin|role|permission|authorize|restrict|policy|can[A-
 const OWNER = /\b(?:req|request|ctx)\.(?:user|session|auth|userId)\b|owner|createdBy|created_by|author|userId|user_id|user\.id|user\._id|session\.user|currentUser|belongsTo/i;
 const SELF = /\b(?:req|request|ctx|context)\.(?:user|session|auth|userId|currentUser)\b|session\.user|currentUser|locals\.user/i;
 const DB = /\.(?:find|get|update|delete|remove|fetch|load|create|insert)\w*\(|\.(?:destroy|query|execute|save|upsert|aggregate|run|all|exec)\(/;
+const BY_FORM = /\b(?:_?id|user_?id|uid|account_?id)\b['"]?\s*:\s*(?:(?:String|Number|parseInt)\(\s*)?(?:req|request)\.(?:body|query)\.\w*id\w*|(?:findBy(?:Pk|Id)|findOneBy|deleteById|updateById)\w*\(\s*(?:(?:String|Number|parseInt)\(\s*)?(?:req|request)\.(?:body|query)\.\w*id\w*/i;
+const BY_FORM_ALL = new RegExp(BY_FORM.source, 'gi');
 const WRITES = /\.(?:save|create\w*|insert\w*|update\w*|delete\w*|destroy|remove|findByIdAnd\w+|findOneAnd\w+|bulkWrite|upsert|unlink\w*|writeFile\w*)\(|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
 
 export function describe(src, fn) {
   const [start] = fn.range;
-  let code = src.getText(fn);
-  for (const c of src.getCommentsInside(fn)) code = code.slice(0, c.range[0] - start) + ' '.repeat(c.range[1] - c.range[0]) + code.slice(c.range[1] - start);
+  const code = codeOf(src, fn);
+  // The same code without what it answers. Showing someone their own name does not mean that ownership was checked.
+  let work = code;
+  walk(fn.body, (n) => {
+    if (n.type !== 'CallExpression' || !/^(render|json|send|flash)$/.test(calleeName(n) ?? '') || !/^(req|res|request|response|reply)\b/.test(src.getText(n).slice(0, 12))) return true;
+    work = work.slice(0, n.range[0] - start) + ' '.repeat(n.range[1] - n.range[0]) + work.slice(n.range[1] - start);
+    return false;
+  });
   let uncaught = false;
   if (fn.async) {
     walk(fn.body, (n) => {
@@ -34,6 +42,9 @@ export function describe(src, fn) {
     byId: /params(?:\.|\[|\s*[;)])|\{[^}]*\bid\b[^}]*\}\s*=\s*(?:await\s+)?(?:\w+\.)?params/i.test(code) && DB.test(code),
     writes: WRITES.test(code),
     reads: DB.test(code),
+    // An ID from the form decides which record is changed, and nothing compares it with who is logged in.
+    byForm: BY_FORM.test(work) && WRITES.test(work) && !OWNER.test(work.replace(BY_FORM_ALL, ' ')),
+    signed: /signature|constructEvent|createHmac|timingSafeEqual|svix|verif\w*\(|secret|x-hub|\.unwrap\(/i.test(code),
   };
 }
 
@@ -56,6 +67,43 @@ export function factRules({ src, taint, facts, file }) {
       return false;
     }
     return /^(app|router|server|api|fastify|routes?)$/i.test(n.name) || /Router$|Routes$/.test(n.name);
+  }
+
+  // Whether the thing that answers is made in this file, as in const app = express().
+  function isMadeHere(node) {
+    let n = unwrap(node);
+    while (n?.type === 'CallExpression') n = unwrap(receiverOf(n));
+    return n?.type === 'Identifier' && Boolean(findVariable(n)?.defs[0]?.node?.init);
+  }
+
+  // api.post('/login', data) in a web page looks like a server address, but it asks a server for something:
+  // its answer is used, or it hands over data where a server would name a function.
+  function isRequest(call) {
+    let n = call;
+    for (;;) {
+      const p = n.parent;
+      if (p.type === 'ChainExpression' || p.type.startsWith('TS')) n = p;
+      else if (p.type === 'MemberExpression' && p.object === n && p.parent.type === 'CallExpression' && p.parent.callee === p) {
+        if (!METHODS.test(propName(p) ?? '')) return true;
+        n = p.parent;
+      } else break;
+    }
+    if (/^(ReturnStatement|AwaitExpression|VariableDeclarator|AssignmentExpression|CallExpression|ArrayExpression|Property|YieldExpression)$/.test(n.parent.type)) return true;
+    const last = unwrap(call.arguments.at(-1));
+    if (last?.type === 'ObjectExpression') return !['handler', 'preHandler', 'schema', 'onRequest'].some((k) => last.properties.some((p) => keyName(p) === k));
+    return last?.type === 'Identifier' && n.parent.type === 'ArrowFunctionExpression' && findVariable(last)?.defs[0]?.type === 'Parameter';
+  }
+
+  // `/tutorial/${page}` → /tutorial/:page
+  function templatePath(node) {
+    return node.quasis.map((q, i) => {
+      const e = unwrap(node.expressions[i]);
+      if (!e) return q.value.cooked ?? '';
+      const init = e.type === 'Identifier' ? findVariable(e)?.defs[0]?.node?.init : null;
+      const known = init ? staticString(init) : null;
+      const isPrefix = i === 0 && !node.quasis[0].value.raw; // `${PREFIX}/users`
+      return `${q.value.cooked ?? ''}${known ?? (isPrefix ? '' : `:${pathOf(e)?.at(-1) ?? 'value'}`)}`;
+    }).join('').slice(0, 80);
   }
 
   function guardNames(nodes) {
@@ -200,7 +248,7 @@ export function factRules({ src, taint, facts, file }) {
       if (/^(jest|vi)$/.test(receiverOf(node)?.name ?? '') && name === 'mock') return;
       if (METHODS.test(name ?? '')) {
         const on = receiverOf(node);
-        if (!isRouter(on)) return;
+        if (!isRouter(on) || (!isMadeHere(on) && isRequest(node))) return;
         // app.route('/x').get(a).post(b)
         let base = unwrap(on);
         while (base?.type === 'CallExpression' && METHODS.test(calleeName(base) ?? '')) base = unwrap(receiverOf(base));
@@ -218,7 +266,7 @@ export function factRules({ src, taint, facts, file }) {
         }
         const list = unwrap(node.arguments[0]);
         const paths = list.type === 'ArrayExpression' ? list.elements.map(staticString).filter(Boolean) : [];
-        for (const path of paths.length ? paths : [first ?? src.getText(list).replace(/^`|`$/g, '').slice(0, 60)]) addRoute(node, name, path, pathOf(on)?.join('.') ?? '', handlers);
+        for (const path of paths.length ? paths : [first ?? (list.type === 'TemplateLiteral' ? templatePath(list) : src.getText(list).slice(0, 60))]) addRoute(node, name, path, pathOf(on)?.join('.') ?? '', handlers);
       }
       if (name === 'use' && isRouter(receiverOf(node))) {
         const args = [...node.arguments];

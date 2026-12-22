@@ -17,6 +17,8 @@ const CASES = [
   ['path-traversal', 'readfile', "<?php\nreadfile('files/' . $_GET['f']);", "<?php\nreadfile('files/' . basename($_GET['f']));"],
   ['open-redirect', 'header', "<?php\nheader('Location: ' . $_GET['next']);\nexit;", "<?php\nheader('Location: home.php');\nexit;"],
   ['redirect-without-exit', 'login check', "<?php\nif (!isset($_SESSION['user'])) {\n  header('Location: login.php');\n}\necho 'secret';", "<?php\nif (!isset($_SESSION['user'])) {\n  header('Location: login.php');\n  exit;\n}\necho 'secret';"],
+  ['removed-function', 'name in a text', "<?php\n$r = mysql_real_escape_string($x);", "<?php\n$help = 'Old apps used mysql_real_escape_string() for this.';"],
+  ['xss-from-input', 'only what is inside the HTML counts', "<?php\n$html = \"<p>Hello {$_GET['name']}</p>\";", "<?php\n$user = $_POST['user'];\n$r = mysqli_query($c, 'SELECT 1 FROM t', $user) or die('<pre>' . mysqli_error($c) . '</pre>');"],
   ['removed-function', 'mysql_query', "<?php\n$r = mysql_query('SELECT 1');", "<?php\n$r = mysqli_query($c, 'SELECT 1');"],
   ['db-no-password', 'root', "<?php\n$c = mysqli_connect('localhost', 'root', '', 'shop');", "<?php\n$c = mysqli_connect(getenv('DB_HOST'), getenv('DB_USER'), getenv('DB_PASS'), 'shop');"],
   ['fast-password-hash', 'md5', "<?php\n$p = md5($_POST['password']);", "<?php\n$p = password_hash($_POST['password'], PASSWORD_DEFAULT);"],

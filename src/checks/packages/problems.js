@@ -57,6 +57,22 @@ function fixedIn(range, version) {
 async function lookUpNpm(project, { problems, report, note, signal, services, failed }) {
   const packages = npmPackages(project);
   if (!packages.length) return;
+  const about = new Map();
+  const infoOf = (name) => {
+    if (!about.has(name)) about.set(name, getJson(`${services.npm}/${name.replace('/', '%2f')}`, { signal, accept: 'application/vnd.npm.install-v1+json' }));
+    return about.get(name);
+  };
+  // Without a lock file, look up the version that a fresh install would bring in.
+  const open = packages.filter((p) => !p.exact);
+  if (open.length) {
+    await eachOf(open, 12, async (p) => {
+      const info = await infoOf(p.name);
+      const latest = info?.['dist-tags']?.latest;
+      const newest = latest && semver.satisfies(latest, p.range) ? latest : semver.maxSatisfying(Object.keys(info?.versions ?? {}), p.range);
+      if (newest) p.version = newest;
+    }, () => failed.add('The npm registry'));
+    note('Some packages have no lock file, so the newest version that your list allows was looked up. The one you have installed may be older.');
+  }
   const versions = {};
   for (const p of packages) (versions[p.name] ??= new Set()).add(p.version);
   const names = Object.keys(versions);
@@ -87,7 +103,7 @@ async function lookUpNpm(project, { problems, report, note, signal, services, fa
   const listed = packages.filter((p) => p.direct).slice(0, 250);
   const notFound = new Set();
   await eachOf(listed, 12, async (p) => {
-    const info = await getJson(`${services.npm}/${p.name.replace('/', '%2f')}`, { signal, accept: 'application/vnd.npm.install-v1+json' });
+    const info = await infoOf(p.name);
     if (!info) {
       notFound.add(p);
       return;
@@ -106,7 +122,7 @@ async function lookUpNpm(project, { problems, report, note, signal, services, fa
     const known = new Set(lock.packages.map((p) => p.name));
     for (const [name, range] of Object.entries(project.dependenciesOf(pkg))) {
       if (known.has(name) || !semver.validRange(range) || Object.hasOwn(pkg.json.peerDependencies ?? {}, name) || Object.hasOwn(pkg.json.optionalDependencies ?? {}, name)) continue;
-      if (candidates.length < 30 && (await getJson(`${services.npm}/${name.replace('/', '%2f')}`, { signal, accept: 'application/vnd.npm.install-v1+json' }).catch(() => ({}))) === null) candidates.push({ name, file: pkg.file.path, line: pkg.file.lines.findIndex((l) => l.includes(`"${name}"`)) + 1 });
+      if (candidates.length < 30 && (await infoOf(name).catch(() => ({}))) === null) candidates.push({ name, file: pkg.file.path, line: pkg.file.lines.findIndex((l) => l.includes(`"${name}"`)) + 1 });
     }
   }
   for (const p of candidates) {
@@ -258,20 +274,25 @@ function reportProblems(problems, report) {
     const known = `${count} known security problem${count === 1 ? '' : 's'}`;
     const insideNames = [...new Set(inside.map((p) => p.package.name))];
     const version = own[0]?.package.version;
+    // Some package lists do not say which package needs this one.
+    const isAlone = !own.length && insideNames.length === 1 && insideNames[0] === name;
     const title = own.length ? `${name} ${version} has ${known}${inside.length ? ' (counting the packages it brings in)' : ''}`
+      : isAlone ? `${name} ${inside[0].package.version}, which another package needs, has ${known}`
       : `${name} brings in ${insideNames.length === 1 ? `${insideNames[0]}, which has ${known}` : `${insideNames.length} packages with ${known}`}`;
     const fix = own.length ? newest(own.flatMap((p) => p.list)) : null;
+    const insideFix = isAlone ? newest(inside.flatMap((p) => p.list)) : null;
     const command = fix && INSTALL[ecosystem]?.(name, fix.version);
     const why = `The worst of these is rated ${published}${worst.score ? ` (${worst.score} out of 10)` : ''} in the public database, so attackers know about it. SENTINEL cannot tell whether your app uses the affected part, so it is rated ${dev ? 'low here, because the package is only used while developing' : `${severity} here`}.`;
     const steps = [];
     if (fix) steps.push(`Update ${name} to ${fix.after ? `a version after ${fix.version}` : `${fix.version} or later`}${command && !fix.after ? `: ${command}` : ''}.${fix.partial ? ' Some of the problems have no fix yet.' : ''}`);
     else if (own.length) steps.push(`No fixed version of ${name} is listed. Look for a replacement, or check whether your app uses the affected part.`);
-    if (inside.length) steps.push(ecosystem === 'npm' ? 'Run "npm audit fix" to update the packages inside it. If some remain, install the newest version of ' + `${name}: npm install ${name}@latest.` : `Update the packages listed below.`);
+    if (isAlone) steps.push(`Update the package that needs ${name}, or ${name} itself${insideFix ? ` to ${insideFix.after ? `a version after ${insideFix.version}` : `${insideFix.version} or later`}` : ''}.`);
+    else if (inside.length) steps.push(ecosystem === 'npm' ? 'Run "npm audit fix" to update the packages inside it. If some remain, install the newest version of ' + `${name}: npm install ${name}@latest.` : `Update the packages listed below.`);
     steps.push('Test the app afterwards.');
     for (const p of list) {
       report({
         rule: 'vulnerable-package', group: key, file: p.package.file, line: p.package.line, certainty: p.package.exact ? 'confirmed' : 'likely',
-        note: `${p.package.name} ${p.package.version}${p.package.exact ? '' : ' or later'}: ${summary(p.list)}`,
+        note: `${p.package.name} ${p.package.version}${p.package.exact ? '' : ' (the newest your list allows)'}: ${summary(p.list)}`,
         title: dev ? `${title}, in tools used only while developing` : title, severity, why, cvss: dev ? null : worst.vector, score: dev ? null : worst.score, fix: steps.join(' '),
         links: [...new Map(all.filter((x) => x.url).map((x) => [x.url, { title: x.id, url: x.url }])).values()].slice(0, 12),
       });

@@ -10,6 +10,7 @@ import { makeProject, rulesOf, runCheck } from './helpers.js';
 const NPM = {
   'left-lib': { versions: { '1.0.0': { deprecated: 'use right-lib' } }, 'dist-tags': { latest: '3.1.0' } },
   'fine-lib': { versions: { '2.0.0': {} }, 'dist-tags': { latest: '2.0.0' } },
+  'moved-lib': { versions: { '1.0.0': {}, '1.4.0': {}, '2.0.0': {} }, 'dist-tags': { latest: '2.0.0' } },
 };
 const RECORDS = {
   'GHSA-aaaa-bbbb-cccc': { id: 'GHSA-aaaa-bbbb-cccc', aliases: ['CVE-2024-1'], summary: 'Pictures can be read by anyone', severity: [{ type: 'CVSS_V3', score: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' }], database_specific: { severity: 'CRITICAL' }, affected: [{ package: { name: 'acme/photos' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '2.4.1' }] }] }] },
@@ -32,6 +33,7 @@ before(async () => {
       const answer = {};
       if (sent['left-lib']) answer['left-lib'] = [{ id: 1, url: 'https://github.com/advisories/GHSA-1111-2222-3333', title: 'Runs any text\u202e as code', severity: 'critical', vulnerable_versions: '<1.2.0', cvss: { score: 9.8, vectorString: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' } }];
       if (sent['deep-lib']) answer['deep-lib'] = [{ id: 2, url: 'https://evil.example/x', title: 'Slow pattern', severity: 'high', vulnerable_versions: '>=1.0.0 <1.5.0', cvss: { score: 0, vectorString: null } }];
+      if (sent['moved-lib']) answer['moved-lib'] = [{ id: 3, url: 'https://github.com/advisories/GHSA-4444-5555-6666', title: 'Old trouble', severity: 'high', vulnerable_versions: '<1.3.0', cvss: { score: 7.5, vectorString: null } }];
       return send(answer);
     }
     if (req.url.startsWith('/npm/')) return NPM[decodeURIComponent(req.url.slice(5))] ? send(NPM[decodeURIComponent(req.url.slice(5))]) : send({}, 404);
@@ -84,6 +86,15 @@ test('npm: only names and versions are sent', async () => {
   assert.deepEqual(asked.find((a) => a.body).body, { 'left-lib': ['1.0.0'] });
   assert.ok(!JSON.stringify(asked).match(/secret-project|hidden/));
   assert.ok(asked.every((a) => a.agent === 'sentinel-checker'));
+});
+
+test('npm: without a lock file, the newest version that the list allows is looked up', async () => {
+  const { hits, notes } = await lookUp({ 'package.json': '{"dependencies":{"moved-lib":"^1.0.0"}}' });
+  assert.deepEqual(asked.find((a) => a.body).body, { 'moved-lib': ['1.4.0'] });
+  assert.ok(!rulesOf(hits).includes('vulnerable-package'));
+  assert.match(notes.map((n) => n.text).join(' '), /no lock file, so the newest version that your list allows was looked up/);
+  const old = await lookUp({ 'package.json': '{"dependencies":{"moved-lib":"1.0.0"}}' });
+  assert.ok(rulesOf(old.hits).includes('vulnerable-package'));
 });
 
 test('npm: a package that does not exist is reported, a private one is only noted', async () => {

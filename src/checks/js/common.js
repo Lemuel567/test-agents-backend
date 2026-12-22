@@ -1,6 +1,7 @@
 // Flaws that matter wherever the code runs: secrets, logins written into code, predictable codes, fixed addresses.
 import { ancestor, calleeName, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
 import { looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { slowPart } from '../slow-pattern.js';
 
 const PASSWORD = /^(user_?|new_?|plain_?|raw_?|stored_?|saved_?|entered_?|input_?|admin_?)?(password|passwd|pwd|pass)$/i;
 const USER_FIELD = /^(user_?name|user|email|login|admin|role)$/i;
@@ -52,6 +53,7 @@ export function commonRules({ src, taint, hit, side, file, text }) {
 
   return {
     'Literal'(node) {
+      if (node.regex) checkPattern(node.regex.pattern, node.regex.flags, node);
       if (typeof node.value === 'string' && node.value.length > 12 && node.value.length < 300) checkLocalhost(node.value, node);
     },
     'TemplateLiteral'(node) {
@@ -133,8 +135,14 @@ export function commonRules({ src, taint, hit, side, file, text }) {
     },
     'NewExpression'(node) {
       if (node.callee.name === 'Function') checkEval(node, node.arguments.at(-1));
+      if (node.callee.name === 'RegExp' && staticString(node.arguments[0]) !== null) checkPattern(staticString(node.arguments[0]), staticString(node.arguments[1]) ?? '', node);
     },
   };
+
+  function checkPattern(pattern, flags, node) {
+    const slow = slowPart(pattern, flags);
+    if (slow) hit('slow-pattern', node, side === 'browser' ? 'potential' : 'likely', `The slow part is ${shorten(slow, 60)}${side === 'browser' ? '. In a browser only the page of that visitor freezes' : ''}`);
+  }
 
   function constantValue(node) {
     const n = unwrap(node);
