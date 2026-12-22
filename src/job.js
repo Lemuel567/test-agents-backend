@@ -1,0 +1,34 @@
+// One complete check, from the app that was handed in to the finished report. Used by the server and the command line.
+import { readFile } from 'node:fs/promises';
+import { buildReport } from './engine/report.js';
+import { scanApp } from './engine/scan.js';
+import { openSite } from './engine/site.js';
+import { projectFromFolder, projectFromGithub, projectFromZip } from './engine/source.js';
+
+// job: { zip | folder | github, site, name, previous }
+export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false } = {}) {
+  const startedAt = new Date().toISOString();
+  let project = null;
+  let site = null;
+  try {
+    if (job.zip) {
+      await onProgress(1, 'Opening the ZIP');
+      project = await projectFromZip(await readFile(job.zip), { name: job.name });
+    } else if (job.folder) {
+      await onProgress(1, 'Reading the files');
+      project = await projectFromFolder(job.folder, { name: job.name });
+    } else if (job.github) {
+      await onProgress(1, 'Getting the code from GitHub');
+      project = await projectFromGithub(job.github, { signal });
+    }
+    if (job.site) {
+      await onProgress(project ? 4 : 1, 'Opening the site');
+      site = await openSite(job.site, { allowLocal, signal });
+    }
+    const result = await scanApp({ project, site }, { online, allowLocal, signal, onProgress: (percent, step) => onProgress(Math.round(6 + percent * 0.92), step) });
+    await onProgress(99, 'Writing the report');
+    return buildReport({ name: job.name ?? project?.name ?? site.host, project, site, ...result, startedAt, previous: job.previous ?? null });
+  } finally {
+    site?.close();
+  }
+}

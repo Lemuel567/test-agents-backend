@@ -1,0 +1,326 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { strToU8, zipSync } from 'fflate';
+import { createApp } from '../src/app.js';
+import { readConfig } from '../src/config.js';
+import { openDatabase } from '../src/db.js';
+import { createQueue } from '../src/queue.js';
+
+const PASSWORD = 'seven blue kettles';
+let dir;
+let main;
+
+// Starts a server of its own, with the real worker unless another one is given.
+async function startServer({ env = {}, workerFile, ...more } = {}) {
+  const dataDir = await mkdtemp(path.join(dir, 'data-'));
+  const config = { ...readConfig({ DATA_DIR: dataDir, FRONTEND_DIR: path.join(dir, 'none'), ...env }, []), ...more };
+  const db = openDatabase(dataDir);
+  const queue = createQueue({ db, config, ...(workerFile && { workerFile }) });
+  const server = await new Promise((resolve) => {
+    const s = createApp({ config, db, queue }).listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return {
+    base, db, queue, config,
+    person: () => person(base),
+    async stop() {
+      queue.close();
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+      db.close();
+    },
+  };
+}
+
+// A browser of one person: keeps the cookie and sends the usual headers.
+function person(base) {
+  let cookie = '';
+  const ask = async (method, address, body, headers = {}) => {
+    const isJson = body !== undefined && !(body instanceof Uint8Array);
+    const response = await fetch(`${base}/api${address}`, { method, body: isJson ? JSON.stringify(body) : body, headers: { origin: base, ...(cookie && { cookie }), ...(isJson && { 'content-type': 'application/json' }), ...headers } });
+    const set = response.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    const text = await response.text();
+    return { status: response.status, headers: response.headers, set, body: /json/.test(response.headers.get('content-type') ?? '') ? JSON.parse(text) : text };
+  };
+  return {
+    ask, get: (a) => ask('GET', a), post: (a, b) => ask('POST', a, b ?? {}), upload: (files, query = 'name=Shop.zip&mayTest=1') => ask('POST', `/scans/upload?${query}`, zipSync(files), { 'content-type': 'application/zip' }),
+    async signUp(email = `p${Math.random().toString(36).slice(2)}@example.com`) {
+      const answer = await ask('POST', '/auth/register', { email, password: PASSWORD });
+      assert.equal(answer.status, 201, JSON.stringify(answer.body));
+      return { email, answer };
+    },
+    async finished(id) {
+      for (let i = 0; i < 300; i++) {
+        const { scan } = (await ask('GET', `/scans/${id}`)).body;
+        if (/done|failed/.test(scan.status)) return scan;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error('The check did not finish');
+    },
+  };
+}
+
+const APP = { 'shop/package.json': strToU8('{"name":"shop","dependencies":{}}'), 'shop/server.js': strToU8("const { exec } = require('child_process');\nconst app = require('express')();\napp.get('/ping', (req, res) => { exec('ping -c 1 ' + req.query.host, () => res.end()); });\napp.listen(3000);\n") };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+before(async () => {
+  dir = await mkdtemp(path.join(os.tmpdir(), 'sentinel-test-'));
+  process.env.SENTINEL_NPM_URL = 'http://127.0.0.1:1'; // No test needs the internet.
+  main = await startServer({ signUpsPerHour: 1000 });
+});
+after(async () => {
+  await main.stop();
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('sign up, sign out and sign in again', async () => {
+  const p = main.person();
+  assert.equal((await p.get('/auth/me')).body.user, null);
+  assert.equal((await p.get('/scans')).status, 401);
+  const { email, answer } = await p.signUp();
+  assert.match(answer.set, /^sentinel_session=[\w-]{43}; Max-Age=2592000; Path=\/; Expires=[^;]+; HttpOnly; SameSite=Strict$/);
+  assert.equal((await p.get('/auth/me')).body.user.email, email);
+  assert.equal((await p.post('/auth/logout')).status, 204);
+  assert.equal((await p.get('/auth/me')).body.user, null);
+  assert.equal((await p.post('/auth/login', { email: email.toUpperCase(), password: PASSWORD })).status, 200);
+  assert.equal((await p.get('/scans')).status, 200);
+});
+
+test('a session that was ended cannot be used again', async () => {
+  const p = main.person();
+  const { answer } = await p.signUp();
+  const old = answer.set.split(';')[0];
+  await p.post('/auth/logout');
+  assert.equal((await fetch(`${main.base}/api/scans`, { headers: { cookie: old } })).status, 401);
+});
+
+test('bad sign-up details get a clear answer', async () => {
+  const p = main.person();
+  for (const [email, password, message] of [['nobody', PASSWORD, /email address/], ['a@example.com', 'short', /at least 10/], ['a@example.com', 'password123', /too easy/], ['a@example.com', undefined, /at least 10/], [{ $ne: 1 }, PASSWORD, /email address/]]) {
+    const { status, body } = await p.post('/auth/register', { email, password });
+    assert.equal(status, 400);
+    assert.match(body.error, message);
+  }
+  const { email } = await p.signUp();
+  assert.equal((await main.person().post('/auth/register', { email, password: PASSWORD })).status, 409);
+});
+
+test('guessing passwords is slowed down, and says nothing about who has an account', async () => {
+  const s = await startServer();
+  try {
+    const { email } = await s.person().signUp();
+    const guess = (who, password = 'wrong password') => s.person().post('/auth/login', { email: who, password });
+    const [known, unknown] = [await guess(email), await guess('nobody@example.com')];
+    assert.equal(known.status, 401);
+    assert.deepEqual(known.body, unknown.body);
+    const all = await Promise.all(Array.from({ length: 12 }, () => guess(email)));
+    assert.deepEqual([...new Set(all.map((a) => a.status))].sort(), [401, 429]);
+    assert.equal((await guess(email, PASSWORD)).status, 429);
+  } finally {
+    await s.stop();
+  }
+});
+
+test('one connection cannot make endless accounts', async () => {
+  const s = await startServer({ signUpsPerHour: 2 });
+  try {
+    await s.person().signUp();
+    await s.person().signUp();
+    assert.equal((await s.person().post('/auth/register', { email: 'third@example.com', password: PASSWORD })).status, 429);
+  } finally {
+    await s.stop();
+  }
+});
+
+test('passwords and sessions are not stored as they are', async () => {
+  const p = main.person();
+  const { email, answer } = await p.signUp();
+  const stored = main.db.userByEmail(email).password;
+  assert.match(stored, /^scrypt:/);
+  assert.ok(!stored.includes(PASSWORD));
+  const token = answer.set.split('=')[1].split(';')[0];
+  assert.equal(main.db.userBySession(token), undefined);
+});
+
+test('checks an uploaded app and deletes the upload', { timeout: 60_000 }, async () => {
+  const p = main.person();
+  await p.signUp();
+  const { status, body } = await p.upload(APP);
+  assert.equal(status, 201, JSON.stringify(body));
+  assert.equal(body.scan.name, 'Shop');
+  assert.equal(body.scan.userId, undefined);
+  const scan = await p.finished(body.scan.id);
+  assert.equal(scan.status, 'done');
+  assert.equal(scan.verdict.level, 'stop');
+  const { report } = (await p.get(`/scans/${scan.id}/report`)).body;
+  assert.ok(report.findings.some((f) => f.rule === 'command-injection'));
+  const file = await p.get(`/scans/${scan.id}/report.md`);
+  assert.match(file.headers.get('content-disposition'), /^attachment; filename="?Shop-report\.md"?$/);
+  assert.match(file.body, /^# Report: Shop/);
+  assert.deepEqual(await readdir(main.queue.uploads), []);
+});
+
+test('nobody can see, download or delete the report of someone else', { timeout: 60_000 }, async () => {
+  const [ama, kofi] = [main.person(), main.person()];
+  await ama.signUp();
+  await kofi.signUp();
+  const { id } = (await ama.upload(APP)).body.scan;
+  await ama.finished(id);
+  for (const answer of [await kofi.get(`/scans/${id}`), await kofi.get(`/scans/${id}/report`), await kofi.get(`/scans/${id}/report.md`), await kofi.ask('DELETE', `/scans/${id}`)]) assert.equal(answer.status, 404);
+  assert.equal((await kofi.upload(APP, `mayTest=1&previousId=${id}`)).status, 400);
+  assert.deepEqual((await kofi.get('/scans')).body.scans, []);
+  for (const a of [`/scans/${id}`, `/scans/${id}/report`, `/scans/${id}/report.md`]) assert.equal((await main.person().get(a)).status, 401);
+  assert.equal((await ama.get(`/scans/${id}`)).status, 200);
+  assert.equal((await ama.ask('DELETE', `/scans/${id}`)).status, 204);
+  assert.equal((await ama.get(`/scans/${id}`)).status, 404);
+});
+
+test('a second check says what changed', { timeout: 60_000 }, async () => {
+  const p = main.person();
+  await p.signUp();
+  const first = (await p.upload(APP)).body.scan;
+  await p.finished(first.id);
+  const second = (await p.upload({ ...APP, 'shop/server.js': strToU8("const app = require('express')();\napp.disable('x-powered-by');\napp.listen(3000);\n") }, `mayTest=1&previousId=${first.id}`)).body.scan;
+  await p.finished(second.id);
+  const { comparison } = (await p.get(`/scans/${second.id}/report`)).body.report;
+  assert.ok(comparison.fixed.some((f) => /system commands|command/i.test(f.title)), JSON.stringify(comparison));
+});
+
+test('uploads that cannot be used get a clear answer', { timeout: 60_000 }, async () => {
+  const s = await startServer({ maxUpload: 50_000 });
+  try {
+    const p = s.person();
+    await p.signUp();
+    const send = (body) => p.ask('POST', '/scans/upload?mayTest=1', body, { 'content-type': 'application/zip' });
+    assert.match((await send(strToU8('hello there'))).body.error, /not a ZIP/);
+    assert.equal((await send(new Uint8Array(60_000))).status, 413);
+    assert.match((await p.upload(APP, 'name=x')).body.error, /confirm/);
+    const broken = await send(zipSync(APP).slice(0, 200));
+    assert.match((await p.finished(broken.body.scan.id)).error, /could not be opened/);
+    assert.deepEqual(await readdir(s.queue.uploads), []);
+  } finally {
+    await s.stop();
+  }
+});
+
+test('addresses and links are checked before anything is opened', async () => {
+  const p = main.person();
+  await p.signUp();
+  for (const [body, message] of [
+    [{ site: 'http://127.0.0.1:4000', mayTest: true }, /private network/], [{ site: 'http://localhost/', mayTest: true }, /private network/], [{ site: 'http://169.254.169.254/latest', mayTest: true }, /private network/], [{ site: 'http://[::1]/', mayTest: true }, /private network/],
+    [{ site: 'file:///etc/passwd', mayTest: true }, /website address/], [{ github: 'https://gitlab.com/a/b', mayTest: true }, /GitHub link/], [{ github: 'a/../b', mayTest: true }, /GitHub link/],
+    [{ mayTest: true }, /Add a GitHub link/], [{ site: 'https://example.com' }, /confirm/], [{ site: 'https://example.com', mayTest: 'yes' }, /confirm/], [{ github: { a: 1 }, mayTest: true }, /GitHub link/],
+  ]) {
+    const { status, body: answer } = await p.post('/scans', body);
+    assert.equal(status, 400, JSON.stringify(body));
+    assert.match(answer.error, message);
+  }
+  assert.deepEqual((await p.get('/scans')).body.scans, []);
+});
+
+test('other websites cannot send anything', async () => {
+  const p = main.person();
+  const { email } = await p.signUp();
+  const from = (headers) => p.ask('POST', '/auth/login', { email, password: PASSWORD }, headers);
+  assert.equal((await from({ origin: 'https://evil.example' })).status, 403);
+  assert.equal((await from({ origin: 'null' })).status, 403);
+  assert.equal((await from({ origin: '', 'sec-fetch-site': 'cross-site' })).status, 403);
+  assert.equal((await from({})).status, 200);
+  const ask = (host) => new Promise((resolve) => http.get({ port: new URL(main.base).port, host: '127.0.0.1', path: '/api/health', headers: { host } }, (res) => resolve(res.resume().statusCode)));
+  assert.equal(await ask('rebound.evil.example'), 421);
+  assert.equal(await ask('localhost:4000'), 200);
+});
+
+test('answers carry the safety headers and tell nothing about the inside', async () => {
+  const response = await fetch(`${main.base}/api/health`);
+  assert.match(response.headers.get('content-security-policy'), /script-src 'self'.*frame-ancestors 'none'/);
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(response.headers.get('x-powered-by'), null);
+  const bad = await fetch(`${main.base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"email":' });
+  assert.equal(bad.status, 400);
+  assert.deepEqual(await bad.json(), { error: 'The server could not read this request.' });
+  assert.equal((await fetch(`${main.base}/api/nothing`)).status, 404);
+});
+
+test('deleting an account deletes everything in it', { timeout: 60_000 }, async () => {
+  const p = main.person();
+  const { email } = await p.signUp();
+  const { id } = (await p.upload(APP)).body.scan;
+  await p.finished(id);
+  const userId = main.db.userByEmail(email).id;
+  assert.equal((await p.ask('DELETE', '/auth/me', { password: 'not this one' })).status, 403);
+  assert.equal((await p.ask('DELETE', '/auth/me', { password: PASSWORD })).status, 204);
+  assert.equal(main.db.userByEmail(email), undefined);
+  assert.equal(main.db.report(id, userId), null);
+  assert.equal((await p.get('/scans')).status, 401);
+});
+
+async function worker(name, code) {
+  const file = path.join(dir, `${name}.mjs`);
+  await writeFile(file, code);
+  return pathToFileURL(file);
+}
+
+test('a check that hangs or crashes is ended with a clear message', { timeout: 30_000 }, async () => {
+  const hangs = await startServer({ workerFile: await worker('hangs', "process.on('message', () => { for (;;); });"), maxMinutes: 0.01 });
+  const crashes = await startServer({ workerFile: await worker('crashes', "process.on('message', () => process.exit(9));") });
+  try {
+    const [a, b] = [hangs.person(), crashes.person()];
+    await Promise.all([a.signUp(), b.signUp()]);
+    const [x, y] = await Promise.all([a.upload(APP).then((r) => a.finished(r.body.scan.id)), b.upload(APP).then((r) => b.finished(r.body.scan.id))]);
+    assert.match(x.error, /took longer/);
+    assert.match(y.error, /too large for this server/);
+    assert.deepEqual(await readdir(hangs.queue.uploads), []);
+  } finally {
+    await hangs.stop();
+    await crashes.stop();
+  }
+});
+
+test('one person cannot fill the queue, and stopping frees it', { timeout: 30_000 }, async () => {
+  const s = await startServer({ workerFile: await worker('waits', "process.on('message', () => process.send({ type: 'progress', percent: 7, step: 'Reading' })); setInterval(() => {}, 1000);") });
+  try {
+    const [ama, kofi] = [s.person(), s.person()];
+    await ama.signUp();
+    await kofi.signUp();
+    const mine = [];
+    for (let i = 0; i < 3; i++) mine.push((await ama.upload(APP)).body.scan.id);
+    assert.equal((await ama.upload(APP)).status, 429);
+    const his = (await kofi.upload(APP)).body.scan.id;
+    await wait(700);
+    const state = async (p, id) => (await p.get(`/scans/${id}`)).body.scan;
+    assert.deepEqual((await state(ama, mine[0])).progress, { percent: 7, step: 'Reading' });
+    assert.equal((await state(ama, mine[1])).status, 'waiting');
+    assert.equal((await state(kofi, his)).status, 'running');
+    await ama.ask('DELETE', `/scans/${mine[0]}`);
+    await wait(100);
+    assert.equal((await state(ama, mine[1])).status, 'running');
+    assert.equal((await readdir(s.queue.uploads)).length, 3);
+  } finally {
+    await s.stop();
+  }
+});
+
+test('checks that were open when the server stopped are marked', async () => {
+  const dataDir = await mkdtemp(path.join(dir, 'restart-'));
+  const config = { ...readConfig({ DATA_DIR: dataDir }, []), maxRunning: 1 };
+  const db = openDatabase(dataDir);
+  db.addUser({ id: 'u', email: 'a@example.com', password: 'x' });
+  db.addScan({ id: 's', userId: 'u', name: 'App', kind: 'zip' });
+  createQueue({ db, config }).close();
+  assert.equal(db.scan('s', 'u').status, 'failed');
+  assert.match(db.scan('s', 'u').error, /restarted/);
+  db.close();
+});
+
+test('settings that make no sense are refused', () => {
+  assert.throws(() => readConfig({ PORT: 'abc' }, []), /PORT has to be a whole number/);
+  assert.throws(() => readConfig({ PUBLIC_URL: 'example.com' }, []), /PUBLIC_URL has to be a full address/);
+  assert.equal(readConfig({}, ['--allow-local-sites']).allowLocalSites, true);
+});

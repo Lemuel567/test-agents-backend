@@ -39,7 +39,7 @@ test('finds the flaws of a live site', { timeout: 60_000 }, async () => {
   // Only pages that are linked are opened, and nothing that could change something.
   assert.ok(sites.seen.every((s) => /^(GET|HEAD) /.test(s)));
   assert.ok(!sites.seen.some((s) => /logout|delete/.test(s)), sites.seen.join('\n'));
-  assert.equal(report.verdict.level, 'fix');
+  assert.equal(report.verdict.level, 'fix'); // Because any website can use the visitors' logins.
   assert.equal(report.fields.find((f) => f.id === 'quality').score, null);
   const browser = report.coverage.find((c) => c.id === 'site-browser');
   assert.equal(browser.status, 'failed');

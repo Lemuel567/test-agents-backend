@@ -181,7 +181,7 @@ export default {
 
   // --- Mobile, links and search ---
   'no-viewport': {
-    field: 'web', severity: 'high',
+    field: 'web', severity: 'medium',
     title: 'The page is not set up for phones',
     why: 'Phones show it as a tiny desktop page that people have to zoom and drag.',
     fix: 'Add the viewport tag to the head of the page.',
