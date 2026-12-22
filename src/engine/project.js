@@ -1,4 +1,5 @@
 // The app being checked, held in memory. Nothing from it is ever run or written to disk.
+import semver from 'semver';
 import { languageOf, isTestPath, isExamplePath, CODE_LANGUAGES, LANGUAGE_NAMES, notHandWritten } from './files.js';
 import { createIgnore } from './gitignore.js';
 import { createResolver } from './resolve.js';
@@ -126,6 +127,13 @@ export class Project {
     const range = this.dependenciesOf(this.packageFor(path))[name] ?? this.packages.map((p) => this.dependenciesOf(p)[name]).find(Boolean);
     const m = /(\d+)(?:\.|$)/.exec(String(range ?? ''));
     return m ? Number(m[1]) : null;
+  }
+
+  // Whether the version on the package list starts below another one: "^4.17.4" is older than "4.17.12".
+  isOlder(name, than, path = '') {
+    const range = this.dependenciesOf(this.packageFor(path))[name] ?? this.packages.map((p) => this.dependenciesOf(p)[name]).find(Boolean);
+    const version = semver.coerce(String(range ?? ''));
+    return Boolean(version && semver.lt(version, than));
   }
 
   // Code without its comments, for questions about the app as a whole.

@@ -124,6 +124,13 @@ export default {
     why: 'Two different inputs can be made to give the same result, so it cannot prove that something was not changed. It is fine for simple checksums.',
     fix: 'Use SHA-256 if the result protects anything.',
   },
+  'weak-encryption': {
+    field, severity: 'medium', cwe: 'CWE-327', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N'),
+    title: 'The encryption that is used can be broken',
+    why: 'Old methods such as DES and RC4 can be cracked, and ECB mode or a fixed starting value shows patterns in the hidden data. What you encrypt is not really protected.',
+    fix: 'Use AES-256 in GCM mode, with a new random starting value (IV) for every message.',
+    example: "crypto.createCipheriv('aes-256-gcm', key, crypto.randomBytes(12))",
+  },
   'predictable-token': {
     field, severity: 'high', cwe: 'CWE-338', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N'),
     title: 'Secret codes are made with a predictable random generator',
@@ -259,6 +266,13 @@ export default {
     fix: 'Set httpOnly, secure and sameSite on every login cookie.',
     example: "res.cookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax' })",
   },
+  'login-cookie-not-signed': {
+    field, severity: 'high', cwe: 'CWE-565', cvss: V('AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N'),
+    title: 'Visitors can change the cookie that says who they are',
+    why: 'The cookie holds a plain name, number or role. Anyone can open the browser tools, type another value and become someone else, or an administrator.',
+    fix: 'Keep the login on the server and put only a random session number in the cookie, or sign the value so that changes are noticed.',
+    example: 'req.session.userId = user.id',
+  },
   'mass-assignment': {
     field, severity: 'high', cwe: 'CWE-915', cvss: V('AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N'),
     title: 'The whole request is saved to the database',
@@ -389,6 +403,13 @@ export default {
     why: 'Someone could upload a harmful page or program, or fill your disk with huge files.',
     fix: 'Allow only the file types you need, set a size limit, give files a new random name, and store them where they cannot be run.',
     example: 'multer({ limits: { fileSize: 5_000_000 }, fileFilter: onlyImages })',
+  },
+  'prototype-pollution': {
+    field, severity: 'high', cwe: 'CWE-1321', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H'),
+    title: 'Copying input can change every object in the app',
+    why: 'A key called "__proto__" reaches the base that all objects share. A visitor who sends it can switch on settings such as "isAdmin" for everyone, or make the app crash.',
+    fix: 'Skip the keys "__proto__", "constructor" and "prototype" when copying, or use an up-to-date library for it.',
+    example: "if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;",
   },
   'regex-from-input': {
     field, severity: 'medium', cwe: 'CWE-1333', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L'),

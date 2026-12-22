@@ -1,0 +1,107 @@
+// Mistakes SENTINEL once made on real apps. Each has the harmless code that was reported, and the flaw that must still be found.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import js from '../src/checks/js/index.js';
+import api from '../src/checks/project/api.js';
+import structure from '../src/checks/project/structure.js';
+import tests from '../src/checks/project/tests.js';
+import python from '../src/checks/text/python.js';
+import { isSampleData } from '../src/engine/files.js';
+import { tidy } from '../src/engine/scan.js';
+import { makeProject, rulesOf, runCheck } from './helpers.js';
+
+const run = async (files, dependencies = { express: '^5.0.0', mongoose: '^9.0.0' }) => runCheck(js, makeProject(files, { pkg: { dependencies } }));
+const route = (body) => `const router = require('express').Router();\nconst Comment = require('./comment');\nrouter.post('/x', async (req, res) => {\n  try {\n${body}\n    res.end();\n  } catch (err) { res.status(500).end(); }\n});\nmodule.exports = router;\n`;
+
+test('a field that happens to be called "body" is not the whole request', async () => {
+  assert.ok(!rulesOf(await run({ 'a.js': route('await Comment.create(req.body.comment.body);') })).includes('mass-assignment'));
+  assert.ok(rulesOf(await run({ 'a.js': route('await Comment.create(req.body);') })).includes('mass-assignment'));
+});
+
+test("authorize('admin') is a check, although it contains the word author", async () => {
+  const files = (guards) => ({
+    'server.js': "const express = require('express');\nconst app = express();\napp.use('/users', require('./users'));\napp.listen(process.env.PORT);\n",
+    'auth.js': "const jwt = require('jsonwebtoken');\nexports.protect = (req, res, next) => { req.user = jwt.verify(req.headers.authorization, process.env.S); next(); };\nexports.authorize = (...roles) => (req, res, next) => (roles.includes(req.user.role) ? next() : res.status(403).end());\n",
+    'users.js': `const router = require('express').Router();\nconst { protect, authorize } = require('./auth');\nconst User = require('./user');\nrouter.delete('/:id', ${guards}async (req, res, next) => { try { await User.findByIdAndDelete(req.params.id); res.end(); } catch (e) { next(e); } });\nmodule.exports = router;\n`,
+    'user.js': "module.exports = require('mongoose').model('User');\n",
+  });
+  const rules = async (guards) => {
+    const project = makeProject(files(guards), { pkg: { dependencies: { express: '^5.0.0', jsonwebtoken: '^9.0.0', mongoose: '^9.0.0' } } });
+    await runCheck(js, project);
+    return rulesOf(await runCheck(api, project));
+  };
+  assert.ok(!(await rules("protect, authorize('admin'), ")).includes('no-owner-check'));
+  assert.ok((await rules('protect, ')).includes('no-owner-check'));
+});
+
+test('a database package that a page only uses for its types is not sent to the browser', async () => {
+  const page = (line, body) => ({ 'src/list.tsx': `'use client';\nimport { useEffect } from 'react';\n${line}\nexport function List({ posts }: { posts: Post[] }) {\n  ${body}\n  return <p>{posts.length}</p>;\n}\n` });
+  const packages = { react: '^19.0.0', '@prisma/client': '^7.0.0' };
+  assert.ok(!rulesOf(await run(page("import { Post } from '@prisma/client';", ''), packages)).includes('database-in-browser-code'));
+  assert.ok(rulesOf(await run(page("import { PrismaClient } from '@prisma/client';\ntype Post = { id: number };", 'useEffect(() => { new PrismaClient().$connect(); }, []);'), packages)).includes('database-in-browser-code'));
+});
+
+test('text that JSON.stringify() has just written can be read without a safety net', async () => {
+  const parse = (value) => route(`const copy = JSON.parse(${value});\n    await Comment.updateOne({ _id: 1 }, { text: String(copy.text) });`).replace('try {', '{').replace("} catch (err) { res.status(500).end(); }", '}');
+  assert.ok(!rulesOf(await run({ 'a.js': parse('JSON.stringify(settings)') })).includes('json-parse-crash'));
+});
+
+test('a compressed library pasted into a page is not the code of the app', async () => {
+  const library = `!function(e,t){${'if(e==t){var a=1;eval(e)}'.repeat(120)}}(window,1);`;
+  assert.deepEqual(await run({ 'docs.html': `<!doctype html><html lang="en"><script>${library}</script></html>` }), []);
+  assert.ok(rulesOf(await run({ 'docs.html': '<!doctype html><html lang="en"><script>\nfunction go(text) {\n  eval(text);\n}\n</script></html>' })).includes('code-from-text'));
+});
+
+test('tests.py holds tests', async () => {
+  const lines = 'x = 1\n'.repeat(150);
+  const rules = async (name) => rulesOf(await runCheck(tests, makeProject({ 'app.py': lines, [name]: 'import unittest\n\nclass A(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(1, 1)\n' }, { pkg: null })));
+  assert.ok(!(await rules('tests.py')).includes('no-tests'));
+  assert.ok((await rules('other.py')).includes('no-tests'));
+});
+
+test('Python files that import each other at the end do not go round in circles', async () => {
+  const files = (init) => ({ 'app/__init__.py': init, 'app/routes.py': 'from app import app\n\n@app.route("/")\ndef home():\n    return "Hi"\n' });
+  const rules = async (init) => rulesOf(await runCheck(structure, makeProject(files(init), { pkg: null })));
+  assert.ok(!(await rules('from flask import Flask\n\napp = Flask(__name__)\n\nfrom app import routes\n')).includes('circular-imports'));
+  const circle = makeProject({ 'a.py': 'from b import two\n\ndef one():\n    return two()\n', 'b.py': 'from a import one\n\ndef two():\n    return one()\n' }, { pkg: null });
+  assert.ok(rulesOf(await runCheck(structure, circle)).includes('circular-imports'));
+});
+
+test('passwords in sample data are only worth a look, and keep their note', () => {
+  const project = makeProject({ '_data/users.json': '[]', 'src/seeder.js': '', 'src/config.js': '' });
+  const at = (file, note = 'The value of "password" is written out') => ({ rule: 'hardcoded-secret', file, line: 1, certainty: 'likely', note });
+  const found = tidy([at('_data/users.json'), at('src/seeder.js'), at('src/config.js'), at('_data/keys.json', 'The value of "apiKey" is written out')], project);
+  assert.deepEqual(found.map((h) => h.certainty), ['potential', 'potential', 'likely', 'likely']);
+  assert.match(found[0].note, /sample data/);
+});
+
+test('of two findings in one place, the surer one stays', () => {
+  const project = makeProject({ 'views.py': 'x = 1\n' }, { pkg: null });
+  const at = (certainty, note) => ({ rule: 'no-login-check', file: 'views.py', line: 1, certainty, note });
+  assert.deepEqual(tidy([at('potential', 'GET /a'), at('likely', 'POST /a'), at('potential', 'PUT /a')], project).map((h) => h.note), ['POST /a']);
+});
+
+test('an upload that looks at the size itself is only worth a look', async () => {
+  const upload = (more) => ({ 'app.js': `const express = require('express');\nconst fileUpload = require('express-fileupload');\nconst app = express();\napp.use(fileUpload());\napp.post('/photo', async (req, res) => {\n  const file = req.files.file;\n${more}  await file.mv('/data/photo.png');\n  res.end();\n});\n` });
+  const level = async (more) => (await run(upload(more), { express: '^5.0.0', 'express-fileupload': '^1.5.0' })).filter((h) => h.rule === 'upload-unrestricted').map((h) => h.certainty);
+  assert.deepEqual(await level("  if (!file.mimetype.startsWith('image') || file.size > 1000000) return res.status(400).end();\n"), ['potential']);
+  assert.ok(!(await level('')).includes('potential'));
+});
+
+test('a loop that ends by counting down is no endless loop', async () => {
+  const loop = (test) => ({ 'a.js': `exports.find = (list, depth) => {\n  for (let n = list.length; ${test}; n--) if (list[n]) return n;\n  return depth;\n};\n` });
+  assert.ok(!rulesOf(await run(loop('n > 0 && depth < 5'))).includes('broken-logic'));
+});
+
+test('odd file names are looked at quickly', () => {
+  const started = performance.now();
+  assert.equal(isSampleData(`seed${'-a'.repeat(2000)}!`), false);
+  assert.ok(performance.now() - started < 200);
+  assert.deepEqual(['seeder.js', 'src/seed-users.ts', 'db/seeds/a.js', 'tests/fixtures.json', '_data/users.json'].map(isSampleData), [true, true, true, true, true]);
+  assert.deepEqual(['src/seedling.js', 'src/users.js', 'mocking/users.js'].map(isSampleData), [false, false, false]);
+});
+
+test('values that are put in a list first are not input to a Python query', async () => {
+  const code = "from flask import request\n\n@app.route('/x')\ndef x():\n    order = request.args.get('order')\n    if order not in ('name', 'age'):\n        order = 'name'\n    return db.execute(f'SELECT * FROM t ORDER BY {order}')\n";
+  assert.ok(!rulesOf(await runCheck(python, makeProject({ 'a.py': code }, { pkg: null }))).includes('sql-injection'));
+});

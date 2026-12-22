@@ -17,6 +17,24 @@ export function looksLikeSecret(value, name = '') {
   return true;
 }
 
+// Ciphers that can be broken, and ECB mode, which shows patterns in the data: "des-ede3-cbc", "AES/ECB/PKCS5Padding", "rc4".
+export function isWeakCipher(name) {
+  return /^(des|desede|3des|tripledes|rc2|rc4|arcfour|bf|blowfish|cast5?|seed|idea)\b|[-_/]ecb\b/i.test(name.trim());
+}
+
+// Cookies whose name says that they hold who someone is, or what they may do.
+const SAYS_WHO = /^((current|logged)_?in_?)?(user|account|customer|member|admin)(_?(id|name|email|role|type|data|info))?$|^(uid|role|user_?role|is_?admin|is_?logged_?in|logged_?in|authenticated|is_?auth(enticated)?|email|username)$/i;
+
+const PROTECTED = /sign|jwt|encrypt|hmac|seal|random|uuid|uniqid|nanoid|token|fernet|secrets\.|session_?id|csrf|serializer|cipher|\bhash/i;
+
+// Whether a cookie lets visitors change who they are: "who" for a plain name or number, "packed" for data that is only packed as text.
+// value: the code of its value, together with the code that made it.
+export function unsignedCookie(name, value) {
+  if (PROTECTED.test(value) || /csrf|xsrf/i.test(name)) return null;
+  if (/sess|auth|login|user|account|profile/i.test(name) && /base64|btoa|b64encode|JSON\.stringify|json\.dumps|json_encode|\bserialize\(/i.test(value)) return 'packed';
+  return SAYS_WHO.test(name) ? 'who' : null;
+}
+
 // Whether a password in an address, such as postgres://user:pass@host, is only a sample.
 export function isSamplePassword(value, host = '') {
   return PLACEHOLDER.test(value) || /^(pass|pwd|postgres|root|admin|user|username|1234?5?6?|secret|\[.*\])$/i.test(value) || /^(localhost|127\.0\.0\.1|example\.|host$|db$|\[?host)/i.test(host) || /[<>{}$]/.test(value);

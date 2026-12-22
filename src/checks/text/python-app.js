@@ -1,0 +1,143 @@
+// Looks names up in a Python app: which function, class or method of the app a piece of code means.
+import { pythonFinder } from '../project/python-links.js';
+import { functionsIn, importsIn, logicalLines, plain } from './python-code.js';
+
+export const ROUTE = /^@[\w.]+\.(route|get|post|put|patch|delete|api_route|websocket)\(\s*(?:[rf]?["']([^"']*)["'])?/;
+const NOT_INPUT = /^(request|req|response|db|session|current_user|user|background_tasks|self)$/;
+// Names that belong to so many libraries that a call to one says nothing about the app's own function of that name.
+const COMMON_NAME = /^(get|post|put|patch|delete|execute|executemany|run|query|filter\w*|find|all|first|one|add|save|update|create|insert|remove|close|open|read|write|send|commit|format|join|split|append|extend|pop|items|keys|values|loads?|dumps?|encode|decode|render|info|debug|error|warning|log|print|search|match|sub|compile|fetch\w*|count|index|replace|strip|set|clear|copy|sort|apply|map|start|stop|connect|login|logout|process|handle|validate|parse|call|exists|order_by|limit|group_by)$/;
+
+export function readPython(file) {
+  const { lines, unclosed } = logicalLines(file.text);
+  const { functions, classes } = functionsIn(lines);
+  for (const fn of functions) {
+    const body = lines.slice(fn.start + 1, fn.end);
+    const inner = functions.filter((f) => f.start > fn.start && f.end <= fn.end);
+    fn.code = body.map((l) => l.code).join('\n');
+    fn.own = body.filter((l) => !inner.some((f) => l.line >= f.line && l.line < (lines[f.end]?.line ?? Infinity)));
+    fn.route = fn.decorators.map((d) => ROUTE.exec(d)).find(Boolean) ?? null;
+    fn.entry = fn.route ? valuesInAddress(fn) : new Map();
+  }
+  return { file, path: file.path, lines, unclosed, functions, classes };
+}
+
+// Values that a visitor puts in the address, for functions that answer one.
+function valuesInAddress(fn) {
+  const entry = new Map();
+  for (const p of fn.params) {
+    const [, name, type = ''] = /^(\w+)\s*(?::\s*([^=]+))?/.exec(p) ?? [];
+    if (!name || NOT_INPUT.test(name) || /Depends\(|Security\(/.test(p)) continue;
+    const inPath = new RegExp(`[<{](?:(\\w+):)?${name}[>}:]`).exec(fn.route[2] ?? '');
+    if (/\b(int|float|bool|UUID|date|datetime|Session|Request|Response|BackgroundTasks)\b/.test(type) || /^(int|float|uuid)$/.test(inPath?.[1] ?? '')) continue;
+    if (inPath || /\.(get|post|put|patch|delete)\(/.test(fn.decorators.join(' '))) entry.set(name, { from: name });
+  }
+  return entry;
+}
+
+// Everything the other files need to look something up. files: path → what readPython() found.
+export function createPythonApp(project, files) {
+  const find = pythonFinder(project);
+  const byName = new Map();
+  for (const info of files.values()) {
+    info.imports = new Map();
+    info.stars = [];
+    info.outside = new Set();
+    for (const i of importsIn(info.file.text)) {
+      const target = find(info.file, i.module, i.name === '*' ? null : i.name);
+      if (!target) info.outside.add(i.local.split('.')[0]);
+      else if (i.name === '*') info.stars.push(target.path);
+      else info.imports.set(i.local, target);
+    }
+    for (const fn of info.functions) byName.set(fn.name, [...(byName.get(fn.name) ?? []), { info, fn }]);
+  }
+
+  // "Class.method", "function" or a name that this file only passes on.
+  function inFile(path, names, depth = 0) {
+    const info = files.get(path);
+    if (!info || !names.length || depth > 5) return null;
+    const [first, second] = names;
+    const cls = info.classes.find((c) => c.name === first);
+    if (cls) return second ? methodOf(info, cls, second) : methodOf(info, cls, '__init__');
+    if (names.length === 1) {
+      const fn = info.functions.find((f) => f.name === first && !f.owner);
+      if (fn) return { info, fn };
+    }
+    const passedOn = info.imports.get(first);
+    if (passedOn) return inFile(passedOn.path, [passedOn.name, ...names.slice(1)].filter(Boolean), depth + 1);
+    for (const star of info.stars) {
+      const found = inFile(star, names, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function classNamed(info, name, depth = 0) {
+    if (!name || depth > 5) return null;
+    const own = info.classes.find((c) => c.name === name);
+    if (own) return { info, cls: own };
+    const parts = name.split('.');
+    for (let n = parts.length; n > 0; n--) {
+      const target = info.imports.get(parts.slice(0, n).join('.'));
+      const next = target && files.get(target.path);
+      if (next) return classNamed(next, [target.name, ...parts.slice(n)].filter(Boolean).join('.'), depth + 1);
+    }
+    for (const star of info.stars) {
+      const found = files.has(star) && classNamed(files.get(star), name, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function methodOf(info, cls, name, depth = 0) {
+    const own = cls.methods.get(name);
+    if (own) return { info, fn: own };
+    for (const base of depth < 5 ? cls.bases : []) {
+      const parent = classNamed(info, base);
+      const found = parent && parent.cls !== cls && methodOf(parent.info, parent.cls, name, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  const typeOf = (fn, variable) => {
+    const p = fn?.params.find((x) => new RegExp(`^${plain(variable)}\\s*[:=]`).test(x)) ?? '';
+    return /^\w+\s*:\s*(?:Annotated\[\s*)?["']?([\w.]+)/.exec(p)?.[1] ?? /Depends\(\s*([\w.]+)/.exec(p)?.[1] ?? null;
+  };
+
+  // The class behind a variable or a field: repo = UserRepo(), or def __init__(self, repo: UserRepo): self.repo = repo
+  function classBehind(info, fn, variable) {
+    const typed = classNamed(info, typeOf(fn, variable));
+    if (typed) return typed;
+    for (const m of info.file.text.matchAll(new RegExp(`(?:^|[\\s;])${plain(variable)}\\s*(?::\\s*([\\w.]+)\\s*)?=\\s*([\\w.]+)\\s*(\\()?`, 'gm'))) {
+      const found = classNamed(info, m[1]) ?? classNamed(info, m[3] ? m[2] : typeOf(fn.owner?.methods.get('__init__'), m[2]));
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function resolve(info, fn, name) {
+    const parts = name.split('.');
+    if (/^(self|cls|super)$/.test(parts[0])) {
+      if (parts.length === 2 && fn.owner) return methodOf(info, fn.owner, parts[1]);
+      const kind = parts.length === 3 ? classBehind(info, fn, parts.slice(0, 2).join('.')) : null;
+      if (kind) return methodOf(kind.info, kind.cls, parts[2]);
+    } else {
+      const nested = parts.length === 1 && info.functions.find((f) => f.isNested && f.name === name && f.start > fn.start && f.end <= fn.end);
+      if (nested) return { info, fn: nested };
+      for (let n = parts.length; n > 0; n--) {
+        const target = info.imports.get(parts.slice(0, n).join('.'));
+        if (target) return inFile(target.path, [target.name, ...parts.slice(n)].filter(Boolean));
+      }
+      const local = inFile(info.path, parts);
+      if (local) return local;
+      const kind = parts.length === 2 ? classBehind(info, fn, parts[0]) : null;
+      if (kind) return methodOf(kind.info, kind.cls, parts[1]);
+    }
+    // user_repo.find_by_mail(…), when only one function in the whole app has that name.
+    const last = parts.at(-1);
+    const only = parts.length > 1 && last.length > 5 && !COMMON_NAME.test(last) && !info.outside.has(parts[0]) ? byName.get(last) : null;
+    return only?.length === 1 ? only[0] : null;
+  }
+
+  return { files, find, inFile, classNamed, methodOf, resolve };
+}

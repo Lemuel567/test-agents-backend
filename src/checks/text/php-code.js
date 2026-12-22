@@ -1,0 +1,123 @@
+// Splits PHP files into statements, and finds the functions and methods in them.
+import { splitArguments } from './reading.js';
+
+// Keeps only the PHP parts of a file. Everything else becomes spaces, so positions stay the same.
+function phpOnly(text) {
+  if (!/<\?(php|=)/i.test(text)) return text.replace(/[^\n]/g, ' ');
+  let out = '';
+  let at = 0;
+  for (const m of text.matchAll(/<\?(?:php\b|=)([\s\S]*?)(?:\?>|$(?![\s\S]))/gi)) {
+    out += text.slice(at, m.index).replace(/[^\n]/g, ' ');
+    const isEcho = m[0].startsWith('<?=');
+    const open = isEcho ? 3 : 5;
+    const closes = m[0].endsWith('?>');
+    out += isEcho ? '  =' : '     ';
+    out += m[0].slice(open, closes ? -2 : undefined) + (closes ? '; ' : '');
+    at = m.index + m[0].length;
+  }
+  return out + text.slice(at).replace(/[^\n]/g, ' ');
+}
+
+// Splits code into statements, without comments. `bare` has plain text blanked but keeps variables inside double quotes.
+function statements(text) {
+  const out = [];
+  let i = 0;
+  let line = 1;
+  let current = null;
+  let depth = 0;
+  let level = 0;
+  const start = () => (current ??= { line, code: '', bare: '', strings: [], level });
+  const push = (c, bare = c) => {
+    if (!current && /\s/.test(c)) return;
+    start();
+    current.code += c;
+    current.bare += bare;
+  };
+  const finish = (end) => {
+    if (current?.code.trim()) out.push({ ...current, end });
+    current = null;
+  };
+  while (i < text.length) {
+    const c = text[i];
+    const two = text.slice(i, i + 2);
+    if (two === '//' || (c === '#' && text[i + 1] !== '[')) {
+      while (i < text.length && text[i] !== '\n') i++;
+      continue;
+    }
+    if (two === '/*') {
+      const close = text.indexOf('*/', i + 2);
+      const stop = close < 0 ? text.length : close + 2;
+      line += text.slice(i, stop).split('\n').length - 1;
+      i = stop;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      start();
+      const from = current.code.length;
+      push(c);
+      i++;
+      while (i < text.length && text[i] !== c) {
+        if (text[i] === '\\') {
+          push(text.slice(i, i + 2), '  ');
+          i += 2;
+          continue;
+        }
+        if (text[i] === '\n') line++;
+        const variable = c !== "'" ? /^(\{\s*)?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+)*(\s*\})?/.exec(text.slice(i, i + 80)) : null;
+        if (variable) {
+          push(variable[0]);
+          i += variable[0].length;
+        } else {
+          push(text[i], text[i] === '\n' ? '\n' : ' ');
+          i++;
+        }
+      }
+      push(c);
+      i++;
+      current.strings.push({ start: from, end: current.code.length, quote: c, value: current.code.slice(from + 1, -1) });
+      continue;
+    }
+    if (c === '\n') line++;
+    if (c === '(' || c === '[') depth++;
+    if (c === ')' || c === ']') depth = Math.max(0, depth - 1);
+    if (c === ';' && depth === 0) {
+      push(c);
+      finish(';');
+    } else if (c === '{') {
+      push(c);
+      finish('{');
+      level++;
+      depth = 0;
+    } else if (c === '}') {
+      finish('}');
+      level = Math.max(0, level - 1);
+      out.push({ line, code: '}', bare: '}', strings: [], level, end: '}' });
+    } else push(c);
+    i++;
+  }
+  finish('');
+  return out;
+}
+
+// One file: its statements, its code as one text, and its functions with their class, values and range.
+export function readPhp(file) {
+  const list = statements(phpOnly(file.text));
+  const info = { file, list, whole: list.map((s) => s.code).join('\n'), functions: new Map() };
+  const endOf = (i) => {
+    const k = list.findIndex((s, at) => at > i && s.code === '}' && s.level === list[i].level);
+    return k < 0 ? list.length : k;
+  };
+  let owner = null;
+  for (let i = 0; i < list.length; i++) {
+    const { code, end } = list[i];
+    if (owner && i > owner.end) owner = null;
+    if (end !== '{') continue;
+    const kind = /^\s*(?:(?:final|abstract|readonly)\s+)*(?:class|trait)\s+(\w+)/.exec(code);
+    if (kind) owner = { name: kind[1], end: endOf(i) };
+    const fn = /^\s*(?:(?:public|private|protected|static|final|abstract)\s+)*function\s*&?\s*(\w+)\s*\(([\s\S]*)\)/.exec(code);
+    if (!fn) continue;
+    const params = splitArguments(fn[2]).map((p) => /\$(\w+)/.exec(p)?.[1] ?? '');
+    info.functions.set(i, { info, name: fn[1], owner: owner?.name ?? null, params, start: i, end: endOf(i) });
+  }
+  return info;
+}

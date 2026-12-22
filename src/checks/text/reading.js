@@ -6,6 +6,9 @@ export const VALUE_SPOT = /(?:=|<|>|\blike|\bin\s*\(|\bvalues\s*\(|\bbetween|\ba
 export const SECRET_WORD = /^(password|passwd|pwd|pass|token|access_?token|refresh_?token|auth_?token|secret|otp|pin|cvv|card_?number|credit_?card|ssn|api_?key|private_?key|jwt)$/i;
 export const CODE_WORD = /token|secret|passw|\botp|otp$|\bpin\b|pin_?code|session_?id|api_?key|reset_?code|verif\w*code|auth_?code|nonce|salt/i;
 
+// Cookies and headers come from someone's own browser. A page that shows them is hard to use against other people.
+export const sureOfPage = (from) => (/\$_COOKIE|\bcookies\b|\bheaders\b|HTTP_(?!REFERER)|user_agent/i.test(from) ? 'potential' : 'likely');
+
 // Position of the bracket that closes the one at `open`, or -1.
 export function closing(text, open) {
   const pairs = { '(': ')', '[': ']', '{': '}' };
@@ -55,6 +58,13 @@ export function callsIn(text, nameTest) {
     out.push({ name: m[1], args: splitArguments(inside), inside, index: m.index, end: close < 0 ? text.length : close + 1 });
   }
   return out;
+}
+
+// The text of an input for a report, with the place it was sent from when that is somewhere else.
+export function named(input, path) {
+  const { from, via } = input;
+  if (!via) return from;
+  return `${from} (sent ${via.file === path ? 'from' : `by ${via.file},`} line ${via.line})`;
 }
 
 export function brief(text, max = 40) {

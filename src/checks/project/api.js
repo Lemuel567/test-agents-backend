@@ -184,18 +184,9 @@ function handlerOf(project, facts, path, handler) {
 function pythonRoutes(project) {
   const out = [];
   const text = project.codeText;
-  const everywhere = /@\w+\.before_request|LoginRequiredMiddleware|app\.middleware\(|add_middleware\([^)]*auth/i.test(text) && /before_request[\s\S]{0,400}(login|session|token|auth)|LoginRequired|middleware[\s\S]{0,400}auth/i.test(text);
+  const everywhere = /@\w+\.before_(app_)?request|LoginRequiredMiddleware|app\.middleware\(|add_middleware\([^)]*auth/i.test(text) && /before_(app_)?request[\s\S]{0,400}(login|session|token|auth)|LoginRequired|middleware[\s\S]{0,400}auth/i.test(text);
   for (const r of project.pythonRoutes ?? []) {
-    const file = project.byPath.get(r.file);
-    const prefix = /(?:APIRouter|Blueprint)\([^)]*(?:prefix|url_prefix)\s*=\s*["']([^"']+)["']/.exec(file?.text ?? '')?.[1] ?? '';
-    const routerGuard = /APIRouter\([^)]*dependencies\s*=\s*\[[^\]]*(user|auth|token|admin)/i.test(file?.text ?? '');
-    const mounted = /include_router\([^)]*|register_blueprint\([^)]*/.exec(text)?.[0] ?? '';
-    for (const method of r.methods) {
-      out.push({
-        method, path: joinPath(prefix, r.path), file: r.file, line: r.line, guards: [...r.guards, ...(routerGuard ? ['router check'] : [])],
-        handler: { ...r.handler, reads: r.handler.byId || /\.(query|all|filter|execute|select|find)\b/.test(file?.text ?? '') }, reached: true, central: everywhere || /dependencies/.test(mounted), crash: false,
-      });
-    }
+    for (const method of r.methods) out.push({ method, path: joinPath('', r.path), file: r.file, line: r.line, guards: r.guards, handler: r.handler, reached: true, central: everywhere || Boolean(r.open), crash: false });
   }
   return dedupe(out);
 }

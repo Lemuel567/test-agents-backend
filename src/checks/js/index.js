@@ -9,6 +9,8 @@ import { bugRules, labelRules, reactRules } from './bugs.js';
 import { commonRules } from './common.js';
 import { CORE, NOT_FOR_TYPESCRIPT, noteFor } from './core.js';
 import { factRules } from './facts.js';
+import { createLinks, handoverRules } from './handover.js';
+import { integrityRules } from './integrity.js';
 import { logicRules } from './logic.js';
 import { serverRules } from './server.js';
 import { sideOf } from './side.js';
@@ -17,6 +19,8 @@ import { scriptsIn } from './scripts.js';
 
 const FILES = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'].map((e) => `**/*.${e}`);
 const TIME_LIMIT = 150_000;
+const LINK_TIME_LIMIT = 60_000;
+const SCHEMA_PACKAGES = ['joi', '@hapi/joi', 'celebrate', 'zod', 'yup', 'ajv', 'express-validator', 'class-validator', 'superstruct', 'valibot', '@sinclair/typebox', 'fastify', 'express-openapi-validator'];
 const KNOWN_GLOBALS = new Set(['browser', 'node', 'nodeBuiltin', 'es2025', 'es2026', 'worker', 'serviceworker', 'jest', 'mocha', 'jasmine', 'vitest', 'jquery', 'webextensions', 'amd', 'commonjs', 'greasemonkey', 'devtools', 'vue', 'bunBuiltin', 'denoBuiltin', 'chai', 'embertest', 'protractor', 'mongo', 'audioWorklet']
   .flatMap((env) => Object.keys(globals[env] ?? {}))
   .concat('google', 'gtag', 'dataLayer', 'ga', 'fbq', 'FB', 'gapi', 'grecaptcha', 'hcaptcha', 'turnstile', 'Stripe', 'PaystackPop', 'FlutterwaveCheckout', 'paypal', 'Razorpay', 'cy', 'Cypress', 'React', 'ReactDOM', 'Vue', 'axios', '_', 'moment', 'dayjs', 'bootstrap', 'Swal', 'Chart', 'L', 'firebase', 'gsap', 'ScrollTrigger', 'THREE', 'd3', 'io', 'Swiper', 'AOS', 'Popper', 'hljs', 'Prism', 'marked', 'DOMPurify', 'mapboxgl', 'emailjs', 'particlesJS', 'Typed', 'Splide', 'anime', 'p5', 'tf', 'cv', 'faceapi', '__DEV__', '__APP_VERSION__', 'define', 'chrome', 'browser', 'Deno', 'Bun', 'importScripts', 'workbox', 'SpreadsheetApp', 'DriveApp', 'Logger', 'Utilities', 'UrlFetchApp', 'wx', 'uni', 'getApp', 'Page', 'App', 'Component'));
@@ -41,7 +45,7 @@ const plugin = {
       meta: { type: 'problem', schema: [] },
       create({ sourceCode }) {
         const { file, project, side, hit, facts, asyncExports } = current;
-        const taint = createTaint(sourceCode, { side, path: file.path });
+        const taint = createTaint(sourceCode, { side, path: file.path, hasSchemas: current.hasSchemas, ...current.links?.of(file.path) });
         const env = { src: sourceCode, taint, hit, file, project, side, facts, asyncExports, text: sourceCode.text };
         const parts = [factRules(env), {
           'Program:exit'(program) {
@@ -59,8 +63,8 @@ const plugin = {
           'TSModuleDeclaration'(node) { current.declaredRanges.push([node.loc.start.line, node.loc.end.line]); },
         }];
         if (!file.isTest) {
-          parts.push(commonRules(env), bugRules(env));
-          if (side !== 'browser') parts.push(serverRules(env), logicRules(env));
+          parts.push(commonRules(env), bugRules(env), integrityRules(env));
+          if (side !== 'browser') parts.push(serverRules(env), logicRules(env), handoverRules(env));
           if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env));
         }
         return mergeVisitors(parts);
@@ -92,6 +96,8 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart }) {
     rules: { 'sentinel/all': 'error', ...rules },
   }];
 }
+
+const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], calls: [], passedOn: [] });
 
 const configs = new Map();
 function config(options) {
@@ -148,14 +154,13 @@ export default {
       return asyncNames.get(target.path).has(name);
     };
 
-    let done = 0;
-    for (const file of files) {
-      if (Date.now() - started > TIME_LIMIT) {
-        note(`Reading the JavaScript took too long, so the last ${files.length - done} files were not checked.`);
-        break;
-      }
+    const hasSchemas = project.hasPackage(...SCHEMA_PACKAGES);
+    const results = new Map();
+    let links = null;
+    const check = (file) => {
       const side = sideOf(file, project);
-      const fileFacts = { path: file.path, side, imports: [], exports: {}, routes: [], uses: [] };
+      const fileFacts = { path: file.path, side, ...noFacts() };
+      const found = { items: [], waiting: [] };
       facts.set(file.path, fileFacts);
       for (const script of scriptsIn(file)) {
         const hits = [];
@@ -164,8 +169,8 @@ export default {
         let failure = null;
         for (const attempt of attempts(file, script)) {
           hits.length = 0;
-          Object.assign(fileFacts, { imports: [], exports: {}, routes: [], uses: [] });
-          current = { file, project, side, hit, facts: fileFacts, asyncExports, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
+          Object.assign(fileFacts, noFacts());
+          current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
           const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
           messages = linter.verify(script.code, config({ ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart) }), { filename: name, allowInlineConfig: false });
           const fatal = messages.find((m) => m.fatal);
@@ -179,10 +184,10 @@ export default {
           const flow = /@flow\b/.test(script.code.slice(0, 500));
           // A page that a program puts together is only complete once it runs. In PHP, \" and ' . $x . ' give that away.
           const templated = script.isPart ? /<\?|<%|\{\{|\{%/.test(script.code) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]/.test(script.code)) : /<%|\{%|\{\{[^}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
-          if (!flow && !templated) report({ rule: 'syntax-error', file: file.path, line: failure.line, certainty: 'confirmed', note: failure.message.replace(/^Parsing error:\s*/, '').split('\n')[0] });
+          if (!flow && !templated) found.items.push({ rule: 'syntax-error', file: file.path, line: failure.line, certainty: 'confirmed', note: failure.message.replace(/^Parsing error:\s*/, '').split('\n')[0] });
           continue;
         }
-        for (const h of hits) report({ ...h, file: file.path });
+        for (const h of hits) found.items.push({ ...h, file: file.path });
         for (const m of messages) {
           const entry = CORE[m.ruleId];
           if (!entry) continue;
@@ -190,7 +195,7 @@ export default {
           if (/eslint-disable/.test(lines[m.line - 1] ?? '') || /eslint-disable-next-line/.test(lines[m.line - 2] ?? '')) continue;
           const name = /['"`]([^'"`]+)['"`]/.exec(m.message)?.[1];
           if (m.ruleId === 'no-alert' && !/alert/.test(m.message)) continue;
-          if (m.ruleId === 'no-unmodified-loop-condition' && /while\s*\(.*&&/.test(lines[m.line - 1] ?? '')) continue; // The other part ends the loop.
+          if (m.ruleId === 'no-unmodified-loop-condition' && /\b(while|for)\s*\(.*&&/.test(lines[m.line - 1] ?? '')) continue; // The other part ends the loop.
           if (/-has-content$/.test(m.ruleId) && lines.slice(m.line - 1, m.line + 25).join('\n').split('>')[0].includes('{...')) continue;
           if (m.ruleId === 'no-unused-vars' && (current.declared.has(`${m.line}:${name}`) || current.declaredRanges.some(([a, b]) => m.line >= a && m.line <= b) || /\.d\.ts$/.test(file.path))) continue;
           const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? 'confirmed', note: noteFor(m.ruleId, m.message) ?? undefined };
@@ -198,14 +203,42 @@ export default {
             if (autoImports || KNOWN_GLOBALS.has(name) || current.implied.has(name)) continue;
             const isModule = fileFacts.imports.length || /^\s*export\s/m.test(script.code);
             if (!isModule) {
-              waiting.push({ item, name });
+              found.waiting.push({ item, name });
               continue;
             }
           }
-          report(item);
+          found.items.push(item);
         }
       }
-      if (++done % 25 === 0) await progress(done / files.length);
+      results.set(file.path, found);
+    };
+
+    let done = 0;
+    for (const file of files) {
+      if (Date.now() - started > TIME_LIMIT) {
+        note(`Reading the JavaScript took too long, so the last ${files.length - done} files were not checked.`);
+        break;
+      }
+      check(file);
+      if (++done % 25 === 0) await progress((done / files.length) * 0.9);
+    }
+
+    // Follow input from file to file: a file that receives some is read again, knowing where it came from.
+    links = createLinks(project, facts);
+    const until = Date.now() + LINK_TIME_LIMIT;
+    const again = (paths) => {
+      for (const path of paths) if (Date.now() < until && facts.get(path)?.side !== 'browser') check(project.byPath.get(path));
+    };
+    if (hasSchemas) again(new Set([...facts.keys()].flatMap((path) => [...links.addChecked(path)])));
+    let changed = new Set([...facts.keys()].flatMap((path) => [...links.addCalls(path)]));
+    for (let round = 0; changed.size && round < 6; round++) {
+      again(changed);
+      changed = new Set([...changed].flatMap((path) => [...links.addCalls(path)]));
+    }
+
+    for (const { items, waiting: unsure } of results.values()) {
+      for (const item of items) report(item);
+      waiting.push(...unsure);
     }
     for (const { item, name } of waiting) if (!shared.has(name) && !outsideScripts) report(item);
     project.facts = facts;

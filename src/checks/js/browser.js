@@ -66,7 +66,8 @@ export function browserRules({ src, taint, hit, side, text }) {
   return {
     'ImportDeclaration'(node) {
       const module = node.source.value;
-      if (node.importKind === 'type') return;
+      const names = src.getDeclaredVariables(node);
+      if (node.importKind === 'type' || (names.length && names.every((v) => v.references.length && v.references.every((r) => r.isValueReference === false)))) return; // Types are gone before the code runs.
       checkImport(module, node);
       if (module === 'lodash' || module === 'underscore') hit('whole-library', node, 'confirmed', `All of ${module} is loaded`);
       if (/^(@mui\/icons-material|react-icons|@ant-design\/icons|lucide-react|date-fns|three)$/.test(module) && node.specifiers.some((s) => s.type === 'ImportNamespaceSpecifier') && module !== 'three') hit('whole-library', node, 'likely', `Everything in ${module} is loaded`);

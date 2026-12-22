@@ -26,6 +26,7 @@ const CASES = [
   ['error-details-leak', 'die with details', "<?php\n$r = mysqli_query($c, 'SELECT 1') or die(mysqli_error($c));", "<?php\n$r = mysqli_query($c, 'SELECT 1');\nif (!$r) { error_log(mysqli_error($c)); }"],
   ['upload-unrestricted', 'move_uploaded_file', "<?php\nmove_uploaded_file($_FILES['f']['tmp_name'], 'up/' . $_FILES['f']['name']);", "<?php\n$ext = pathinfo($_FILES['f']['name'], PATHINFO_EXTENSION);\nif (in_array($ext, ['png'])) { move_uploaded_file($_FILES['f']['tmp_name'], 'up/' . bin2hex(random_bytes(8)) . '.png'); }"],
   ['predictable-token', 'rand', "<?php\n$otp = rand(100000, 999999);", "<?php\n$otp = random_int(100000, 999999);"],
+  ['sql-injection', 'Laravel, written by hand', "<?php\n$u = User::whereRaw(\"name = '\" . $request->input('name') . \"'\")->get();", "<?php\n$u = User::whereRaw('name = ?', [$request->input('name')])->get();"],
   ['mass-assignment', 'Laravel', "<?php\nUser::create($request->all());", "<?php\nUser::create($request->only('name', 'email'));"],
   ['csrf-off', 'forms', "<?php\nsession_start();\nif ($_SESSION['id']) { $q = $c->prepare('UPDATE users SET bio = ? WHERE id = ?'); $q->execute([$_POST['bio'], $_SESSION['id']]); }", "<?php\nsession_start();\nif ($_SESSION['id'] && hash_equals($_SESSION['csrf'], $_POST['csrf'])) { $q = $c->prepare('UPDATE users SET bio = ? WHERE id = ?'); $q->execute([$_POST['bio'], $_SESSION['id']]); }"],
 ];

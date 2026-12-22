@@ -1,5 +1,5 @@
 // Java, Kotlin, C#, Go, Ruby, Dart, Swift and Rust: well-known risky patterns, with light tracking of request values.
-import { looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { brief, SECRET_WORD, SQL, SQL_CASE, VALUE_SPOT } from './reading.js';
 
 const NAMES = { java: 'Java', kotlin: 'Kotlin', csharp: 'C#', go: 'Go', ruby: 'Ruby', dart: 'Dart', swift: 'Swift', rust: 'Rust', scala: 'Scala' };
@@ -22,6 +22,12 @@ const DIRECT = /\bparams\[[^\]]*\]|\brequest\.getParameter\([^)]*\)|\bRequest\.(
 const PATTERNS = [
   [JVM, /new\s+ObjectInputStream\s*\(|ObjectInputStream\(/, 'unsafe-deserialization', 'potential', 'ObjectInputStream can run code hidden in the data'],
   [JVM, /MessageDigest\.getInstance\(\s*"(?:MD5|SHA-?1)"/, 'weak-hash', 'potential', 'Uses MD5 or SHA-1'],
+  [JVM, /Cipher\.getInstance\(\s*"(?:(?:DES|DESede|RC2|RC4|ARCFOUR|Blowfish)\b[^"]*|AES|\w+\/ECB\/\w+)"/i, 'weak-encryption', 'confirmed', 'Uses DES, RC4 or ECB mode. "AES" alone also means ECB'],
+  [['csharp'], /\b(?:DES|TripleDES|RC2)\w*\.Create\(|new\s+(?:DES|TripleDES|RC2)\w*\(|CipherMode\.ECB\b/, 'weak-encryption', 'confirmed', 'Uses DES, RC2 or ECB mode'],
+  [['go'], /\bdes\.New(?:TripleDES)?Cipher\(|\brc4\.NewCipher\(/, 'weak-encryption', 'confirmed', 'Uses DES or RC4'],
+  [['ruby'], /OpenSSL::Cipher(?:::\w+)?\.new\(\s*['"](?:(?:des|rc2|rc4|bf|cast)\b[^'"]*|[^'"]*-ecb)['"]/i, 'weak-encryption', 'confirmed', 'Uses an old cipher or ECB mode'],
+  [['swift'], /\bkCCAlgorithm(?:DES|3DES|RC4|RC2|CAST|Blowfish)\b|\bkCCOptionECBMode\b/, 'weak-encryption', 'confirmed', 'Uses an old cipher or ECB mode'],
+  [['dart'], /\bAESMode\.ecb\b/, 'weak-encryption', 'confirmed', 'Uses ECB mode'],
   [JVM, /\.csrf\(\)\s*\.disable\(\)|csrf\s*\(?\s*(?:AbstractHttpConfigurer::disable|\{\s*(?:it\.)?disable\(\)|\w+\s*->\s*\w+\.disable\(\))/, 'csrf-off', 'potential', 'Fine for an API that uses tokens instead of cookies'],
   [JVM, /@CrossOrigin\s*(?:$|\(\s*(?:origins\s*=\s*)?"\*")|allowedOrigins\(\s*"\*"|addAllowedOrigin\(\s*"\*"/m, 'cors-any-site', 'confirmed'],
   [JVM, /allowedOriginPatterns\(\s*"\*"\s*\)[\s\S]{0,120}allowCredentials\(\s*true/, 'cors-any-site-login', 'confirmed'],
@@ -156,6 +162,12 @@ function checkFile(file, project, report) {
 
   if (/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/.test(code) && !/disallow-doctype-decl|SUPPORT_DTD|ACCESS_EXTERNAL_DTD|FEATURE_SECURE_PROCESSING/.test(code)) hit('xxe', code.search(/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/), 'likely', 'External entities are not switched off');
   if (file.lang === 'csharp' && /UseDeveloperExceptionPage\(\)/.test(code) && !/IsDevelopment\(\)/.test(code)) hit('error-details-leak', code.search(/UseDeveloperExceptionPage/), 'confirmed', 'The developer error page is always on');
+
+  // new Cookie("role", role), Cookies.Append("UserId", id), http.Cookie{Name: "user", Value: name}, cookies[:user_id] = id
+  for (const m of code.matchAll(/\bnew\s+(?:Http)?Cookie\(\s*"([\w-]+)"\s*,\s*([^;\n]+)|\bCookies\.Append\(\s*"([\w-]+)"\s*,\s*([^;\n]+)|\bhttp\.Cookie\{[^}]*?Name:\s*"([\w-]+)"[^}]*?Value:\s*([^,}\n]+)|(?<![.\w])cookies(?:\.permanent)?\[[:'"](\w+)['"]?\]\s*=(?!=)\s*([^\n]+)/g)) {
+    const [name, value] = m.slice(1).filter(Boolean);
+    if (value && !/^(""|''|null\b|nil\b)/.test(value.trim()) && unsignedCookie(name, value)) hit('login-cookie-not-signed', m.index, 'potential', `The "${name}" cookie can be changed in the browser`);
+  }
 
   // Secrets and codes in assignments.
   const assign = /\b(\w+)\s*(?::\s*[\w?<>]+\s*)?(?:=|:=|:)\s*@?(["'])([^"'\n]{4,200})\2/g;

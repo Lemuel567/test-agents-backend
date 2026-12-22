@@ -11,8 +11,8 @@ export default {
   'blocking-call': {
     field: 'performance', severity: 'medium',
     title: 'One visitor can make all the others wait',
-    why: 'Functions ending in "Sync" stop the whole server until they finish. Nobody else gets an answer in the meantime.',
-    fix: 'Use the async version with await.',
+    why: 'This call stops the whole server until it finishes. Nobody else gets an answer in the meantime.',
+    fix: 'Use the version that works with await.',
     example: "const data = await fs.promises.readFile(path)",
   },
   'load-everything': {

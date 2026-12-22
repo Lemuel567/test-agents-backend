@@ -18,7 +18,7 @@ const HASH = /^(md5|sha1|sha256|sha512|MD5|SHA1|SHA256|SHA512)$/;
 const CODE_NAME = /token|code\b|_code|Code$|otp|\bkey\b|link|signature/i;
 
 export function logicRules({ src, taint, hit, file, project, text }) {
-  const { taintOf, findVariable, importOf } = taint;
+  const { taintOf, findVariable, importOf, named } = taint;
   const last = (node) => pathOf(node)?.at(-1) ?? '';
   const textOf = (node) => codeOf(src, node);
 
@@ -44,7 +44,7 @@ export function logicRules({ src, taint, hit, file, project, text }) {
       return sent && { ...sent, name: n.name };
     }
     const t = taintOf(n);
-    return t && /^(body|query|params|message)$/.test(t.kind) ? { from: t.from, name: last(n) } : null;
+    return t && /^(body|query|params|message)$/.test(t.kind) ? { from: named(t), name: last(n), isSentOn: Boolean(t.via) } : null;
   }
 
   // items.reduce((sum, item) => sum + item.price * item.quantity, 0), where the items came with the request.
@@ -54,14 +54,14 @@ export function logicRules({ src, taint, hit, file, project, text }) {
     if (!list || !/^(body|message)$/.test(list.kind) || !isFunction(add) || !add.params[1]) return null;
     let found = null;
     walk(add.body, (n) => {
-      if (n.type === 'MemberExpression' && /^(price|amount|cost|unitPrice|unit_price)$/i.test(propName(n) ?? '') && textOf(n.object) === add.params[1].name) found = { from: `${list.from}[…].${propName(n)}`, name: propName(n) };
+      if (n.type === 'MemberExpression' && /^(price|amount|cost|unitPrice|unit_price)$/i.test(propName(n) ?? '') && textOf(n.object) === add.params[1].name) found = { from: `${list.from}[…].${propName(n)}`, name: propName(n), isSentOn: Boolean(list.via) };
       return !found;
     });
     return found;
   }
 
   const around = (node) => textOf(enclosingFunction(node)) || text;
-  const comparedWithPrice = (node, name) => new RegExp(`\\b${name}\\b\\)?\\s*[!=]==?\\s*[\\w.$()]*(price|total|amount|cost)|(price|total|amount|cost)\\w*\\)?\\s*[!=]==?\\s*[\\w.$()]*\\b${name}\\b`, 'i').test(around(node));
+  const comparedWithPrice = (node, { name, isSentOn }) => new RegExp(`\\b${name}\\b\\)?\\s*[!=]==?\\s*[\\w.$()]*(price|total|amount|cost)|(price|total|amount|cost)\\w*\\)?\\s*[!=]==?\\s*[\\w.$()]*\\b${name}\\b`, 'i').test(isSentOn ? project.codeText : around(node));
 
   function findSentPrice(object, depth = 0) {
     const o = unwrap(object);
@@ -89,7 +89,7 @@ export function logicRules({ src, taint, hit, file, project, text }) {
     if (!isOrder && !isPayment) return;
     for (const arg of args) {
       const found = findSentPrice(arg);
-      if (!found || comparedWithPrice(node, found.name)) continue;
+      if (!found || comparedWithPrice(node, found)) continue;
       const isFree = FREE_AMOUNT.test(file.path) || FREE_AMOUNT.test(around(node));
       hit('price-from-browser', found.node, isFree || (isPayment && found.key === 'amount' && !/price/i.test(project.codeText)) ? 'potential' : 'likely', `${found.from} is used as the ${found.key}`);
       return;
@@ -97,15 +97,16 @@ export function logicRules({ src, taint, hit, file, project, text }) {
   }
 
   // --- Balances and stock ---
-  const hasMinimum = (node, name) => {
+  const hasMinimum = (node, { name, isSentOn }) => {
     const v = `\\b${name}\\b\\)?`;
-    return new RegExp(`${v}\\s*(<=?|>=?)\\s*(0|1|MIN\\w*|min\\w*)|(0|1)\\s*(<=?|>=?)\\s*\\(?\\w*\\(?${v}`).test(around(node)) || /Math\.abs\(/.test(around(node))
+    const area = isSentOn ? project.codeText : around(node); // The file that sent it may have looked already.
+    return new RegExp(`${v}\\s*(<=?|>=?)\\s*(0|1|MIN\\w*|min\\w*)|(0|1)\\s*(<=?|>=?)\\s*\\(?\\w*\\(?${v}`).test(area) || /Math\.abs\(/.test(around(node))
       || new RegExp(`\\b${name}\\b['"]?\\]?[^;\\n]{0,120}(positive|\\bmin\\w*\\s*[(:]|minimum|isInt\\(|gt\\(0)`, 'i').test(project.codeText);
   };
 
   function checkAmount(node, value) {
     const sent = sentNumber(value);
-    if (sent && !hasMinimum(node, sent.name)) hit('negative-amount', node, 'likely', `Nothing checks that ${sent.from} is above zero`);
+    if (sent && !hasMinimum(node, sent)) hit('negative-amount', node, 'likely', `Nothing checks that ${sent.from} is above zero`);
   }
 
   function isLoaded(object) {

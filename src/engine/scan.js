@@ -2,6 +2,7 @@
 import { CODE_CHECKS, SITE_CHECKS } from '../checks/index.js';
 import { RULES } from '../rules/index.js';
 import { isEntryName } from '../checks/project/structure.js';
+import { isSampleData } from './files.js';
 
 const IN_TESTS = new Set(['leaked-key', 'leaked-webhook', 'private-key-file', 'database-password-in-url', 'merge-conflict', 'syntax-error']);
 // When both are found on one line, only the first says something new.
@@ -85,7 +86,7 @@ export async function scanApp({ project = null, site = null }, { online = true, 
 
 // Leaves out what does not matter, and lowers the certainty where the surroundings give reason to.
 export function tidy(hits, project) {
-  const seen = new Set();
+  const seen = new Map();
   const kept = [];
   for (const hit of hits) {
     const rule = RULES[hit.rule];
@@ -98,13 +99,22 @@ export function tidy(hits, project) {
       if (rule.field !== 'security') continue;
       hit.certainty = lower(hit.certainty, 'potential');
     }
+    if (hit.rule === 'hardcoded-secret' && hit.file && isSampleData(hit.file) && /"[^"]*(pass|pwd)[^"]*"/i.test(hit.note ?? '')) {
+      hit.certainty = 'potential';
+      hit.note = `${hit.note}. It looks like sample data. Make sure these accounts never exist in the real app`;
+    }
     if (hit.rule === 'syntax-error' && project?.loadedFiles && !project.loadedFiles.has(hit.file) && !isEntryName(file?.name ?? '') && /^(javascript|typescript)$/.test(file?.lang ?? '')) {
       hit.certainty = 'potential';
       hit.note = `${hit.note}. Nothing else loads this file, so it may not matter`;
     }
     const key = [hit.rule, hit.group ?? '', hit.file ?? hit.url ?? '', hit.line ?? '', hit.line ? '' : hit.note ?? ''].join('|');
-    if (seen.has(key)) continue;
-    seen.add(key);
+    // Of two findings in one place, the surer one stays: GET and POST may lead to the same function.
+    const known = seen.get(key);
+    if (known !== undefined) {
+      if (LEVELS.indexOf(hit.certainty) > LEVELS.indexOf(kept[known].certainty)) kept[known] = hit;
+      continue;
+    }
+    seen.set(key, kept.length);
     kept.push(hit);
   }
   const atLine = new Map();

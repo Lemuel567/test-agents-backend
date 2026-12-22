@@ -103,6 +103,12 @@ export function bugRules({ src, taint, hit, side, file, asyncExports }) {
     return false;
   }
 
+  // Whether JSON.stringify() wrote the text, a few lines up: let text = JSON.stringify(x); text = text.replace(…)
+  function writtenHere(node) {
+    const writes = node.type === 'Identifier' ? findVariable(node)?.references.filter((r) => r.writeExpr).map((r) => r.writeExpr) : [node];
+    return Boolean(writes?.some((w) => /^JSON\.stringify\(/.test(src.getText(w))));
+  }
+
   function checkParse(node) {
     const arg = unwrap(node.arguments[0]);
     if (!arg) return;
@@ -110,7 +116,7 @@ export function bugRules({ src, taint, hit, side, file, asyncExports }) {
     if (arg.type === 'Identifier') origin = unwrap(findVariable(arg)?.defs[0]?.node?.init) ?? arg;
     const code = src.getText(origin);
     const stored = /(localStorage|sessionStorage)\.getItem|AsyncStorage/.test(code);
-    const fromVisitor = side !== 'browser' && taintOf(arg);
+    const fromVisitor = side !== 'browser' && !writtenHere(arg) && taintOf(arg);
     if (stored) hit('unsafe-json-parse', node, 'confirmed', 'Reads saved data that may be damaged');
     else if (fromVisitor) hit('unsafe-json-parse', node, 'likely', `${fromVisitor.from} may not be valid JSON`);
   }

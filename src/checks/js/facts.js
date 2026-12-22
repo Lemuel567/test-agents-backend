@@ -1,10 +1,11 @@
 // Collects what other checks need to know about a file: imports, exports, web addresses it answers, and what its functions do.
 import { calleeName, codeOf, functionName, insideTry, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
+import { SCHEMA } from './taint.js';
 
 const METHODS = /^(get|post|put|patch|delete|del|all)$/;
 export const LOGIN_CHECK = /\b(?:req|request|ctx|context|socket|res)\.(?:user|session|auth|userId|currentUser|account|admin|locals\.user|state\.user|jwt|decoded|token)\b|getServerSession|getSession\(|currentUser\(|\bauth\(\)|getAuth\(|getToken\(|\bverify\(|verifyToken|verifyJwt|verifyIdToken|auth\.getUser|isAuthenticated\(|headers\.authorization|headers\[['"]authorization|get\(['"]authorization|requireAuth|requireUser|requireLogin|checkAuth|ensureAuth|validateRequest\(|isLoggedIn|locals\.(?:user|session)|CurrentUser|(?:status|sendStatus|Error|abort)\(\s*401\b|Unauthori[sz]ed/i;
-export const GUARD_NAME = /auth(?!or)|logg?ed|login|signed-?_?in|sign-?_?in|session|protect|guard|jwt|token|verify|secure|permission|role|admin|passport|ensure|requireuser|acl|restrict|policy|private|clerk/i;
-const NOT_GUARD = /rate|limit|validat|upload|valid|verifyemail|loginlimiter|author|helmet|frameguard|csrf|cors|(^|\.)(session|cookieSession|expressSession|initialize|MongoStore)\(|^(session|cookieSession)$/i;
+export const GUARD_NAME = /auth(?!or(?!i[sz]))|logg?ed|login|signed-?_?in|sign-?_?in|session|protect|guard|jwt|token|verify|secure|permission|role|admin|passport|ensure|requireuser|acl|restrict|policy|private|clerk/i;
+const NOT_GUARD = /rate|limit|validat|upload|valid|verifyemail|loginlimiter|author(?!i[sz])|helmet|frameguard|csrf|cors|(^|\.)(session|cookieSession|expressSession|initialize|MongoStore)\(|^(session|cookieSession)$/i;
 export const ROLE_NAME = /admin|role|permission|authorize|restrict|policy|can[A-Z]|acl/i;
 const OWNER = /\b(?:req|request|ctx)\.(?:user|session|auth|userId)\b|owner|createdBy|created_by|author|userId|user_id|user\.id|user\._id|session\.user|currentUser|belongsTo/i;
 const SELF = /\b(?:req|request|ctx|context)\.(?:user|session|auth|userId|currentUser)\b|session\.user|currentUser|locals\.user/i;
@@ -194,7 +195,7 @@ export function factRules({ src, taint, facts, file }) {
     return found;
   }
 
-  function addRoute(call, method, path, router, handlers) {
+  function addRoute(call, method, path, router, handlers, hasSchema = false) {
     facts.routes.push({
       handedIn: isHandedIn(receiverOf(call)),
       method: method === 'del' ? 'DELETE' : method.toUpperCase(),
@@ -203,6 +204,7 @@ export function factRules({ src, taint, facts, file }) {
       line: call.loc.start.line,
       guards: guardNames(handlers.slice(0, -1)),
       others: otherChecks(handlers.slice(0, -1)),
+      validated: hasSchema || handlers.slice(0, -1).some((h) => SCHEMA.test(src.getText(h).slice(0, 2000))),
       handler: handlers.length ? targetOf(handlers.at(-1)) : {},
     });
   }
@@ -269,13 +271,14 @@ export function factRules({ src, taint, facts, file }) {
         if (node.arguments.length < 2 || (first === null && unwrap(node.arguments[0]).type !== 'ArrayExpression' && unwrap(node.arguments[0]).type !== 'TemplateLiteral')) return;
         const options = unwrap(node.arguments[1]);
         const handlers = node.arguments.slice(1);
+        const hasSchema = options?.type === 'ObjectExpression' && options.properties.some((p) => keyName(p) === 'schema');
         if (options?.type === 'ObjectExpression') {
           const hooks = options.properties.filter((p) => /^(preHandler|onRequest|preValidation|beforeHandle)$/.test(keyName(p) ?? '')).map((p) => p.value);
           handlers.splice(0, 1, ...hooks);
         }
         const list = unwrap(node.arguments[0]);
         const paths = list.type === 'ArrayExpression' ? list.elements.map(staticString).filter(Boolean) : [];
-        for (const path of paths.length ? paths : [first ?? (list.type === 'TemplateLiteral' ? templatePath(list) : src.getText(list).slice(0, 60))]) addRoute(node, name, path, pathOf(on)?.join('.') ?? '', handlers);
+        for (const path of paths.length ? paths : [first ?? (list.type === 'TemplateLiteral' ? templatePath(list) : src.getText(list).slice(0, 60))]) addRoute(node, name, path, pathOf(on)?.join('.') ?? '', handlers, hasSchema);
       }
       if (name === 'use' && isRouter(receiverOf(node))) {
         const args = [...node.arguments];

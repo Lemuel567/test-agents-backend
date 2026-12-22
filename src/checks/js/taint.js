@@ -1,5 +1,5 @@
 // Follows values through one file: which variables hold something a visitor can choose, and which text never changes.
-import { calleeName, codeOf, enclosingFunction, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap } from './ast.js';
+import { calleeName, codeOf, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap } from './ast.js';
 
 const REQUEST = /^_?(req|request)$/;
 const REQUEST_TYPE = /^(Request|NextRequest|FastifyRequest|NextApiRequest|IncomingMessage|HttpRequest|ExpressRequest|AuthRequest|AuthenticatedRequest|RequestWithUser)$/;
@@ -12,9 +12,14 @@ const TO_SAFE = /^(Number|parseInt|parseFloat|BigInt|Boolean|Symbol|isNaN|isFini
 const CLEANERS = /escape|saniti[sz]e|purify|encodeuri|htmlentities|stripTags|validator|slugify|^xss$|^esc$|^clean|^h$|nl2br/i;
 const VALIDATORS = /^(parse|parseAsync|safeParse|safeParseAsync|validate|validateAsync|validateSync|cast|validated|valid|matchedData|pick|create|assert|is|decode)$/;
 const PASS_THROUGH = /^(decodeURIComponent|decodeURI|unescape|atob|String|entries|values|keys|from|fromEntries|assign|join|resolve|normalize|format|concat|stringify|structuredClone|cloneDeep|merge|extend|all)$/;
+// Something that compares a request with a schema before the code behind it runs.
+export const SCHEMA = /valid|schema|celebrate|\bjoi\b|\bzod\b|\byup\b|\bajv\b|\b(?:check|body|param|query)\(\s*['"[]/i;
+const SCHEMA_CALL = /\b[\w.]*(?:valid|schema)\w*(?:\.\w+)?\(\s*(?:\w+,\s*)?(?:req|request|ctx\.request)\.(?:body|query|params)\b|\.(?:parse|safeParse|parseAsync|safeParseAsync)\(\s*(?:req|request)\.(?:body|query|params)\b|validationResult\(/i;
+const WRAPS = /async|catch|wrap|try|handler/i;
 const LISTS = /^(map|forEach|filter|flatMap|find|findIndex|some|every|sort)$/;
 
-export function createTaint(sourceCode, { side, path = '' }) {
+// given: what functions in this file receive from other files. checked: functions that only run after a schema. See handover.js.
+export function createTaint(sourceCode, { side, path = '', given, checked, hasSchemas = false }) {
   const cache = new Map();
   const active = new Set();
   const make = (kind, from, clean = '') => ({ kind, from, clean });
@@ -83,6 +88,47 @@ export function createTaint(sourceCode, { side, path = '' }) {
     return def?.type === 'Parameter' && REQUEST_TYPE.test(typeName(def.name) ?? '');
   }
 
+  // The names under which other files know a function.
+  function namesOf(fn) {
+    let holder = fn;
+    while (holder.parent?.type === 'CallExpression' && holder.parent.arguments.includes(holder) && WRAPS.test(calleeName(holder.parent) ?? '')) holder = holder.parent; // asyncHandler(async () => {})
+    const p = holder.parent;
+    const name = functionName({ id: fn.id, parent: p });
+    const isDefault = p?.type === 'ExportDefaultDeclaration' || (p?.type === 'AssignmentExpression' && pathOf(p.left)?.join('.') === 'module.exports')
+      || (name && new RegExp(`(?:module\\.exports\\s*=|export\\s+default)\\s+(?:\\w+\\()?${name.replace(/\$/g, '\\$&')}\\b`).test(sourceCode.text));
+    return [name, isDefault && 'default'].filter(Boolean);
+  }
+
+  // Every place in this file that uses a function by its name.
+  function usesOf(fn) {
+    const p = fn.parent;
+    const owner = fn.id ?? (p?.type === 'VariableDeclarator' && p.id.type === 'Identifier' ? p.id : null);
+    if (!owner) return [];
+    const own = fn.type === 'FunctionExpression' && fn.id ? null : findVariable(p?.type === 'VariableDeclarator' ? p.id : { ...owner, parent: p });
+    return ((own ?? variableNamed(fn, owner.name))?.references ?? []).slice(0, 40).map((r) => r.identifier);
+  }
+
+  // Whether a schema looks at the request before this function does: in the route, or in its first lines.
+  const behindSchema = new Map();
+  function isBehindSchema(request) {
+    const fn = hasSchemas ? findVariable(request)?.defs.find((d) => d.type === 'Parameter')?.node : null;
+    if (!fn) return false;
+    if (!behindSchema.has(fn)) {
+      const inRoute = [fn, ...usesOf(fn)].some((use) => {
+        let node = use;
+        for (let p = use.parent; p?.type === 'CallExpression' || p?.type === 'ArrayExpression'; node = p, p = p.parent) {
+          if (p.type === 'CallExpression' && !/^(get|post|put|patch|delete|all|use)$/.test(calleeName(p) ?? '')) continue;
+          const own = node;
+          if ((p.arguments ?? p.elements).some((a) => a && a !== own && SCHEMA.test(sourceCode.getText(a).slice(0, 2000)))) return true;
+        }
+        return false;
+      });
+      behindSchema.set(fn, inRoute || namesOf(fn).some((n) => checked?.has(n)) || SCHEMA_CALL.test(codeOf(sourceCode, fn)));
+    }
+    return behindSchema.get(fn);
+  }
+  const requestPart = (request, name, text) => make(PARTS[name], text, /^(body|query|params)$/.test(PARTS[name]) && isBehindSchema(request) ? 'nosql mass' : '');
+
   function fromFileUpload(parts) {
     return (parts[0] === 'file' || parts[0] === 'files') && (parts.includes('originalname') || parts.at(-1) === 'name');
   }
@@ -98,7 +144,7 @@ export function createTaint(sourceCode, { side, path = '' }) {
     if (base.type !== 'Identifier') return null;
     if (side !== 'browser') {
       if (isRequest(base) && first) {
-        if (PARTS[first]) return make(PARTS[first], text);
+        if (PARTS[first]) return requestPart(base, first, text);
         if (fromFileUpload(parts.slice(1))) return make('file', text);
         return null;
       }
@@ -129,7 +175,7 @@ export function createTaint(sourceCode, { side, path = '' }) {
     return null;
   }
 
-  function ofParameter(def, variable) {
+  function ofParameter(def) {
     const fn = def.node;
     const id = def.name;
     const index = fn.params.findIndex((p) => p.range[0] <= id.range[0] && p.range[1] >= id.range[1]);
@@ -157,19 +203,67 @@ export function createTaint(sourceCode, { side, path = '' }) {
       if (on && index === 0 && (LISTS.test(name ?? '') || name === 'then')) return taintOf(on);
       if (on && name === 'reduce' && index === 1) return taintOf(on);
     }
-    // A function in this file that is called with a visitor's value.
-    const owner = fn.id ?? (p?.type === 'VariableDeclarator' && p.id.type === 'Identifier' ? p.id : null);
-    if (!owner || pattern.type !== 'Identifier') return null;
-    const own = fn.type === 'FunctionExpression' && fn.id ? null : findVariable(p?.type === 'VariableDeclarator' ? p.id : { ...owner, parent: p });
-    for (const ref of (own ?? variableNamed(fn, owner.name))?.references.slice(0, 40) ?? []) {
-      const call = ref.identifier.parent;
-      if (call?.type !== 'CallExpression' || call.callee !== ref.identifier) continue;
-      const arg = call.arguments[index];
-      if (!arg || arg.type === 'SpreadElement') continue;
-      const t = taintOf(arg);
-      if (t && variable) return t;
+    const arrived = arrivesAt(def);
+    if (!arrived || pattern.type === 'Identifier') return arrived?.whole ?? null;
+    const key = pattern.type === 'ObjectPattern' ? keyName(pattern.properties.find((q) => q.type === 'Property' && q.range[0] <= id.range[0] && q.range[1] >= id.range[1])) : null;
+    if (!key) return null;
+    return arrived.props?.[key] ?? (arrived.whole ? { ...arrived.whole, from: extend(arrived.whole.from, key) } : null);
+  }
+
+  const paramOf = (def) => def.node.params.findIndex((p) => p.range[0] <= def.name.range[0] && p.range[1] >= def.name.range[1]);
+
+  // What calls hand to a parameter, in this file and in others: { whole, props }.
+  const arrivals = new Map();
+  const arriving = new Set();
+  function arrivesAt(def) {
+    const id = def.name;
+    if (arrivals.has(id)) return arrivals.get(id);
+    if (arriving.has(id)) return null;
+    arriving.add(id);
+    const index = paramOf(def);
+    let result = null;
+    for (const use of usesOf(def.node)) {
+      const arg = use.parent?.type === 'CallExpression' && use.parent.callee === use ? use.parent.arguments[index] : null;
+      result = arg ? handover(arg) : null;
+      if (result) break;
     }
-    return null;
+    if (!result && given) result = namesOf(def.node).map((name) => given.get(name)?.[index]).find((g) => g?.whole || g?.props) ?? null;
+    arriving.delete(id);
+    arrivals.set(id, result);
+    return result;
+  }
+
+  // What a call hands over in one place: { whole } for one value, { props } for an object that is written out.
+  function handover(node) {
+    const n = unwrap(node);
+    if (!n || n.type === 'SpreadElement' || isFunction(n)) return null;
+    const open = (value) => {
+      const t = taintOf(value);
+      if (!t || isChecked(value)) return null;
+      const flags = ['nosql', 'path', 'url'].filter((what) => isChecked(value, what));
+      return flags.length ? cleaned(t, flags.join(' ')) : t;
+    };
+    if (n.type === 'ObjectExpression' && n.properties.length && n.properties.every((p) => p.type === 'Property' && keyName(p))) {
+      const found = n.properties.map((p) => [keyName(p), open(p.value)]).filter(([, t]) => t);
+      return found.length ? { props: Object.fromEntries(found) } : null;
+    }
+    const t = open(n);
+    return t ? { whole: t } : null;
+  }
+
+  // What is known about one named part of a value. Undefined when its parts are not known one by one.
+  function partOf(node, key) {
+    const n = unwrap(node);
+    const def = n?.type === 'Identifier' ? findVariable(n)?.defs[0] : null;
+    if (def?.type === 'Parameter') {
+      const param = def.node.params[paramOf(def)];
+      const arrived = (param?.left ?? param) === def.name ? arrivesAt(def) : null;
+      return arrived?.props && !arrived.whole ? arrived.props[key] ?? null : undefined;
+    }
+    const init = def?.type === 'Variable' && def.node.id.type === 'Identifier' ? unwrap(def.node.init) : null;
+    if (init?.type !== 'ObjectExpression') return undefined;
+    const prop = init.properties.find((p) => p.type === 'Property' && keyName(p) === key);
+    return prop ? taintOf(prop.value) : firstOf(init.properties.filter((p) => p.type === 'SpreadElement'));
   }
 
   function variableNamed(fn, name) {
@@ -188,7 +282,7 @@ export function createTaint(sourceCode, { side, path = '' }) {
     active.add(v);
     let result = null;
     for (const def of v.defs) {
-      if (def.type === 'Parameter') result = ofParameter(def, v);
+      if (def.type === 'Parameter') result = ofParameter(def);
       else if (def.type === 'Variable') {
         const declaration = def.node.parent;
         const loop = declaration?.parent;
@@ -198,7 +292,9 @@ export function createTaint(sourceCode, { side, path = '' }) {
             const prop = def.node.id.properties.find((p) => p.type === 'Property' && p.range[0] <= def.name.range[0] && p.range[1] >= def.name.range[1]);
             const key = keyName(prop);
             const init = unwrap(def.node.init);
-            if (key && isRequest(init)) result = side !== 'browser' && PARTS[key] ? make(PARTS[key], `${init.name}.${key}`) : null;
+            const part = key ? partOf(init, key) : undefined;
+            if (key && isRequest(init)) result = side !== 'browser' && PARTS[key] ? requestPart(init, key, `${init.name}.${key}`) : null;
+            else if (part !== undefined) result = part;
             else if (result && key) result = { ...result, from: extend(result.from, key) };
           }
         } else if ((loop?.type === 'ForOfStatement' || loop?.type === 'ForInStatement') && loop.left === declaration) result = taintOf(loop.right);
@@ -261,21 +357,15 @@ export function createTaint(sourceCode, { side, path = '' }) {
         const name = propName(n);
         if (name === 'length' || name === 'size') return null;
         const object = unwrap(n.object);
-        if (object.type === 'Identifier') {
-          const init = unwrap(findVariable(object)?.defs[0]?.node?.init);
-          if (init?.type === 'ObjectExpression' && name) {
-            const prop = init.properties.find((p) => p.type === 'Property' && keyName(p) === name);
-            if (prop) return taintOf(prop.value);
-            return firstOf(init.properties.filter((p) => p.type === 'SpreadElement'));
-          }
-        }
+        const part = name ? partOf(object, name) : undefined;
+        if (part !== undefined) return part;
         const t = taintOf(object);
         return t && name ? { ...t, from: extend(t.from, name) } : t;
       }
       case 'TemplateLiteral':
-        return cleaned(firstOf(n.expressions), 'nosql');
+        return cleaned(firstOf(n.expressions), startsFixed(n) ? 'nosql url' : 'nosql');
       case 'BinaryExpression':
-        return n.operator === '+' ? cleaned(firstOf([n.left, n.right]), 'nosql') : null;
+        return n.operator === '+' ? cleaned(firstOf([n.left, n.right]), startsFixed(n) ? 'nosql url' : 'nosql') : null;
       case 'LogicalExpression':
         return firstOf([n.left, n.right]);
       case 'ConditionalExpression':
@@ -364,6 +454,12 @@ export function createTaint(sourceCode, { side, path = '' }) {
     }
   }
 
+  // Whether a visitor can only choose what comes after the address: `https://api.example/users/${id}`.
+  function startsFixed(node) {
+    const first = pieces(node).find((p) => p.node || p.text);
+    return first?.node ? isFixed(first.node) : /^https?:\/\/[^/]+\/|^\/[^/]/.test(first?.text ?? '');
+  }
+
   // Splits joined text into fixed pieces { text } and changing pieces { node }.
   function pieces(node, depth = 0, out = []) {
     const n = unwrap(node);
@@ -421,5 +517,8 @@ export function createTaint(sourceCode, { side, path = '' }) {
     return false;
   }
 
-  return { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest };
+  // How a value is called in a report, with the place it was sent from when that is somewhere else.
+  const named = (t) => (t.via ? `${t.from} (sent ${t.via.file === path ? 'from' : `by ${t.via.file},`} line ${t.via.line})` : t.from);
+
+  return { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest, handover, named };
 }

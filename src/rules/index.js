@@ -7,16 +7,16 @@ import site from './site.js';
 export const RULES = { ...security, ...reliability, ...experience, ...upkeep, ...site };
 
 // OWASP Top 10:2025 category for each weakness type used above, from the lists in its official text.
-// Not on those lists, and placed with their closest relatives: 204, 250, 698, 943, 1188, 1284 and 1336.
+// Not on those lists, and placed with their closest relatives: 204, 250, 698, 943, 1188, 1284, 1321 and 1336.
 const OWASP = {
   'A01:2025 Broken Access Control': [22, 200, 201, 352, 538, 601, 639, 668, 698, 862, 918, 922],
   'A02:2025 Security Misconfiguration': [250, 489, 611, 942, 1004, 1188],
   'A03:2025 Software Supply Chain Failures': [1104, 1357, 1395],
-  'A04:2025 Cryptographic Failures': [319, 321, 328, 338, 347, 916],
+  'A04:2025 Cryptographic Failures': [319, 321, 327, 328, 338, 347, 916],
   'A05:2025 Injection': [20, 78, 79, 89, 94, 95, 98, 943, 1336],
   'A06:2025 Insecure Design': [256, 312, 362, 434, 472, 522, 598, 693, 1021, 1284],
   'A07:2025 Authentication Failures': [204, 295, 298, 306, 307, 346, 384, 521, 613, 798],
-  'A08:2025 Software or Data Integrity Failures': [345, 353, 502, 829, 915],
+  'A08:2025 Software or Data Integrity Failures': [345, 353, 502, 565, 829, 915, 1321],
   'A09:2025 Security Logging and Alerting Failures': [532],
   'A10:2025 Mishandling of Exceptional Conditions': [209],
 };

@@ -20,6 +20,7 @@ export function scriptsIn(file, { quick = false } = {}) {
     const attributes = m[1];
     if (!m[2].trim() || /\bsrc\s*=/i.test(attributes)) continue;
     const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attributes)?.[1] ?? '';
+    if (m[2].length > 1500 && m[2].length / m[2].split('\n').length > 350) continue; // A compressed library, pasted into the page.
     if (type && !/^(module|text\/javascript|application\/javascript|text\/babel|text\/jsx|text\/typescript)$/i.test(type)) continue;
     const start = m.index + m[0].indexOf('>') + 1;
     const line = file.lineAt(start);

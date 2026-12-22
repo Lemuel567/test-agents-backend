@@ -17,7 +17,7 @@ const BLOCKING = /^(readFileSync|writeFileSync|appendFileSync|execSync|execFileS
 const ERROR_NAME = /^(e|err|error|ex|exception)$/i;
 
 export function serverRules({ src, taint, hit, file, project, text }) {
-  const { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest } = taint;
+  const { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest, named } = taint;
   const usesMongo = project.hasPackage('mongoose', 'mongodb', 'monk', '@nestjs/mongoose', 'mongojs') || /require\(['"](mongoose|mongodb)|from ['"](mongoose|mongodb)/.test(text);
   const queryIsText = (project.majorVersion('express', file.path) ?? 4) >= 5;
   const cleansMongo = project.hasPackage('express-mongo-sanitize', 'mongo-sanitize');
@@ -62,7 +62,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       if (/[$:@]$/.test(before)) continue; // Numbered placeholders such as $1.
       const t = taintOf(p.node);
       if (t && !isChecked(p.node)) {
-        hit('sql-injection', node, 'likely', `${t.from} goes into the query`);
+        hit('sql-injection', node, 'likely', `${named(t)} goes into the query`);
         return;
       }
       const last = pathOf(p.node)?.at(-1) ?? calleeName(p.node) ?? '';
@@ -103,7 +103,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     const filter = objectOf(call.arguments[0]);
     if (!filter) {
       const t = taintOf(call.arguments[0]);
-      if (bad(t) && !isFunction(call.arguments[0])) hit('nosql-injection', call, 'likely', `${t.from} is used as the whole search`);
+      if (bad(t) && !isFunction(call.arguments[0])) hit('nosql-injection', call, 'likely', `${named(t)} is used as the whole search`);
       return;
     }
     const look = (object, depth = 0) => {
@@ -130,18 +130,18 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       return null;
     };
     const found = look(filter);
-    if (found) hit('nosql-injection', call, 'likely', `${found.t.from} goes into the search unchecked`);
+    if (found) hit('nosql-injection', call, 'likely', `${named(found.t)} goes into the search unchecked`);
   }
 
-  // req.body or req.query itself, not one of its fields.
+  // req.body or req.query itself, not one of its fields, even one that is called "body".
   function isWholeRequest(node) {
     const t = node ? taintOf(node) : null;
-    return t && /(^|\.)(body|query)$/.test(t.from) ? t.from : null;
+    return t && /^(?:\w+\.)?(?:req\.|request\.)?(?:body|query)$/.test(t.from) ? t.from : null;
   }
 
   function isWholeBody(node) {
     const t = taintOf(node);
-    return t && t.kind === 'body' && !t.clean.includes('mass') && /(^|\.)(body|json\(\)|parseBody\(\)|formData\(\))$/.test(t.from) ? t : null;
+    return t && t.kind === 'body' && !t.clean.includes('mass') && /^(?:\w+\.)?(?:req\.|request\.)?body$|\.(?:json|parseBody|formData)\(\)$/.test(t.from) ? t : null;
   }
 
   function checkMassAssignment(node, args, name) {
@@ -156,7 +156,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
         for (const c of candidates) {
           const t = isWholeBody(c);
           if (!t) continue;
-          hit('mass-assignment', node, project.hasPowerFields ? 'likely' : 'potential', `${t.from} is passed to ${name}() as a whole`);
+          hit('mass-assignment', node, project.hasPowerFields ? 'likely' : 'potential', `${named(t)} is passed to ${name}() as a whole`);
           return;
         }
       }
@@ -302,7 +302,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     if (!isFs && !sends) return;
     if (sends && getProp(call.arguments[1], 'root')) return;
     const t = taintOf(call.arguments[0]);
-    if (t && !t.clean.includes('path') && !isChecked(call.arguments[0], 'path')) hit('path-traversal', call, 'likely', `${t.from} is part of the file path`);
+    if (t && !t.clean.includes('path') && !isChecked(call.arguments[0], 'path')) hit('path-traversal', call, 'likely', `${named(t)} is part of the file path`);
   }
 
   function checkOutgoing(call, name) {
@@ -318,13 +318,15 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     const before = parts.slice(0, at);
     if (before.some((p) => p.node) || /^https?:\/\/[^/]+\/|^\//.test(before.map((p) => p.text).join(''))) return;
     const t = taintOf(parts[at].node);
-    if (!isChecked(parts[at].node, 'url')) hit('ssrf', call, 'likely', `${t.from} decides which address is opened`);
+    if (!t.clean.includes('url') && !isChecked(parts[at].node, 'url')) hit('ssrf', call, 'likely', `${named(t)} decides which address is opened`);
   }
 
   function checkRedirect(call, name) {
     const from = importOf(call.callee);
-    if (name !== 'redirect' || !(isResponse(receiverOf(call)) || /^ctx$/.test(lastName(receiverOf(call))) || from?.module === 'next/navigation' || lastName(receiverOf(call)) === 'NextResponse')) return;
-    let address = unwrap(call.arguments.find((a) => typeof unwrap(a)?.value !== 'number'));
+    const onAnswer = isResponse(receiverOf(call));
+    const isHeader = onAnswer && (name === 'location' || (/^(set|setHeader|header|append)$/.test(name) && /^location$/i.test(staticString(call.arguments[0]) ?? '')));
+    if (!isHeader && (name !== 'redirect' || !(onAnswer || /^ctx$/.test(lastName(receiverOf(call))) || from?.module === 'next/navigation' || lastName(receiverOf(call)) === 'NextResponse'))) return;
+    let address = isHeader ? unwrap(call.arguments.at(-1)) : unwrap(call.arguments.find((a) => typeof unwrap(a)?.value !== 'number'));
     if (address?.type === 'NewExpression' && address.callee.name === 'URL') address = address.arguments[0];
     if (!address) return;
     const parts = pieces(address);
@@ -333,8 +335,8 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     const before = parts.slice(0, at);
     if (before.some((p) => p.node) || /^https?:\/\/[^/]+\/|^\/[^/]/.test(before.map((p) => p.text).join(''))) return;
     const t = taintOf(parts[at].node);
-    if (t.kind === 'url' || t.kind === 'header' || isChecked(parts[at].node, 'redirect')) return;
-    hit('open-redirect', call, 'likely', `${t.from} decides where visitors are sent`);
+    if (t.kind === 'url' || t.kind === 'header' || t.clean.includes('url') || isChecked(parts[at].node, 'redirect')) return;
+    hit('open-redirect', call, 'likely', `${named(t)} decides where visitors are sent`);
   }
 
   function checkHtmlAnswer(call, name) {
@@ -349,7 +351,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       if (!t || t.kind === 'message' || isChecked(p.node)) continue;
       const alone = parts.length === 1;
       if (alone && (t.kind === 'body' || /(^|\.)(query|params|headers|cookies)$/.test(t.from))) continue;
-      hit('xss-from-input', call, 'likely', `${t.from} is written into the page`);
+      hit('xss-from-input', call, /^(cookie|header)$/.test(t.kind) ? 'potential' : 'likely', `${named(t)} is written into the page`); // Others cannot set someone's cookies or headers.
       return;
     }
   }
@@ -453,7 +455,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       if (key === 'rejectUnauthorized' && isFalse(node.value)) hit('tls-check-off', node, 'confirmed');
       if (key === '$regex') {
         const t = taintOf(node.value);
-        if (t && !isChecked(node.value)) hit('regex-from-input', node, 'likely', `${t.from} is used as the pattern`);
+        if (t && !isChecked(node.value)) hit('regex-from-input', node, 'likely', `${named(t)} is used as the pattern`);
       }
       if (key === '$where' && !isFixed(node.value) && !isFunction(unwrap(node.value))) {
         const inQuotes = pieces(node.value).some((p, i, all) => p.node && !isFixed(p.node) && /['"]\s*$/.test(all[i - 1]?.text ?? ''));
@@ -467,7 +469,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       const name = node.callee.name ?? propName(node.callee);
       if (name === 'RegExp') {
         const t = taintOf(node.arguments[0]);
-        if (t && !isChecked(node.arguments[0])) hit('regex-from-input', node, 'likely', `${t.from} is used as the pattern`);
+        if (t && !isChecked(node.arguments[0])) hit('regex-from-input', node, 'likely', `${named(t)} is used as the pattern`);
       } else if (name === 'SAXParser' || name === 'DOMParser') return;
       else if (/^[A-Z]/.test(name ?? '') && !/^(URL|URLSearchParams|FormData|Response|Request|NextResponse|Headers|Blob|Buffer|Error|\w*Error|Date|Set|Map|Promise|Array|Object|Function|String|Number)$/.test(name)) {
         checkMassAssignment(node, node.arguments.slice(0, 1), `new ${name}`);
@@ -488,20 +490,20 @@ export function serverRules({ src, taint, hit, file, project, text }) {
         const list = unwrap(node.arguments[1]);
         const all = usesShell && list?.type === 'ArrayExpression' ? [...parts, ...list.elements.map((e) => ({ node: e }))] : parts;
         const bad = all.find((p) => p.node && taintOf(p.node) && !isChecked(p.node));
-        if (bad) hit('command-injection', node, 'likely', `${taintOf(bad.node).from} goes into the command`);
+        if (bad) hit('command-injection', node, 'likely', `${named(taintOf(bad.node))} goes into the command`);
         else if (usesShell && all.some((p) => p.node && !isFixed(p.node))) hit('command-string-building', node, 'potential', `${shorten(src.getText(all.find((p) => p.node && !isFixed(p.node)).node), 40)} is joined into the command`);
       }
       if (module === 'vm' && /^(runInNewContext|runInThisContext|runInContext|Script|compileFunction)$/.test(name) && !isFixed(node.arguments[0])) {
         const t = taintOf(node.arguments[0]);
-        hit(t ? 'code-from-input' : 'code-from-text', node, t ? 'likely' : 'potential', t ? `${t.from} is run as code` : undefined);
+        hit(t ? 'code-from-input' : 'code-from-text', node, t ? 'likely' : 'potential', t ? `${named(t)} is run as code` : undefined);
       }
       if ((module === 'ejs' && /^(render|compile)$/.test(name)) || (/^(pug|jade|handlebars|nunjucks|dot|lodash|underscore|velocityjs)$/.test(module ?? '') && /^(render|compile|renderString|template)$/.test(name))) {
         const t = taintOf(node.arguments[0]);
-        if (t) hit('template-injection', node, 'likely', `${t.from} becomes part of the template`);
+        if (t) hit('template-injection', node, 'likely', `${named(t)} becomes part of the template`);
       }
       if (module === 'mathjs' && /^(eval|evaluate)$/.test(name)) {
         const t = taintOf(node.arguments[0]);
-        if (t) hit('code-from-input', node, 'potential', `mathjs works out what ${t.from} says. Old versions could be made to run any code, so keep it up to date`);
+        if (t) hit('code-from-input', node, 'potential', `mathjs works out what ${named(t)} says. Old versions could be made to run any code, so keep it up to date`);
       }
       if (name === 'render' && isResponse(on)) {
         const values = unwrap(node.arguments[1]);
@@ -518,7 +520,10 @@ export function serverRules({ src, taint, hit, file, project, text }) {
           if (missing.length && !/fileFilter|mimetype/.test(text.replace(src.getText(node), ''))) hit('upload-unrestricted', node, 'likely', `There is no ${missing.join(' and no ')}`);
         }
       }
-      if (module === 'express-fileupload' && !getProp(objectOf(node.arguments[0]), 'limits')) hit('upload-unrestricted', node, 'likely', 'There is no size limit (limits)');
+      if (module === 'express-fileupload' && !getProp(objectOf(node.arguments[0]), 'limits')) {
+        const checksSize = /\.size\s*[<>]|[<>]=?\s*\w+(?:\.\w+)*\.size\b/.test(project.codeText);
+        hit('upload-unrestricted', node, checksSize ? 'potential' : 'likely', checksSize ? 'There is no size limit (limits). The code looks at the size only after the whole file has arrived' : 'There is no size limit (limits)');
+      }
 
       checkMongo(node, name);
       checkPasswordQuery(node, name);

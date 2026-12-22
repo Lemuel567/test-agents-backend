@@ -70,13 +70,18 @@ export function assetKind(path) {
 
 export function isTestPath(path) {
   return /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright|__mocks__|mocks?|__fixtures__|fixtures|testdata|testing|test-utils|\.storybook)\//i.test(path)
-    || /(^|\/)(test_[^/]+\.py|conftest\.py)$/i.test(path)
+    || /(^|\/)(test_[^/]+|tests?|conftest)\.py$/i.test(path)
     || /[._-](test|spec|cy|e2e|stories|mock)\.[a-z]+$/i.test(path)
     || /(Test|Tests|Spec|IT)\.(java|kt|cs|php|scala|swift)$/.test(path);
 }
 
 export function isExamplePath(path) {
   return /(^|\/)(examples?|samples?|demos?|docs?|documentation|templates?-?examples?)\//i.test(path);
+}
+
+// Sample records that fill an empty database.
+export function isSampleData(path) {
+  return /(^|\/)_?(seed(er)?s?|fixtures?|dummy|mock|sample)([-_.][^/]*)?(\/|\.\w+$)|(^|\/)_data\//i.test(path);
 }
 
 export const LOCK_FILES = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|composer\.lock|poetry\.lock|pipfile\.lock|uv\.lock|pdm\.lock|gemfile\.lock|cargo\.lock|go\.sum|packages\.lock\.json|pubspec\.lock|podfile\.lock|gradle\.lockfile|mix\.lock|flake\.lock|deno\.lock)$/i;
