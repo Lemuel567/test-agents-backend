@@ -132,7 +132,7 @@ const TWO_FILES = [
     'user.go': 'package main\n\ntype User struct {\n\tID int `json:"id"`\n\tEmail string `json:"email"`\n\tRole string `json:"HIDDEN"`\n}\n',
     'main.go': 'package main\n\nfunc add(w http.ResponseWriter, r *http.Request) {\n\tvar user User\n\tif err := json.NewDecoder(r.Body).Decode(&user); err != nil {\n\t\treturn\n\t}\n\tif err := db.Create(&user).Error; err != nil {\n\t\treturn\n\t}\n}\n\nfunc main() {\n\thttp.HandleFunc("POST /users", add)\n\thttp.ListenAndServe(":8080", nil)\n}\n',
   }, '-', 'role'],
-  ['hardcoded-secret', 'Go', { 'main.go': 'package main\n\nHIDDEN\n\nfunc main() {}\n' }, 'var jwtSecret = os.Getenv("JWT_SECRET")', 'const jwtSecret = "corner-shop-signing-word"'],
+  ['hardcoded-secret', 'Go', { 'main.go': 'package main\n\nHIDDEN\n\nfunc main() {}\n' }, 'var jwtSecret = os.Getenv("JWT_SECRET")', 'const jwtSecret = "corner-shop-secret"'],
   ['predictable-token', 'Java', { 'src/main/java/shop/Reset.java': 'class Reset {\n  String make() {\n    String resetToken = HIDDEN;\n    return resetToken;\n  }\n}\n' }, 'Base64.getUrlEncoder().encodeToString(bytesFrom(new SecureRandom()))', 'String.valueOf(new Random().nextInt(999999))'],
 ];
 for (const [rule, lang, files, hidden, open = ''] of TWO_FILES) {
