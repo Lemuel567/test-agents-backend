@@ -60,6 +60,8 @@ async function main() {
     const where = place.file ? `${place.file}${place.line ? `:${place.line}` : ''}` : place.url ?? '';
     console.log(`${f.id}  ${f.severity.toUpperCase().padEnd(8)}  ${f.title}\n              ${[where, f.total > 1 && `and ${f.total - 1} more`, f.certainty !== 'confirmed' && f.certainty].filter(Boolean).join(', ')}`);
   }
+  if (report.together.length) console.log(`\nThese flaws make each other worse:\n${report.together.map((c) => `  ${c.title} (${c.findings.map((key) => report.findings.find((f) => f.key === key).id).join(' and ')})`).join('\n')}`);
+  if (report.tryouts.length) console.log(`\nThings to try yourself, because no tool can:\n${report.tryouts.map((t) => `  ${t.title}`).join('\n')}`);
   for (const n of report.notes) console.log(`\nNote: ${n}`);
   if (values.out) await writeFile(values.out, toMarkdown(report));
   if (values.json) await writeFile(values.json, JSON.stringify(report, null, 2));

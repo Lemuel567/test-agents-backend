@@ -113,7 +113,7 @@ export function scanRoutes({ config, db, queue }) {
     db.setHidden(req.params.id, key, hidden);
     const { findings, ...rest } = judge(report, db.hidden(req.params.id));
     db.setSummary(req.params.id, summaryOf({ ...rest, findings }));
-    res.json({ fields: rest.fields, counts: rest.counts, verdict: rest.verdict, hidden: rest.hidden });
+    res.json({ fields: rest.fields, counts: rest.counts, verdict: rest.verdict, together: rest.together, hidden: rest.hidden });
   });
 
   router.delete('/:id', (req, res) => {

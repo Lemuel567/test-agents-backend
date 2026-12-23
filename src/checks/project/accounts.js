@@ -1,5 +1,6 @@
 // Links to set a new password, and signing in through another company. In every language.
 import { sideOf } from '../js/side.js';
+import { withoutComments } from '../text/others.js';
 
 const CODE = /^(javascript|typescript|python|php|java|kotlin|csharp|go|ruby)$/;
 const RESET = /reset|forgot|recover/i;
@@ -35,7 +36,7 @@ export default {
 
 // `http://${req.headers.host}/reset/${token}`
 function checkLinks(file, report) {
-  const text = file.text;
+  const text = withoutComments(file.text, file.lang);
   if (!RESET.test(text)) return;
   if (!HOST.test(text)) {
     // Flask makes the address from the request too, when url_for() has to give a whole address.

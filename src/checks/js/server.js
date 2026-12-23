@@ -302,7 +302,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     if (!isFs && !sends) return;
     if (sends && getProp(call.arguments[1], 'root')) return;
     const t = taintOf(call.arguments[0]);
-    if (t && !t.clean.includes('path') && !isChecked(call.arguments[0], 'path')) hit('path-traversal', call, 'likely', `${named(t)} is part of the file path`);
+    if (t && !t.clean.includes('path') && !isChecked(call.arguments[0], 'path')) hit('path-traversal', call, t.by ? 'potential' : 'likely', `${named(t)} is part of the file path`);
   }
 
   function checkOutgoing(call, name) {
@@ -318,7 +318,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     const before = parts.slice(0, at);
     if (before.some((p) => p.node) || /^https?:\/\/[^/]+\/|^\//.test(before.map((p) => p.text).join(''))) return;
     const t = taintOf(parts[at].node);
-    if (!t.clean.includes('url') && !isChecked(parts[at].node, 'url')) hit('ssrf', call, 'likely', `${named(t)} decides which address is opened`);
+    if (!t.clean.includes('url') && !isChecked(parts[at].node, 'url')) hit('ssrf', call, t.by ? 'potential' : 'likely', `${named(t)} decides which address is opened`);
   }
 
   function checkRedirect(call, name) {
@@ -483,6 +483,10 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       const module = from?.module;
       const on = receiverOf(node);
 
+      if (on && /^(query|execute|raw|unsafe|exec|all|prepare|\$(?:query|execute)RawUnsafe)$/.test(name) && /db|pool|client|conn|sql|prisma|knex|sequelize|database/i.test(lastName(on))) {
+        const t = /^(Identifier|MemberExpression)$/.test(unwrap(node.arguments[0])?.type) ? taintOf(node.arguments[0]) : null;
+        if (t?.by) hit('ai-answer-run', node, 'potential', `${named(t)} is run as a database query. Give it an account that can only read`);
+      }
       if (module === 'child_process' || module === 'shelljs' || module === 'execa') {
         const shell = /^(exec|execSync|command|execaCommand|execCommand)$/.test(name) || isTrue(getProp(node.arguments.at(-1), 'shell')?.value) || pathOf(node.callee)?.at(-1) === 'execAsync';
         const usesShell = shell || (from.name === 'exec' && module === 'child_process');
@@ -490,12 +494,14 @@ export function serverRules({ src, taint, hit, file, project, text }) {
         const list = unwrap(node.arguments[1]);
         const all = usesShell && list?.type === 'ArrayExpression' ? [...parts, ...list.elements.map((e) => ({ node: e }))] : parts;
         const bad = all.find((p) => p.node && taintOf(p.node) && !isChecked(p.node));
-        if (bad) hit('command-injection', node, 'likely', `${named(taintOf(bad.node))} goes into the command`);
+        const input = bad ? taintOf(bad.node) : null;
+        if (input?.by && all.length === 1) hit('ai-can-run-code', node, 'likely', `${named(input)} is run as a command`);
+        else if (input) hit('command-injection', node, 'likely', `${named(input)} goes into the command`);
         else if (usesShell && all.some((p) => p.node && !isFixed(p.node))) hit('command-string-building', node, 'potential', `${shorten(src.getText(all.find((p) => p.node && !isFixed(p.node)).node), 40)} is joined into the command`);
       }
       if (module === 'vm' && /^(runInNewContext|runInThisContext|runInContext|Script|compileFunction)$/.test(name) && !isFixed(node.arguments[0])) {
         const t = taintOf(node.arguments[0]);
-        hit(t ? 'code-from-input' : 'code-from-text', node, t ? 'likely' : 'potential', t ? `${named(t)} is run as code` : undefined);
+        hit(t?.by ? 'ai-can-run-code' : t ? 'code-from-input' : 'code-from-text', node, t ? 'likely' : 'potential', t ? `${named(t)} is run as code` : undefined);
       }
       if ((module === 'ejs' && /^(render|compile)$/.test(name)) || (/^(pug|jade|handlebars|nunjucks|dot|lodash|underscore|velocityjs)$/.test(module ?? '') && /^(render|compile|renderString|template)$/.test(name))) {
         const t = taintOf(node.arguments[0]);

@@ -15,6 +15,7 @@ const PASS_THROUGH = /^(decodeURIComponent|decodeURI|unescape|atob|String|entrie
 // Something that compares a request with a schema before the code behind it runs.
 export const SCHEMA = /valid|schema|celebrate|\bjoi\b|\bzod\b|\byup\b|\bajv\b|\b(?:check|body|param|query)\(\s*['"[]/i;
 const SCHEMA_CALL = /\b[\w.]*(?:valid|schema)\w*(?:\.\w+)?\(\s*(?:\w+,\s*)?(?:req|request|ctx\.request)\.(?:body|query|params)\b|\.(?:parse|safeParse|parseAsync|safeParseAsync)\(\s*(?:req|request)\.(?:body|query|params)\b|validationResult\(/i;
+const AI_TOOLS = /['"](?:ai|genkit|fastmcp|llamaindex|langchain|@ai-sdk|@openai\/agents|@modelcontextprotocol|@langchain|@anthropic-ai|@mastra|@llamaindex)(?:[/-][\w./-]+)?['"]/;
 const WRAPS = /async|catch|wrap|try|handler/i;
 const LISTS = /^(map|forEach|filter|flatMap|find|findIndex|some|every|sort)$/;
 
@@ -186,6 +187,23 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
     return isArguments && (isParent || (second.name === 'args' && first.type === 'ObjectPattern')) && !isHandedOver && fn.parent?.type !== 'NewExpression';
   }
 
+  // What an AI model fills in when it uses a tool of the app: tool({ execute: async ({ city }) => … }), server.tool('weather', shape, async ({ city }) => …).
+  const hasTools = side !== 'browser' && AI_TOOLS.test(sourceCode.text);
+  function toolOf(fn) {
+    if (!hasTools || !isFunction(fn)) return null;
+    const p = fn.parent;
+    const call = p?.type === 'Property' && /^(execute|func|handler|invoke|run|function|callback)$/.test(keyName(p) ?? '') ? p.parent.parent : p?.type === 'CallExpression' && p.arguments.includes(fn) ? p : null;
+    const name = call?.type === 'NewExpression' ? call.callee.name : call?.type === 'CallExpression' ? calleeName(call) : null;
+    return /^(?:(?:dynamic|create|define|function|register|add|beta|betaZod)?tool|dynamicStructuredTool|structuredTool)$/i.test(name ?? '') ? call : null;
+  }
+  // z.number() and z.enum([…]) leave the model no room for text of its own.
+  const isLimited = (call, key) => new RegExp(`\\b${key}\\s*:\\s*z\\s*\\.\\s*(?:coerce\\s*\\.\\s*)?(?:number|int|boolean|enum|literal|date|nativeEnum|uuid)\\b`).test(sourceCode.getText(call));
+
+  function toolInput(node) {
+    const def = node?.type === 'Identifier' ? findVariable(node)?.defs[0] : null;
+    return def?.type === 'Parameter' && paramOf(def) === 0 ? toolOf(def.node) : null;
+  }
+
   function isAnswerArguments(node) {
     const def = node?.type === 'Identifier' ? findVariable(node)?.defs[0] : null;
     return def?.type === 'Parameter' && paramOf(def) === 1 && isResolver(def.node);
@@ -207,6 +225,11 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
     if (index === 1 && isResolver(fn)) {
       const key = pattern.type === 'ObjectPattern' ? keyName(pattern.properties.find((p) => p.type === 'Property' && p.range[0] <= id.range[0] && p.range[1] >= id.range[1])) : null;
       return graphql.numbers.has(key) ? null : make('query', key ? `args.${key}` : id.name, 'nosql mass');
+    }
+    const tool = index === 0 ? toolOf(fn) : null;
+    if (tool) {
+      const key = pattern.type === 'ObjectPattern' ? keyName(pattern.properties.find((p) => p.type === 'Property' && p.range[0] <= id.range[0] && p.range[1] >= id.range[1])) : null;
+      return key && isLimited(tool, key) ? null : { ...make('tool', key ?? id.name, 'nosql mass'), by: 'the AI model' };
     }
     if (pattern.type === 'ObjectPattern') {
       const prop = pattern.properties.find((p) => p.type === 'Property' && p.range[0] <= id.range[0] && p.range[1] >= id.range[1]);
@@ -394,6 +417,8 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
         if (name === 'length' || name === 'size') return null;
         const object = unwrap(n.object);
         if (graphql?.numbers.has(name) && isAnswerArguments(object)) return null;
+        const tool = hasTools && name ? toolInput(object) : null;
+        if (tool && isLimited(tool, name)) return null;
         const part = name ? partOf(object, name) : undefined;
         if (part !== undefined) return part;
         const t = taintOf(object);
@@ -555,7 +580,7 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
   }
 
   // How a value is called in a report, with the place it was sent from when that is somewhere else.
-  const named = (t) => (t.via ? `${t.from} (sent ${t.via.file === path ? 'from' : `by ${t.via.file},`} line ${t.via.line})` : t.from);
+  const named = (t) => `${t.from}${t.by ? ` from ${t.by}` : ''}${t.via ? ` (sent ${t.via.file === path ? 'from' : `by ${t.via.file},`} line ${t.via.line})` : ''}`;
 
   return { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest, handover, named };
 }

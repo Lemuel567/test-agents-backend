@@ -32,7 +32,7 @@ export function readConfig(env = process.env, flags = process.argv.slice(2)) {
     frontendDir: existsSync(path.join(frontend, 'index.html')) ? frontend : null,
     allowLocalSites: env.ALLOW_LOCAL_SITES === '1' || flags.includes('--allow-local-sites'),
     signUpOpen: env.CLOSE_SIGN_UP !== '1',
-    signUpsPerHour: 10, // From one connection.
+    signUpsPerHour: 30, // From one connection. A class or an office often shares one.
     maxRunning: wholeNumber(env, 'MAX_RUNNING', 2, 1, 16),
     maxUpload: 100 * MB,
     maxMinutes: 6,

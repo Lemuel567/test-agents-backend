@@ -9,7 +9,7 @@ const CODE_NAME = /token|secret|password|passwd|\botp\b|otp$|^otp|\bpin\b|pin_?c
 const FALLBACK_NAME = /SECRET|JWT|TOKEN|PASSWORD|PRIVATE|API_?KEY|SESSION|COOKIE|ENCRYPT/i;
 
 export function commonRules({ src, taint, hit, side, file, text }) {
-  const { importOf, findVariable, isFixed, taintOf } = taint;
+  const { importOf, findVariable, isFixed, taintOf, named } = taint;
   const last = (node) => pathOf(node)?.at(-1) ?? '';
   const isDevFile = /(^|\/)(vite|webpack|rollup|jest|vitest|cypress|playwright|babel|eslint|next|nuxt|tailwind|postcss|craco|gulpfile|gruntfile|setupProxy|knexfile|drizzle)[\w.-]*\.\w+$|\.config\.\w+$|(^|\/)(scripts?|seeds?|seeders?|migrations?)\//i.test(file.path);
 
@@ -155,7 +155,7 @@ export function commonRules({ src, taint, hit, side, file, text }) {
   function checkEval(node, code) {
     if (!code || staticString(code) !== null) return;
     const t = taintOf(code);
-    if (t) hit('code-from-input', node, 'likely', `${t.from} is run as code`);
+    if (t) hit(t.by ? 'ai-can-run-code' : 'code-from-input', node, 'likely', `${named(t)} is run as code`);
     else if (!isFixed(code)) hit('code-from-text', node, 'likely', `${shorten(src.getText(code), 40)} is run as code`);
   }
 

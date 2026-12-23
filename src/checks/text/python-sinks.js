@@ -41,13 +41,18 @@ export function checkSinks(l, taintOf, isChecked, env) {
     if (!shell) continue;
     const first = at(c);
     const from = taintOf(first);
-    if (from && !isChecked(from)) hit('command-injection', line, 'likely', `${label(from)} goes into the command`);
+    if (from?.by && /^\s*\w+\s*$/.test(first)) hit('ai-can-run-code', line, 'likely', `${label(from)} is run as a command`);
+    else if (from && !isChecked(from)) hit('command-injection', line, 'likely', `${label(from)} goes into the command`);
     else if (!from && changes(first) && !constants.has(first.trim())) hit('command-string-building', line, 'potential', `${brief(c.args[0] ?? '')} is run as a command`);
+  }
+  for (const c of callsIn(code, /\.(execute|executescript|raw)$/)) {
+    const from = /^\s*\w+\s*$/.test(at(c)) ? taintOf(at(c)) : null;
+    if (from?.by) hit('ai-answer-run', line, 'potential', `${label(from)} is run as a database query. Give it an account that can only read`);
   }
   for (const c of callsIn(code, /^(eval|exec)$/)) {
     const first = at(c);
     const from = taintOf(first) ?? (/\binput\(/.test(first) ? { from: 'input()' } : null);
-    if (from) hit('code-from-input', line, 'likely', `${label(from)} is run as code`);
+    if (from) hit(from.by ? 'ai-can-run-code' : 'code-from-input', line, 'likely', `${label(from)} is run as code`);
     else if (changes(first)) hit('code-from-text', line, /\.read(_text)?\(|\bopen\(/.test(first) ? 'potential' : 'likely', `${brief(c.args[0] ?? '')} is run as code`);
   }
   for (const c of callsIn(code, /^(c?[Pp]ickle\.loads?|dill\.loads?|marshal\.loads?|jsonpickle\.decode|shelve\.open)$/)) hit('unsafe-deserialization', line, taintOf(at(c)) ? 'likely' : 'potential', `${c.name}() can run code hidden in the data`);
@@ -59,13 +64,13 @@ export function checkSinks(l, taintOf, isChecked, env) {
   const pathChecked = /secure_filename|basename|safe_join|realpath|commonpath|abspath|is_relative_to|\.\.["'/]/.test(around);
   for (const c of callsIn(code, /^(open|send_file|FileResponse|os\.(remove|unlink|listdir|rename)|shutil\.\w+|io\.open|FileSystemStorage)$/)) {
     const from = taintOf(at(c));
-    if (from && !pathChecked && !isChecked(from)) hit('path-traversal', line, 'likely', `${label(from)} is part of the file path`);
+    if (from && !pathChecked && !isChecked(from)) hit('path-traversal', line, from.by ? 'potential' : 'likely', `${label(from)} is part of the file path`);
   }
   for (const c of callsIn(code, /^(requests|httpx|aiohttp|session|client)\.(get|post|put|patch|delete|head|request)$|^(urllib\.request\.)?urlopen$/)) {
     const index = /\.request$/.test(c.name) && !/urllib/.test(c.name) ? 1 : 0;
     const from = taintOf(at(c, index));
     const written = c.args[index] ?? '';
-    if (from && !/^[rbuf]*["']https?:\/\/[^/{"'%]+(?:["']\s*[rbuf]*["'])?\//i.test(written) && !/^[A-Z_]+\s*\+|^f["']\{[A-Z_.a-z]+\}\//.test(written) && !/urlparse|allowed|whitelist|startswith/i.test(around)) hit('ssrf', line, 'likely', `${label(from)} decides which address is opened`);
+    if (from && !/^[rbuf]*["']https?:\/\/[^/{"'%]+(?:["']\s*[rbuf]*["'])?\//i.test(written) && !/^[A-Z_]+\s*\+|^f["']\{[A-Z_.a-z]+\}\//.test(written) && !/urlparse|allowed|whitelist|startswith/i.test(around)) hit('ssrf', line, from.by ? 'potential' : 'likely', `${label(from)} decides which address is opened`);
   }
   for (const c of callsIn(code, /^(redirect|HttpResponseRedirect|RedirectResponse|flask\.redirect)$/)) {
     const from = taintOf(at(c));

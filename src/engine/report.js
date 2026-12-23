@@ -3,6 +3,8 @@ import { FIELDS } from './fields.js';
 import { cvssScore } from './cvss.js';
 import { maskConfigLine, maskSecrets } from './mask.js';
 import { owaspFor, RULES } from '../rules/index.js';
+import { combine } from './together.js';
+import { tryoutsFor } from './tryouts.js';
 
 export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 const CERTAINTIES = ['confirmed', 'likely', 'potential'];
@@ -93,7 +95,7 @@ export function judge(report, hidden = []) {
     const own = findings.filter((f) => f.field === field.id);
     return { ...field, score: field.isScored ? scoreOf(own) : null, counts: countBySeverity(own), total: own.length };
   });
-  return { ...report, fields, counts: countBySeverity(findings), verdict: verdictOf(findings, fields), hidden };
+  return { ...report, fields, counts: countBySeverity(findings), verdict: verdictOf(findings, fields), together: combine(findings), hidden };
 }
 
 // What is different from an earlier report about the same app.
@@ -139,6 +141,7 @@ export function buildReport({ name, project = null, site = null, hits, runs, not
     },
     fields, findings,
     endpoints: (project?.endpoints ?? []).slice(0, 400), endpointsTotal: project?.endpoints?.length ?? 0,
+    tryouts: tryoutsFor(project, site),
     coverage: runs.map(({ id, surface, fields: f, status, why }) => ({ id, surface, fields: f, status, why })),
     notes: [...new Set(notes)], startedAt: startedAt ?? null, finishedAt: new Date().toISOString(),
     comparison: compareReports(previous, findings, runs),

@@ -119,13 +119,13 @@ export function traceInput({ files, resolve }) {
             if (!given.has(target.fn)) given.set(target.fn, new Map());
             const known = given.get(target.fn);
             if (known.has(name)) return;
-            known.set(name, { from: s.input.from, via: s.input.via ?? { file: info.path, line: l.line } });
+            known.set(name, { from: s.input.from, by: s.input.by, via: s.input.via ?? { file: info.path, line: l.line } });
             next.set(target.fn, target.info);
           });
         }
         const back = /^\s*return\s+([\s\S]+)$/.exec(l.bare);
         const input = back && taintOf(back[1]);
-        if (input && !isChecked(input) && !answer?.input) answer = input.isGiven ? { passes: true } : { input: { from: input.from, via: input.via ?? { file: info.path, line: l.line } } };
+        if (input && !isChecked(input) && !answer?.input) answer = input.isGiven ? { passes: true } : { input: { from: input.from, by: input.by, via: input.via ?? { file: info.path, line: l.line } } };
       }, answerOf(info, fn));
       if (answer && !answers.has(fn)) {
         answers.set(fn, answer);

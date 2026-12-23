@@ -76,7 +76,25 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 
 **Languages.** JavaScript, TypeScript, Python and PHP get the deepest checks: what a visitor sends is followed through functions and files to the place where it does harm. HTML, CSS, Vue, Svelte and the common template languages are read too. Java, Kotlin, C#, Go, Ruby, Dart and Swift are searched for well-known risky patterns. The packages of all of these are looked up.
 
+**Kinds of apps.** Besides websites and servers, it knows these:
+
+- **Phone apps** for Android and iPhone, also made with Flutter or React Native: logins kept on the phone, open parts, missing permissions, and what the app stores ask for
+- **AI features:** who can read the key, what a visitor can make the model do, and who pays for endless questions
+- **APIs,** including GraphQL: every address, and whether it asks for a login
+- **Servers and cloud accounts:** Docker, Kubernetes, Terraform, CloudFormation, nginx, Apache and GitHub Actions
+
 **How sure it is.** Every finding says so: *Confirmed*, *Likely* or *Check by hand*. Mark one as "Not a problem" and it stays out of the score, also in later reports of the same app.
+
+## What is in a report
+
+- **A score for each field,** and one for the whole app
+- **Flaws that make each other worse.** Endless tries at a login are bad. Together with short passwords they are much worse.
+- **Every flaw,** with the lines of code, a fix, and a button that copies it as a task for a developer or an AI coding helper
+- **Things to try yourself.** Some flaws only show up when a person uses the app, such as paying less than an order costs. The report lists tests that fit the app, with the steps and what should happen.
+- **What changed** since the last check of the same app
+- **What was checked and what was not,** and why
+
+It can be printed, saved as a PDF or downloaded as text.
 
 ## What it does with an app
 
@@ -88,9 +106,9 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 
 No tool finds every flaw. A good score means that nothing was found in what could be checked.
 
-- It cannot know your business rules, such as who is allowed to see what. It does point out addresses without a login check, records without an owner check and prices that come from the browser.
+- It cannot know your business rules, such as who is allowed to see what. It does point out addresses without a login check, records without an owner check and prices that come from the browser. The rest is in the list of things to try yourself.
 - It reads the current files, not the history of the project.
-- It does not try out attacks, and it does not test how an app copes with many visitors.
+- It does not try out attacks, it does not start phone apps, and it does not test how an app copes with many visitors.
 - For an app that handles money, health or other sensitive data, also have a person test it.
 
 ## Browser checks

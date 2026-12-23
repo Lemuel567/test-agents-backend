@@ -74,6 +74,12 @@ export function toMarkdown(report) {
   for (const f of fields) out.push(`| ${cell(f.name)} | ${f.score === null ? 'Not checked' : `${f.score}${f.status === 'partial' ? ' (partly checked)' : ''}`} | ${Object.values(f.counts).join(' | ')} |`);
   out.push('');
 
+  if (report.together.length) {
+    out.push('## Flaws that make each other worse', '', 'Each of these flaws is bad on its own. Together they are worse. Fixing one of them already breaks the chain.', '');
+    for (const c of report.together) out.push(`- **${text(c.title)}.** ${text(c.why)} Found here: ${c.findings.map((key) => findings.find((f) => f.key === key)).map((f) => `${text(f.title)} (${f.id})`).join(' and ')}.`);
+    out.push('');
+  }
+
   out.push('## Findings', '');
   if (!findings.length) out.push('Nothing was found in what could be checked. That does not prove there are no flaws.', '');
   for (const f of findings) out.push(finding(f, Boolean(app.site)), '');
@@ -99,6 +105,17 @@ export function toMarkdown(report) {
     for (const f of app.leftOut.files) out.push(`- ${code(f.path)}: ${text(f.reason)}`);
     if (app.leftOut.moreFiles) out.push(`- and ${plural(app.leftOut.moreFiles, 'more file')}`);
     out.push('');
+  }
+
+  if (report.tryouts?.length) {
+    out.push('## Try these yourself', '', 'Some flaws only show up when a person uses the app. These tests fit your app. Use a copy with made-up accounts, not the one your customers use.', '');
+    let part = null;
+    for (const t of report.tryouts) {
+      if (t.part !== part) out.push(`### ${text(t.part)}`, '');
+      part = t.part;
+      out.push(`**${text(t.title)}**`, '', ...t.steps.map((s, i) => `${i + 1}. ${text(s)}`), '', `This should happen: ${text(t.good)}`, '');
+      if (t.places.length) out.push(`Addresses: ${t.places.map((p) => code(p.address)).join(', ')}`, '');
+    }
   }
 
   out.push('## Not tested', '', 'No tool can find every flaw. These need a person:', '');

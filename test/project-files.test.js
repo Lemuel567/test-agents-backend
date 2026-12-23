@@ -50,6 +50,15 @@ test('very private details that are stored as plain text', async () => {
   assert.deepEqual(await list(privateData, { 'dao.js': 'exports.save = (users, ssn, iban) => {\n  const user = {};\n  /* user.ssn = encrypt(ssn); */\n  user.ssn = ssn;\n  user.iban = iban;\n  return users.updateOne({}, { $set: user });\n};\n' }), ['sensitive-data-plain dao.js:4 likely', 'sensitive-data-plain dao.js:5 potential']);
 });
 
+test('databases and lists of people between the code', async () => {
+  const people = (n, at) => Array.from({ length: n }, (_, i) => `INSERT INTO users VALUES (${i}, 'person${i}@${at}');`).join('\n');
+  const copies = async (files, options) => (await runCheck(privateData, makeProject(files, options))).filter((h) => h.rule === 'database-copy-included').map((h) => `${h.file} ${h.certainty}`);
+  assert.deepEqual(await copies({ 'dump.sql': people(6, 'gmail.com'), 'app.js': 'start();\n' }), ['dump.sql likely']);
+  assert.deepEqual(await copies({ 'db/seeds/users.sql': people(6, 'gmail.com') }), ['db/seeds/users.sql potential']);
+  assert.deepEqual(await copies({ 'dump.sql': people(60, 'example.com'), 'package.json': JSON.stringify({ contributors: people(9, 'gmail.com') }) }, { pkg: null }), []);
+  assert.deepEqual(await copies({ 'app.js': 'start();\n' }, { assets: [{ path: 'data/shop.sqlite3', size: 90000, kind: 'binary' }, { path: 'tests/shop.db', size: 90000, kind: 'binary' }, { path: 'logo.pdf', size: 90000, kind: 'binary' }] }), ['data/shop.sqlite3 potential']);
+});
+
 test('secrets with a public name, database addresses and settings files', async () => {
   assert.deepEqual(await list(secrets, { '.env.example': 'VITE_STRIPE_SECRET_KEY=your-key\nVITE_API_URL=http://localhost\nNEXT_PUBLIC_SUPABASE_ANON_KEY=your-key\n' }), ['secret-in-public-setting .env.example:1 likely']);
   assert.deepEqual(await list(secrets, { 'db.js': `connect('mongodb+srv://shop:${random}@cluster0.abc.mongodb.net/x');\nconnect('postgres://postgres:postgres@localhost:5432/x');\n` }), ['database-password-in-url db.js:1 confirmed']);

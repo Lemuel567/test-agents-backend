@@ -62,7 +62,8 @@ export function callsIn(text, nameTest) {
 
 // The text of an input for a report, with the place it was sent from when that is somewhere else.
 export function named(input, path) {
-  const { from, via } = input;
+  const { via, by } = input;
+  const from = by ? `${input.from} from ${by}` : input.from;
   if (!via) return from;
   return `${from} (sent ${via.file === path ? 'from' : `by ${via.file},`} line ${via.line})`;
 }

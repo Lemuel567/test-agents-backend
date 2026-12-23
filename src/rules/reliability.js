@@ -229,6 +229,12 @@ export default {
     why: 'Card, bank and identity numbers can be read by anyone who gets a copy of the database or a backup.',
     fix: 'Avoid storing them: a payment service can keep card details for you. Otherwise encrypt the field, and keep the key outside the database.',
   },
+  'database-copy-included': {
+    field: 'privacy', severity: 'medium', cwe: 'CWE-538',
+    title: 'Stored data of people may be part of the project',
+    why: 'Everyone who gets the code gets this data too. Deleting the file later is not enough, because the history of a project keeps it.',
+    fix: 'Take the file out of the project and add its name to .gitignore. Use made-up data for trying things out. If it held data of real people and others could see it, find out whether your privacy law asks you to report that.',
+  },
   'whole-user-sent': {
     field: 'privacy', severity: 'medium', cwe: 'CWE-201',
     title: 'Whole user records are sent to the browser',

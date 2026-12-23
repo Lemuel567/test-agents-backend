@@ -12,7 +12,7 @@ const ADDRESS = /\b(?:api\.openai\.com|api\.anthropic\.com|generativelanguage\.g
 const ASKS = /\.(?:chat\.completions|completions|responses|messages)\.(?:create|stream|parse)\s*\(|\b(?:generate|stream)(?:Text|Object)\s*\(|\.generateContent(?:Stream)?\s*\(|\.generate_content\s*\(|\bChatCompletion\.create\s*\(|\b\w*(?:chain|llm|agent)\w*\.(?:a?invoke|run|predict|call)\s*\(/i;
 
 const usesAi = (f) => !f.isTest && (SCRIPT.test(f.lang) || PHONE.test(f.lang) || f.lang === 'python') && (LIBRARY.test(f.text) || ADDRESS.test(f.text));
-const commentFree = (f) => (f.lang === 'python' ? f.text.replace(/(^|\s)#.*$/gm, (m) => ' '.repeat(m.length)).replace(/^ +$/gm, (m) => m) : withoutComments(f.text, f.lang));
+const commentFree = (f) => withoutComments(f.text, f.lang);
 
 export default {
   id: 'ai',
@@ -27,13 +27,14 @@ export default {
     for (const file of project.files) {
       if (!usesAi(file)) continue;
       const code = commentFree(file);
+      const isPython = file.lang === 'python';
       const hit = (rule, index, certainty, note) => report({ rule, file: file.path, line: file.lineAt(index), certainty, note });
       const side = SCRIPT.test(file.lang) ? sideOf(file, project) : PHONE.test(file.lang) ? (isPhone ? 'browser' : 'server') : 'server';
       checkKey(code, side, hit);
       if (PHONE.test(file.lang)) continue;
-      checkAnswers(code, file.lang === 'python', hit);
-      checkTools(code, hit);
-      checkInstructions(code, file.lang === 'python', hit);
+      checkAnswers(code, isPython, hit);
+      checkTools(code, isPython, hit);
+      checkInstructions(code, isPython, hit);
       const ask = side === 'browser' || file.isExample ? null : ASKS.exec(code);
       if (ask) firstAsk ??= { hit, index: ask.index };
     }
@@ -50,7 +51,7 @@ const TYPED_KEY = /(?:api_?key|token)\w*['"]?\s*[:=][^;\n]*(?:localStorage|sessi
 const PUBLIC_KEY = /import\.meta\.env|process\.env|\b(?:VITE|NEXT_PUBLIC|REACT_APP|EXPO_PUBLIC)_|['"`](?:sk-|AIza)/;
 
 function checkKey(code, side, hit) {
-  const allowed = /\bdangerouslyAllowBrowser\s*:\s*true\b/.exec(code);
+  const allowed = /(?<!['"`])\bdangerouslyAllowBrowser\s*:\s*true\b/.exec(code);
   if (allowed) {
     const isOwn = TYPED_KEY.test(code) || !PUBLIC_KEY.test(code);
     return hit('ai-key-in-app', allowed.index, isOwn ? 'potential' : 'confirmed', isOwn ? 'Fine only if everybody types in a key of their own' : 'dangerouslyAllowBrowser: true');
@@ -85,7 +86,7 @@ function checkAnswers(code, isPython, hit) {
 
 const TOOLS = /\b(PythonREPLTool|PythonAstREPLTool|PythonREPL|PythonInterpreterTool|ShellTool|BashProcess|LLMMathChain|PALChain|LocalCommandLineCodeExecutor|create_pandas_dataframe_agent|create_csv_agent|create_python_agent)\s*\(|\b(allow_dangerous_code)\s*=\s*True\b/g;
 
-function checkTools(code, hit) {
+function checkTools(code, isPython, hit) {
   const seen = new Set();
   for (const m of code.matchAll(TOOLS)) {
     const name = m[1] ?? m[2];
@@ -93,12 +94,13 @@ function checkTools(code, hit) {
     seen.add(name);
     hit('ai-can-run-code', m.index, 'likely', name);
   }
-  for (const m of code.matchAll(/\btrust_remote_code\s*=\s*True\b/g)) hit('model-code-trusted', m.index, 'confirmed', 'trust_remote_code=True');
-  for (const m of code.matchAll(/\ballow_dangerous_deserialization\s*=\s*True\b/g)) hit('unsafe-deserialization', m.index, 'potential', 'Safe only for files that your own app made');
   for (const m of code.matchAll(/\bnew\s+SqlDatabase|\bSQLDatabase(?:Toolkit|Chain)\b(?=[.(])|\bcreate_sql_agent\s*\(/g)) {
     if (!seen.has('sql')) hit('ai-answer-run', m.index, 'potential', 'The model writes its own database queries. Give it an account that can only read');
     seen.add('sql');
   }
+  if (!isPython) return;
+  for (const m of code.matchAll(/\btrust_remote_code\s*=\s*True\b/g)) hit('model-code-trusted', m.index, 'confirmed', 'trust_remote_code=True');
+  for (const m of code.matchAll(/\ballow_dangerous_deserialization\s*=\s*True\b/g)) hit('unsafe-deserialization', m.index, 'potential', 'Safe only for files that your own app made');
 }
 
 const FROM_USER = /\breq(?:uest)?\.(?:body|query|params|args|form|json)\b/;

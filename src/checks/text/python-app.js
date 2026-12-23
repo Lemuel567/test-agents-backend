@@ -1,6 +1,7 @@
 // Looks names up in a Python app: which function, class or method of the app a piece of code means.
 import { pythonFinder } from '../project/python-links.js';
 import { functionsIn, importsIn, logicalLines, plain } from './python-code.js';
+import { callsIn } from './reading.js';
 
 export const ROUTE = /^@[\w.]+\.(route|get|post|put|patch|delete|api_route|websocket)\(\s*(?:[rf]?["']([^"']*)["'])?/;
 const NOT_INPUT = /^(request|req|response|db|session|current_user|user|background_tasks|self)$/;
@@ -10,13 +11,14 @@ const COMMON_NAME = /^(get|post|put|patch|delete|execute|executemany|run|query|f
 export function readPython(file) {
   const { lines, unclosed } = logicalLines(file.text);
   const { functions, classes } = functionsIn(lines);
+  const tools = AI_TOOLS.test(file.text) ? toolsIn(file.text) : null;
   for (const fn of functions) {
     const body = lines.slice(fn.start + 1, fn.end);
     const inner = functions.filter((f) => f.start > fn.start && f.end <= fn.end);
     fn.code = body.map((l) => l.code).join('\n');
     fn.own = body.filter((l) => !inner.some((f) => l.line >= f.line && l.line < (lines[f.end]?.line ?? Infinity)));
     fn.route = fn.decorators.map((d) => ROUTE.exec(d)).find(Boolean) ?? null;
-    fn.entry = fn.route ? valuesInAddress(fn) : /\bgraphene\b|\bstrawberry\b|\bariadne\b/.test(file.text) ? valuesInQuestion(fn, file.text) : new Map();
+    fn.entry = fn.route ? valuesInAddress(fn) : tools?.(fn) ? valuesForTool(fn) : /\bgraphene\b|\bstrawberry\b|\bariadne\b/.test(file.text) ? valuesInQuestion(fn, file.text) : new Map();
   }
   return { file, path: file.path, lines, unclosed, functions, classes };
 }
@@ -32,6 +34,20 @@ function valuesInAddress(fn) {
     if (inPath || /\.(get|post|put|patch|delete)\(/.test(fn.decorators.join(' '))) entry.set(name, { from: name });
   }
   return entry;
+}
+
+const AI_TOOLS = /^\s*(?:from|import)\s+(?:langchain|langgraph|agents|mcp|fastmcp|pydantic_ai|smolagents|llama_index|crewai|autogen|semantic_kernel|anthropic|openai|google\.adk|strands)\b/m;
+
+// Tells which functions an AI model may call: @tool above it, or Tool(func=name).
+function toolsIn(text) {
+  const names = new Set(callsIn(text, /^(?:\w+\.)*(?:Tool|StructuredTool|FunctionTool)(?:\.\w+)?$/).flatMap((c) => c.args.map((a) => /^(?:func|fn|coroutine)\s*=\s*(\w+)$/.exec(a.trim())?.[1]).filter(Boolean)));
+  return (fn) => names.has(fn.name) || fn.decorators.some((d) => /^@(?:\w+\.)*(?:tool|tool_plain|function_tool|beta_tool|kernel_function)\b/.test(d)) || (/^_a?run$/.test(fn.name) && /\bBaseTool\b/.test(text));
+}
+
+// Values that the AI model fills in when it uses a tool. People steer them with what they type.
+function valuesForTool(fn) {
+  const names = fn.params.filter((p) => !/:\s*(?:Optional\[)?(?:int|float|bool|UUID|date|datetime|Literal|RunContext|ToolContext|RunnableConfig)\b/.test(p)).map((p) => /^(\w+)/.exec(p)?.[1]);
+  return new Map(names.filter((name) => name && !/^(self|cls|ctx|context|config|state|runtime|run_manager)$/.test(name)).map((name) => [name, { from: name, by: 'the AI model' }]));
 }
 
 // Values that a visitor puts in a GraphQL question: def mutate(self, info, title), def resolve_user(self, info, id).

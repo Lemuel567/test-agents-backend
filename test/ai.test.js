@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import ai from '../src/checks/project/ai.js';
 import api from '../src/checks/project/api.js';
 import js from '../src/checks/js/index.js';
+import python from '../src/checks/text/python.js';
 import { makeProject, rulesOf, runCheck } from './helpers.js';
 
 const OPENAI = "import OpenAI from 'openai';\n";
@@ -48,4 +49,34 @@ test('questions without a limit', async () => {
   };
   assert.deepEqual((await look(server())).map((h) => [h.line, h.certainty]), [[6, 'likely']]);
   assert.deepEqual(await look(server("import { rateLimit } from 'express-rate-limit';\napp.use(rateLimit({ limit: 20 }));\n")), []);
+});
+
+test('values that the model fills in for a tool are followed, in Python', async () => {
+  const py = (query, type = 'str') => makeProject({
+    'tools.py': `from langchain.agents import Tool\nfrom langchain.tools import tool\nfrom store import Store\ndef get_orders(userId: ${type}):\n    store = Store()\n    return store.orders(userId)\norders = Tool(name='orders', func=get_orders, description='Orders of a user')\n@tool\ndef lines(file: str) -> str:\n    return subprocess.run(f"wc -l {file}", shell=True)\n@tool\ndef shell(command: str) -> str:\n    return subprocess.run(command, shell=True)\n`,
+    'store.py': `class Store:\n    def orders(self, userId):\n        self.cursor.execute(${query})\n`,
+  }, { pkg: null });
+  const list = async (project) => (await runCheck(python, project)).filter((h) => /injection|ai-/.test(h.rule)).map((h) => `${h.rule} ${h.file}:${h.line} ${h.note}`).sort();
+  assert.deepEqual(await list(py(`f"SELECT * FROM orders WHERE userId = '{userId}'"`)), [
+    'ai-can-run-code tools.py:13 command from the AI model is run as a command',
+    'command-injection tools.py:10 file from the AI model goes into the command',
+    'sql-injection store.py:3 userId from the AI model (sent by tools.py, line 6) goes into the query',
+  ]);
+  assert.ok(!(await list(py(`"SELECT * FROM orders WHERE userId = ?", (userId,)`))).some((h) => /sql/.test(h)));
+  assert.ok(!(await list(py(`f"SELECT * FROM orders WHERE userId = '{userId}'"`, 'int'))).some((h) => /sql-injection/.test(h)));
+});
+
+test('values that the model fills in for a tool are followed, in JavaScript', async () => {
+  const list = async (code) => (await runCheck(js, makeProject({ 'server.js': `import { tool } from 'ai';\nimport { execSync } from 'node:child_process';\nimport { z } from 'zod';\n${code}` }))).filter((h) => /injection|ai-|traversal|ssrf/.test(h.rule)).map((h) => `${h.rule} ${h.certainty} ${h.note}`);
+  const orders = (query, shape = 'z.string()') => `export const orders = tool({ inputSchema: z.object({ userId: ${shape} }), execute: async ({ userId }) => db.query(${query}) });`;
+  assert.deepEqual(await list(orders("`SELECT * FROM orders WHERE user_id = '${userId}'`")), ['sql-injection likely userId from the AI model goes into the query']);
+  assert.deepEqual(await list(orders("'SELECT * FROM orders WHERE user_id = $1', [userId]")), []);
+  assert.deepEqual(await list(orders("`SELECT * FROM orders WHERE user_id = '${userId}'`", 'z.number()')), []);
+  assert.deepEqual(await list("server.registerTool('run', { inputSchema: { command: z.string() } }, async (input) => execSync(input.command));\nserver.registerTool('log', {}, async ({ branch }) => execSync(`git log ${branch}`));"), ['ai-can-run-code likely input.command from the AI model is run as a command', 'command-injection likely branch from the AI model goes into the command']);
+  assert.deepEqual(await list('export const ask = tool({ execute: async ({ sql }) => db.query(sql) });\nexport const read = tool({ execute: async ({ file }) => fs.promises.readFile(file) });'), ['ai-answer-run potential sql from the AI model is run as a database query. Give it an account that can only read']);
+});
+
+test('settings that are only talked about are no flaws', async () => {
+  const project = makeProject({ 'advice.js': "import OpenAI from 'openai';\nconst advice = ['dangerouslyAllowBrowser: true', 'trust_remote_code=True'];\n// new OpenAI({ dangerouslyAllowBrowser: true })\n" });
+  assert.deepEqual(rulesOf(await runCheck(ai, project)), []);
 });

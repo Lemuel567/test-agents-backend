@@ -61,10 +61,14 @@ const PATTERNS = [
   [['dart', 'swift', 'kotlin', 'java'], /["']https?:\/\/(?:localhost|10\.0\.2\.2|127\.0\.0\.1)[:/][^"']*["']/, 'hardcoded-localhost', 'potential', 'This address only works on your own computer'],
 ];
 
+// Texts, and patterns such as /\/*$/, can hold signs that only look like a comment.
+const TEXT_OR_COMMENT = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/(?<=(?:[=(,:;!&|?{}[]|\breturn)\s*\/)(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\[\n]){1,500}\/|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+
 export function withoutComments(text, lang) {
   const blank = (m) => m.replace(/[^\n]/g, ' ');
   if (lang === 'ruby') return text.replace(/^=begin[\s\S]*?^=end/gm, blank).replace(/(^|\s)#(?!\{).*$/gm, blank);
-  return text.replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => (m.startsWith('/') ? blank(m) : m));
+  if (lang === 'python') return text.replace(/(^|\s)#.*$/gm, blank);
+  return text.replace(TEXT_OR_COMMENT, (m) => (/^\/[/*]/.test(m) ? blank(m) : m));
 }
 
 export default {

@@ -1,4 +1,6 @@
-// Card numbers, bank accounts and identity numbers that go into the database as plain text.
+// Card numbers, bank accounts and identity numbers that go into the database as plain text, and copies of databases among the code.
+import { isExamplePath, isSampleData, isTestPath } from '../../engine/files.js';
+
 const FIELD = String.raw`(?:ssn|social_?security(?:_?(?:number|no|num))?|(?:credit_?|debit_?|bank_?)?card_?(?:number|no|num)|ccn|cvv2?|cvc2?|card_?(?:cvv|cvc)|passport_?(?:number|no|num)|national_?id(?:_?(?:number|no|num))?|ghana_?card(?:_?(?:number|no|num))?|bank_?acc(?:ount)?(?:_?(?:number|no|num))?|(?:bank_?)?account_?(?:number|no|num)|routing_?(?:number|no|num)|iban|tax_?id(?:_?(?:number|no|num))?|driver_?s?_?licen[cs]e(?:_?(?:number|no|num))?|atm_?pin|card_?pin)`;
 const ENCRYPTS = /encrypt|cipher|pgcrypto|pgp_sym|fernet|\bkms\b|\bvault\b|tokeni[sz]e/i;
 
@@ -17,14 +19,37 @@ const DECLARATIONS = [
 
 const withoutComments = (text, lang) => text.replace(/^python$|^ruby$/.test(lang) ? /^\s*#.*$/gm : /\/\*[\s\S]*?\*\/|^\s*(?:\/\/|--).*$/gm, (m) => m.replace(/[^\n]/g, ' '));
 
+// Databases, copies of databases and lists of people that ended up between the code.
+const DATABASE_FILE = /\.(?:sqlite3?|db3?|mdb|accdb|rdb|dump|dmp|bak)$|\.sql\.(?:gz|zip|bz2|xz)$|(?:^|\/)(?:db|database)?[-_]?(?:dump|backup)[^/]*\.(?:gz|zip|tar)$/i;
+const DATA_TEXT = /\.(?:sql|csv|tsv|json|jsonl|ndjson|xml|ldif|vcf|dump|bak)$/i;
+const OWN_ADDRESS = /\b[\w.+-]{2,40}@(?:gmail|googlemail|yahoo|ymail|hotmail|outlook|live|icloud|aol|gmx|web|proton|protonmail|qq|163)\.[a-z]{2,3}(?:\.[a-z]{2})?\b/gi;
+const PEOPLE = 5;
+const inTests = (path) => isTestPath(path) || isExamplePath(path);
+
+function findCopies(project) {
+  const found = [];
+  for (const { path, size, kind } of project.assets) {
+    if (inTests(path) || size < 4096) continue;
+    if (kind === 'large' && /\.sql$/i.test(path)) found.push({ file: path, certainty: 'likely', note: 'So much SQL is usually a copy of a whole database' });
+    else if (kind === 'binary' && DATABASE_FILE.test(path)) found.push({ file: path, certainty: 'potential', note: `A database of ${Math.ceil(size / 1024).toLocaleString('en-US')} KB. SENTINEL does not look inside` });
+  }
+  for (const f of project.all) {
+    if (!DATA_TEXT.test(f.path) || f.isTest || inTests(f.path) || f.lang === 'lock' || /(^|\/)(package(-lock)?|composer|contributors?|authors?)\.json/i.test(f.path)) continue;
+    const people = new Set((f.text.match(OWN_ADDRESS) ?? []).map((a) => a.toLowerCase()));
+    if (people.size >= PEOPLE) found.push({ file: f.path, certainty: isSampleData(f.path) ? 'potential' : 'likely', note: `${people.size.toLocaleString('en-US')} e-mail addresses that look like those of real people` });
+  }
+  return found;
+}
+
 export default {
   id: 'private-data',
   surface: 'Personal data in the database',
   fields: ['privacy'],
   notApplicable: 'No database code was found.',
-  applies: (project) => project.files.some((f) => f.isCode || /^(schema|sql)$/.test(f.lang)),
+  applies: (project) => project.files.some((f) => f.isCode || /^(schema|sql)$/.test(f.lang)) || findCopies(project).length > 0,
 
   async run({ project, report }) {
+    for (const copy of findCopies(project)) report({ rule: 'database-copy-included', ...copy });
     for (const file of project.files) {
       if (file.isTest || (!file.isCode && !/^(schema|sql)$/.test(file.lang)) || /(^|\/)(seed(er)?s?|fixtures?)(\/|\.)/i.test(file.path)) continue;
       let text = null;
