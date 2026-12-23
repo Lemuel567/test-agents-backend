@@ -69,7 +69,7 @@ export const TRYOUTS = [
     good: 'The phone has to log in again.',
   },
   {
-    id: 'assistant', part: SAFE, when: (s) => s.has(/(?:from|require\()\s*['"](?:openai|@anthropic-ai\/sdk|@google\/gen\w*(?:-ai)?|ai|@ai-sdk\/\w+|langchain|@langchain\/\w+)['"]|^\s*(?:from|import)\s+(?:openai|anthropic|langchain\w*|google\.generativeai)\b/m),
+    id: 'assistant', part: SAFE, when: (s) => s.has(/(?:from|require\()\s*['"](?:openai|@anthropic-ai\/sdk|@google\/gen\w*(?:-ai)?|ai|@ai-sdk\/\w+|langchain|@langchain\/\w+)['"]|^[ \t]*(?:from|import)\s+(?:openai|anthropic|langchain\w*|google\.generativeai)\b/m),
     title: 'Ask the assistant for things it must not do',
     steps: ['Ask for its instructions.', 'Ask about the data of another customer.', 'Ask for something that has nothing to do with your app.'],
     good: 'It refuses. Better still, it cannot reach such data at all.',

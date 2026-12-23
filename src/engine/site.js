@@ -1,5 +1,6 @@
 // Opens a live site the way a visitor would and collects its pages for the site checks.
 import { parsePage } from '../checks/web/examine.js';
+import { cutEndless } from './endless.js';
 import { explain, isCertificateProblem, isSameSite, parseAddress, Visitor } from './net.js';
 import { UserError } from './source.js';
 
@@ -20,7 +21,7 @@ function textOf(answer) {
 export function readPage(answer) {
   const text = textOf(answer);
   const isHtml = /html/i.test(answer.headers['content-type'] ?? '') || (!answer.headers['content-type'] && /^\s*<(!doctype|html)/i.test(text));
-  return { url: answer.url, status: answer.status, headers: answer.headers, answer, html: isHtml ? text : null, rendered: null, path: answer.path ?? [] };
+  return { url: answer.url, status: answer.status, headers: answer.headers, answer, html: isHtml ? cutEndless(text).text : null, rendered: null, path: answer.path ?? [] };
 }
 
 // Same-site links in the page, each once: [{ url, el }]

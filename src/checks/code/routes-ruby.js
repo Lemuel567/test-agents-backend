@@ -157,7 +157,7 @@ function sinatra(app, info, add) {
     const fn = blockFunction(info, s, own);
     (info.blocks ??= []).push(fn);
     const code = info.text.slice(own.s, own.e);
-    add(fn, { method: v.name.toUpperCase(), path, file: info.file.path, line: s.line, isBlock: true, guards: [...code.matchAll(/^\s*(?:redirect\b[^\n]*\bunless\s+)?(\w*(?:protected|authenticat|require_login|require_admin|login_required|authorize)\w*[!?]?)/gm)].map((m) => m[1]), central: before });
+    add(fn, { method: v.name.toUpperCase(), path, file: info.file.path, line: s.line, isBlock: true, guards: [...code.matchAll(/^[ \t]*(?:redirect\b[^\n]*\bunless\s+)?(\w*(?:protected|authenticat|require_login|require_admin|login_required|authorize)\w*[!?]?)/gm)].map((m) => m[1]), central: before });
   }
 }
 

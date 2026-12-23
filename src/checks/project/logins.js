@@ -49,7 +49,7 @@ const PASSWORD_RULE = [
   /@(?:Size|Length|Pattern|\w*Password\w*)\b[^;]{0,160}\bpass/i, // Java and Kotlin
   /MinimumLength|MinLength\(|RequiredLength|AddIdentity|AddDefaultIdentity|IdentityUser|PasswordOptions|RegularExpression\([^;]{0,200}Pass/, // C#
   /[pP]assw\w*\s+\*?string\s+`[^`]*\b(?:min|gte?)=|\blen\(\s*(?:\[\]rune\()?[\w.]*[pP]ass\w*/, // Go
-  /validates?\w*\b[^\n]*:password\b[^\n]*(?:length|format|minimum|with:)|validates_(?:length|format)_of\s+:password|password_length|:validatable/, // Ruby
+  /validates?\w*\b[^\n]{0,300}:password\b[^\n]{0,300}(?:length|format|minimum|with:)|validates_(?:length|format)_of\s+:password|password_length|:validatable/, // Ruby
   /Password::|['"]password['"]\s*=>\s*[^\n]*(?:min:|regex:|Password)|strlen\(\s*\$\w*pass/i, // PHP
   /validate_password|min_length|UserCreationForm|SetPasswordForm|allauth|fastapi_users|Length\(\s*min|len\(\s*[\w.]*pass/i, // Python
 ];

@@ -36,7 +36,7 @@ function valuesInAddress(fn) {
   return entry;
 }
 
-const AI_TOOLS = /^\s*(?:from|import)\s+(?:langchain|langgraph|agents|mcp|fastmcp|pydantic_ai|smolagents|llama_index|crewai|autogen|semantic_kernel|anthropic|openai|google\.adk|strands)\b/m;
+const AI_TOOLS = /^[ \t]*(?:from|import)\s+(?:langchain|langgraph|agents|mcp|fastmcp|pydantic_ai|smolagents|llama_index|crewai|autogen|semantic_kernel|anthropic|openai|google\.adk|strands)\b/m;
 
 // Tells which functions an AI model may call: @tool above it, or Tool(func=name).
 function toolsIn(text) {

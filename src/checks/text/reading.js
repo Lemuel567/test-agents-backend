@@ -9,14 +9,104 @@ export const CODE_WORD = /token|secret|passw|\botp|otp$|\bpin\b|pin_?code|sessio
 // Cookies and headers come from someone's own browser. A page that shows them is hard to use against other people.
 export const sureOfPage = (from) => (/\$_COOKIE|\bcookies\b|\bheaders\b|HTTP_(?!REFERER)|user_agent/i.test(from) ? 'potential' : 'likely');
 
-// Texts, and patterns such as /\/*$/, can hold signs that only look like a comment.
-const TEXT_OR_COMMENT = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/(?<=(?:[=(,:;!&|?{}[]|\breturn)\s*\/)(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\[\n]){1,500}\/|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+// Blanks out // … and /* … */, and keeps everything else in its place. Texts, and patterns such as /\/*$/, can hold signs that only look like a comment.
+const PATTERN = /\/(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\[\n]){1,500}\//y;
+function blankComments(text, blank) {
+  const out = [];
+  const single = { '"': 0, "'": 0, '`': 0 }; // Up to there, this sign has no partner.
+  let from = 0;
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === '"' || c === "'" || c === '`') {
+      const end = i < single[c] ? 0 : endOfText(text, i, c);
+      if (end < 0) single[c] = -end;
+      i = end > 0 ? end : i + 1;
+    } else if (c === '/') {
+      const next = text[i + 1];
+      const close = next === '/' ? text.indexOf('\n', i) : next === '*' ? text.indexOf('*/', i + 2) : -1;
+      if (close >= 0 || next === '/') {
+        const end = close < 0 ? text.length : next === '/' ? close : close + 2;
+        out.push(text.slice(from, i), blank(text.slice(i, end)));
+        from = i = end;
+      } else {
+        PATTERN.lastIndex = i;
+        i = next !== '*' && startsPattern(text, i) && PATTERN.test(text) ? PATTERN.lastIndex : i + 1;
+      }
+    } else i++;
+  }
+  out.push(text.slice(from));
+  return out.join('');
+}
+
+// Where a text ends, or, when it is never closed, minus the place up to which was looked.
+function endOfText(text, start, sign, oneLine = sign !== '`') {
+  for (let i = start + 1; i < text.length; i++) {
+    const c = text[i];
+    if (c === sign) return i + 1;
+    if (c === '\\' && text[i + 1] !== '\n') i++;
+    else if ((c === '\n' || c === '\\') && oneLine) return -i;
+  }
+  return -text.length;
+}
+
+// A / is a pattern after = ( , and such, and a division after a value.
+function startsPattern(text, at) {
+  let i = at - 1;
+  while (i >= 0 && /\s/.test(text[i])) i--;
+  return /[=(,:;!&|?{}[]/.test(text[i] ?? '') || (text[i] === 'n' && /\breturn$/.test(text.slice(Math.max(0, i - 6), i + 1)));
+}
 
 export function withoutComments(text, lang) {
   const blank = (m) => m.replace(/[^\n]/g, ' ');
   if (lang === 'ruby') return text.replace(/^=begin[\s\S]*?^=end/gm, blank).replace(/(^|\s)#(?!\{).*$/gm, blank);
   if (lang === 'python') return text.replace(/(^|\s)#.*$/gm, blank);
-  return text.replace(TEXT_OR_COMMENT, (m) => (/^\/[/*]/.test(m) ? blank(m) : m));
+  return blankComments(text, blank);
+}
+
+// Finds closing marks: `closer(text, /%>/g)(from)` gives { index, stop } or null. Once there are none left, it stops looking.
+export function closer(text, mark) {
+  let isOver = false;
+  return (from) => {
+    if (isOver) return null;
+    mark.lastIndex = from;
+    const m = mark.exec(text);
+    isOver = !m;
+    return m && { index: m.index, stop: m.index + m[0].length };
+  };
+}
+
+// Replaces everything between two marks, both included. A mark that is never closed stays.
+export function replaceParts(text, open, close, change) {
+  const next = closer(text, close);
+  const out = [];
+  let from = 0;
+  for (const m of text.matchAll(open)) {
+    const end = m.index < from ? null : next(m.index + m[0].length);
+    if (!end) continue;
+    out.push(text.slice(from, m.index), change(text.slice(m.index, end.stop)));
+    from = end.stop;
+  }
+  out.push(text.slice(from));
+  return out.join('');
+}
+
+// Every text in quotes, once through the code: { index, end, value }. signs: longest first, such as ['"""', '"'].
+export function* textsIn(code, signs, { oneLine = false } = {}) {
+  const single = {}; // Up to there, this sign has no partner.
+  for (let i = 0; i < code.length;) {
+    const sign = /["'`]/.test(code[i]) && signs.find((s) => code.startsWith(s, i));
+    if (!sign || i < (single[sign] ?? 0)) {
+      i++;
+      continue;
+    }
+    const isLong = sign.length > 1;
+    const close = isLong ? code.indexOf(sign, i + sign.length) : 0;
+    const end = isLong ? (close < 0 ? -code.length : close + sign.length) : endOfText(code, i, sign, oneLine);
+    if (end > 0) yield { index: i, end, value: code.slice(i + sign.length, end - sign.length) };
+    else single[sign] = -end;
+    i = end > 0 ? end : i + sign.length;
+  }
 }
 
 // Position of the bracket that closes the one at `open`, or -1.
@@ -35,6 +125,10 @@ export function closing(text, open) {
   }
   return -1;
 }
+
+// A statement that is longer than this, or has more brackets inside brackets, is data. Only its beginning is read.
+export const LONGEST = 20_000;
+export const DEEPEST = 60;
 
 // Splits "a, f(b, c), d" at the commas that separate arguments.
 export function splitArguments(text) {
@@ -60,12 +154,13 @@ export function splitArguments(text) {
 // Every call to a function whose full name matches, with its arguments: { name, args, index }.
 export function callsIn(text, nameTest) {
   const out = [];
-  for (const m of text.matchAll(/([A-Za-z_$\\][\w$\\]*(?:(?:\.|->|::|\?->)[A-Za-z_]\w*)*)\s*\(/g)) {
+  for (const m of text.matchAll(/(?<![\w$\\])([A-Za-z_$\\][\w$\\]*(?:(?:\.|->|::|\?->)[A-Za-z_]\w*)*)\s*\(/g)) {
     if (!nameTest.test(m[1])) continue;
     const open = m.index + m[0].length - 1;
     const close = closing(text, open);
     const inside = close < 0 ? text.slice(open + 1) : text.slice(open + 1, close);
-    out.push({ name: m[1], args: splitArguments(inside), inside, index: m.index, end: close < 0 ? text.length : close + 1 });
+    let args = null;
+    out.push({ name: m[1], inside, index: m.index, end: close < 0 ? text.length : close + 1, get args() { return (args ??= splitArguments(inside)); } });
   }
   return out;
 }

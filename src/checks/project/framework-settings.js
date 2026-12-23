@@ -10,7 +10,7 @@ const FOR_WORK = /[-_.](dev(elopment)?|test(ing)?|local|ci|docker|h2|debug)\b/i;
 export const isFrameworkSetting = (f) => !f.isTest && (isSpring(f) || isDotnet(f) || isRails(f) || OPEN_TO_ALL.some(([lang, pattern]) => lang === f.lang && pattern.test(f.text)));
 
 const OPEN_TO_ALL = [
-  ['go', /^\s*(?:import\s+)?_\s+"net\/http\/pprof"/m, 'inside-page-open', 'potential', 'net/http/pprof adds pages that show what the program is doing'],
+  ['go', /^[ \t]*(?:import\s+)?_\s+"net\/http\/pprof"/m, 'inside-page-open', 'potential', 'net/http/pprof adds pages that show what the program is doing'],
   ['csharp', /\.UseDirectoryBrowser\(/, 'directory-listing', 'confirmed', 'UseDirectoryBrowser() shows every file name'],
   ['php', /\bphpinfo\s*\(/, 'inside-page-open', 'likely', 'phpinfo() shows all settings of the server'],
 ];
@@ -72,17 +72,17 @@ function readDotnet(file, hit) {
     each(/"DetailedErrors"\s*:\s*true/g, (m) => hit('error-details-leak', m.index, 'confirmed', 'DetailedErrors shows the full error to visitors'));
     return;
   }
-  each(/<compilation\b[^>]*\bdebug\s*=\s*"true"/gi, (m) => hit('debug-mode-on', m.index, 'likely', '<compilation debug="true">'));
-  each(/<trace\b[^>]*\benabled\s*=\s*"true"/gi, (m) => hit('inside-page-open', m.index, /localOnly\s*=\s*"true"/i.test(m[0]) ? 'potential' : 'likely', 'trace.axd shows the last requests of all visitors'));
-  each(/<customErrors\b[^>]*\bmode\s*=\s*"Off"|<httpErrors\b[^>]*\berrorMode\s*=\s*"Detailed"/gi, (m) => hit('error-details-leak', m.index, 'confirmed', /customErrors/i.test(m[0]) ? '<customErrors mode="Off">' : '<httpErrors errorMode="Detailed">'));
-  each(/<httpCookies\b[^>]*\bhttpOnlyCookies\s*=\s*"false"/gi, (m) => hit('weak-login-cookie', m.index, 'confirmed', 'httpOnlyCookies="false"'));
+  each(/<compilation\b[^<>]*\bdebug\s*=\s*"true"/gi, (m) => hit('debug-mode-on', m.index, 'likely', '<compilation debug="true">'));
+  each(/<trace\b[^<>]*\benabled\s*=\s*"true"/gi, (m) => hit('inside-page-open', m.index, /localOnly\s*=\s*"true"/i.test(m[0]) ? 'potential' : 'likely', 'trace.axd shows the last requests of all visitors'));
+  each(/<customErrors\b[^<>]*\bmode\s*=\s*"Off"|<httpErrors\b[^<>]*\berrorMode\s*=\s*"Detailed"/gi, (m) => hit('error-details-leak', m.index, 'confirmed', /customErrors/i.test(m[0]) ? '<customErrors mode="Off">' : '<httpErrors errorMode="Detailed">'));
+  each(/<httpCookies\b[^<>]*\bhttpOnlyCookies\s*=\s*"false"/gi, (m) => hit('weak-login-cookie', m.index, 'confirmed', 'httpOnlyCookies="false"'));
   each(/\bvalidateRequest\s*=\s*"false"|\brequestValidationMode\s*=\s*"2\.0"|\benableHeaderChecking\s*=\s*"false"/gi, (m) => hit('input-check-off', m.index, 'likely', m[0]));
   each(/\benableViewStateMac\s*=\s*"false"/gi, (m) => hit('unsafe-deserialization', m.index, 'confirmed', 'Without this check, visitors can change the hidden page data that the server reads back'));
-  each(/<directoryBrowse\b[^>]*\benabled\s*=\s*"true"/gi, (m) => hit('directory-listing', m.index, 'confirmed', '<directoryBrowse enabled="true">'));
-  each(/<machineKey\b[^>]*\b(?:validation|decryption)Key\s*=\s*"([0-9A-F]{16,})/gi, (m) => hit('hardcoded-secret', m.index, 'confirmed', 'The machineKey signs the login cookies', [m[1]]));
-  each(/<credentials\b[^>]*\bpasswordFormat\s*=\s*"(Clear|MD5|SHA1)"/gi, (m) => hit(m[1] === 'Clear' ? 'plain-text-password' : 'fast-password-hash', m.index, 'confirmed', `passwordFormat is ${m[1]}`));
-  each(/<user\b[^>]*\bname\s*=\s*"([^"]+)"[^>]*\bpassword\s*=\s*"([^"]+)"/gi, (m) => hit('hardcoded-login', m.index, 'confirmed', `The account "${m[1]}"`, [m[2]]));
-  each(/<add\b[^>]*\bkey\s*=\s*"([^"]*(?:password|secret|apikey|api_key|token)[^"]*)"[^>]*\bvalue\s*=\s*"([^"]+)"/gi, (m) => { if (looksLikeSecret(m[2], m[1])) hit('hardcoded-secret', m.index, 'likely', `The value of "${m[1]}" is written out`, [m[2]]); });
+  each(/<directoryBrowse\b[^<>]*\benabled\s*=\s*"true"/gi, (m) => hit('directory-listing', m.index, 'confirmed', '<directoryBrowse enabled="true">'));
+  each(/<machineKey\b[^<>]*\b(?:validation|decryption)Key\s*=\s*"([0-9A-F]{16,})/gi, (m) => hit('hardcoded-secret', m.index, 'confirmed', 'The machineKey signs the login cookies', [m[1]]));
+  each(/<credentials\b[^<>]*\bpasswordFormat\s*=\s*"(Clear|MD5|SHA1)"/gi, (m) => hit(m[1] === 'Clear' ? 'plain-text-password' : 'fast-password-hash', m.index, 'confirmed', `passwordFormat is ${m[1]}`));
+  each(/<user\b[^<>]*\bname\s*=\s*"([^"]+)"[^<>]*\bpassword\s*=\s*"([^"]+)"/gi, (m) => hit('hardcoded-login', m.index, 'confirmed', `The account "${m[1]}"`, [m[2]]));
+  each(/<add\b[^<>]*\bkey\s*=\s*"([^"]*(?:password|secret|apikey|api_key|token)[^"]*)"[^<>]*\bvalue\s*=\s*"([^"]+)"/gi, (m) => { if (looksLikeSecret(m[2], m[1])) hit('hardcoded-secret', m.index, 'likely', `The value of "${m[1]}" is written out`, [m[2]]); });
 }
 
 // --- Rails ---

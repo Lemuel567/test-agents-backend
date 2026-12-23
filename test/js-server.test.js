@@ -7,6 +7,12 @@ const route = (body, head = '') => `const express = require('express');\nconst r
 
 // rule, name, flawed code, clean code
 const CASES = [
+  ['shared-between-visitors', 'a variable of the whole file', route('currentUser = req.user;\nres.json({ name: currentUser.name });', 'let currentUser = null;'), route('const currentUser = req.user;\nres.json({ name: currentUser.name });')],
+  ['shared-between-visitors', 'app.locals', route('app.locals.user = req.user;\nres.json({});'), route('res.locals.user = req.user;\nres.json({});')],
+  ['missing-record', 'a value of a record that may not exist', route('const item = await Item.findById(req.params.id);\nres.json({ name: item.name });'), route('const item = await Item.findById(req.params.id);\nif (!item) return res.status(404).json({ error: "Not found" });\nres.json({ name: item.name });')],
+  ['missing-record', 'taken apart at once', route('const { name } = await Item.findOne({ slug: String(req.params.slug) });\nres.json({ name });'), route('const item = await Item.findOne({ slug: String(req.params.slug) });\nres.json({ name: item?.name });')],
+  ['missing-record', 'in one line', route('res.json({ name: (await Item.findById(req.params.id)).name });'), route('res.json({ name: (await Item.findById(req.params.id))?.name });')],
+  ['left-open', 'a connection of the pool', route("const client = await pool.connect();\nconst r = await client.query('SELECT 1');\nres.json(r.rows);"), route("const client = await pool.connect();\ntry {\n  const r = await client.query('SELECT 1');\n  res.json(r.rows);\n} finally {\n  client.release();\n}")],
   ['sql-injection', 'joined text', route("const id = req.query.id;\nconst rows = await db.query('SELECT * FROM users WHERE id = ' + id);\nres.json({ rows });"), route("const rows = await db.query('SELECT * FROM users WHERE id = ?', [req.query.id]);\nres.json({ rows });")],
   ['sql-injection', 'template text', route('const { name } = req.body;\nconst sql = `SELECT id FROM users WHERE name = \'${name}\'`;\nawait pool.query(sql);'), route('const id = Number(req.body.id);\nawait pool.query(`SELECT id FROM users WHERE id = ${id}`);')],
   ['sql-injection', 'text added in steps', route("let sql = 'SELECT id FROM items WHERE 1=1';\nif (req.query.q) sql += \" AND name LIKE '%\" + req.query.q + \"%'\";\nawait db.query(sql);"), route("let sql = 'SELECT id FROM items WHERE 1=1';\nconst values = [];\nif (req.query.q) { sql += ' AND name LIKE ?'; values.push(req.query.q); }\nawait db.query(sql, values);")],

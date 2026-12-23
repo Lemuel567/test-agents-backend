@@ -22,7 +22,12 @@ export function followInput(fn, given, visit, answerOf = () => null) {
     return answer;
   };
   // Whether the function compares a variable with a list or a pattern before using it.
-  const isGuarded = (name) => new RegExp(`(?<!\\bfor\\s[\\w\\s,(]*)(?<![\\w.])${plain(name)}\\s+(not\\s+)?in\\s+[\\w[(]|\\.(match|fullmatch)\\([^)]*(?<![\\w.])${plain(name)}\\b|(?<![\\w.])${plain(name)}\\.(isdigit|isalnum|isnumeric|isdecimal)\\(`).test(fn.code);
+  const isGuarded = (name) => {
+    fn.guards ??= new Map();
+    if (!fn.guards.has(name)) fn.guards.set(name, guards(name));
+    return fn.guards.get(name);
+  };
+  const guards = (name) => new RegExp(`(?<!\\bfor\\s[\\w\\s,(]*)(?<![\\w.])${plain(name)}\\s+(not\\s+)?in\\s+[\\w[(]|\\.(match|fullmatch)\\([^)]*(?<![\\w.])${plain(name)}\\b|(?<![\\w.])${plain(name)}\\.(isdigit|isalnum|isnumeric|isdecimal)\\(`).test(fn.code);
   const isChecked = (input) => Boolean(input?.name && isGuarded(input.name));
 
   for (const l of fn.own) {

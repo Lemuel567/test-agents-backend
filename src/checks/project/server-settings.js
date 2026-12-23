@@ -8,8 +8,8 @@ const blank = (m) => m.replace(/[^\n]/g, ' ');
 const DOORS = { 22: 'SSH, the remote control of the server,', 3389: 'Remote Desktop', 2375: 'Docker', ...DATABASE_PORTS };
 const EVERYONE = /"(?:0\.0\.0\.0\/0|::\/0)"/;
 
-const isNginx = (f) => f.lang === 'config' && /\bserver\s*\{|\blocation\s+[^{;]+\{|\bupstream\s+\w+\s*\{|^\s*(?:ssl_protocols|autoindex|proxy_pass|ssl_certificate)\s+[^;\n]+;/m.test(f.text);
-const isApache = (f) => f.name === '.htaccess' || (f.lang === 'config' && /<(VirtualHost|Directory|Location|IfModule)\b|^\s*SSLProtocol\s/im.test(f.text));
+const isNginx = (f) => f.lang === 'config' && /\bserver\s*\{|\blocation\s+[^{;]+\{|\bupstream\s+\w+\s*\{|^[ \t]*(?:ssl_protocols|autoindex|proxy_pass|ssl_certificate)\s+[^;\n]+;/m.test(f.text);
+const isApache = (f) => f.name === '.htaccess' || (f.lang === 'config' && /<(VirtualHost|Directory|Location|IfModule)\b|^[ \t]*SSLProtocol\s/im.test(f.text));
 const isCluster = (f) => f.lang === 'yaml' && /^apiVersion:/m.test(f.text) && /^kind:/m.test(f.text);
 const isCloudYaml = (f) => /^(yaml|json)$/.test(f.lang) && /AWSTemplateFormatVersion|\bAWS::\w+::\w+|^provider:\s*\n\s+name:\s*aws/m.test(f.text);
 const isCloud = (f) => f.lang === 'terraform' || isCloudYaml(f);
@@ -58,12 +58,12 @@ function readNginx(file, hit) {
   }
   // location /files { alias /data/files/; } also answers /files../
   for (const m of text.matchAll(/\blocation\s+(?:\^~\s+)?(\/[^\s{]*[^/\s{])\s*\{([^{}]*)/g)) {
-    if (/\balias\s+[^;]*\/\s*;/.test(m[2])) hit('path-traversal', m.index, 'confirmed', `The alias ends with a slash and "location ${m[1]}" does not. Add a slash there too`);
+    if (/\balias\s+[^;\n]*\/\s*;/.test(m[2])) hit('path-traversal', m.index, 'confirmed', `The alias ends with a slash and "location ${m[1]}" does not. Add a slash there too`);
   }
 }
 
 function readApache(file, hit) {
-  const text = file.text.replace(/^\s*#[^\n]*/gm, blank);
+  const text = file.text.replace(/^[ \t]*#[^\n]*/gm, blank);
   for (const m of text.matchAll(/^[ \t]*Options\b([^\n]*)/gim)) if (/(^|\s)\+?(Indexes|All)\b/i.test(m[1])) hit('directory-listing', m.index, 'confirmed', `Options${m[1].trimEnd()}`);
   for (const m of text.matchAll(/^[ \t]*SSLProtocol\b([^\n]*)/gim)) {
     const words = m[1].trim().split(/\s+/);
@@ -83,21 +83,21 @@ function readCluster(file, hit) {
     const kind = /^kind:\s*["']?(\w+)/m.exec(part)?.[1];
     const each = (pattern, act) => { for (const m of part.matchAll(pattern)) act(m, at + m.index + m[0].search(/\S/)); };
     if (WORKLOAD.test(kind ?? '')) {
-      each(/^\s*(?:-\s+)?privileged:\s*true\b/gm, (m, i) => hit('compose-privileged', i, 'confirmed', 'privileged: true'));
-      each(/^\s*(hostPID|hostIPC|hostNetwork):\s*true\b/gm, (m, i) => hit('compose-privileged', i, 'potential', `${m[1]}: true`));
+      each(/^[ \t]*(?:-\s+)?privileged:\s*true\b/gm, (m, i) => hit('compose-privileged', i, 'confirmed', 'privileged: true'));
+      each(/^[ \t]*(hostPID|hostIPC|hostNetwork):\s*true\b/gm, (m, i) => hit('compose-privileged', i, 'potential', `${m[1]}: true`));
       each(/\bhostPath:\s*\n?\s*(?:type:\s*\S+\s*\n\s*)?path:\s*["']?(\/(?:etc|root|var\/run\/docker\.sock|run\/docker\.sock|run\/containerd\S*|var\/lib\/kubelet\S*|proc)?)["']?\s*$/gm, (m, i) => hit('compose-privileged', i, 'likely', `The folder ${m[1]} of the server is shared with the container`));
-      each(/^\s*(?:-\s+)?image:\s*["']?([^\s"'{}]+)["']?\s*$/gm, (m, i) => {
+      each(/^[ \t]*(?:-\s+)?image:\s*["']?([^\s"'{}]+)["']?\s*$/gm, (m, i) => {
         const tag = /@sha256:/.test(m[1]) ? 'pinned' : /:([^/:]+)$/.exec(m[1])?.[1];
         if (!tag || tag === 'latest') hit('docker-latest', i, 'confirmed', tag ? m[1] : `${m[1]} has no version`);
       });
-      each(/^\s*-\s+name:\s*["']?(\w+)["']?\s*\n\s+value:\s*["']?([^\s"'{}$]+)["']?\s*$/gm, (m, i) => {
+      each(/^[ \t]*-\s+name:\s*["']?(\w+)["']?\s*\n\s+value:\s*["']?([^\s"'{}$]+)["']?\s*$/gm, (m, i) => {
         if (SECRET_FIELD.test(m[1].toLowerCase()) && looksLikeSecret(m[2], m[1])) hit('hardcoded-secret', i, 'confirmed', `${m[1]} is written out`, [m[2]]);
       });
-      if (/^(Deployment|StatefulSet|DaemonSet)$/.test(kind) && /^\s*containers:/m.test(part) && !/\{\{|\blimits:/.test(part)) each(/^kind:/gm, (m, i) => hit('cluster-no-limits', i, 'likely', `${kind} ${/^\s{2}name:\s*["']?([\w.-]+)/m.exec(part)?.[1] ?? ''}`.trim()));
+      if (/^(Deployment|StatefulSet|DaemonSet)$/.test(kind) && /^[ \t]*containers:/m.test(part) && !/\{\{|\blimits:/.test(part)) each(/^kind:/gm, (m, i) => hit('cluster-no-limits', i, 'likely', `${kind} ${/^\s{2}name:\s*["']?([\w.-]+)/m.exec(part)?.[1] ?? ''}`.trim()));
     }
     if (kind === 'Secret') readSecret(part, (index) => at + index, hit);
-    if (kind === 'Service' && /\btype:\s*["']?(LoadBalancer|NodePort)/.test(part)) each(/^\s*(?:-\s+)?port:\s*["']?(\d+)/gm, (m, i) => { if (DATABASE_PORTS[m[1]]) hit('compose-open-database', i, 'likely', `${DATABASE_PORTS[m[1]]} on port ${m[1]}`); });
-    if (/^(Cluster)?Role$/.test(kind ?? '')) each(/^\s*(?:-\s+)?verbs:\s*(?:\[\s*["']\*["']\s*\]|\n\s*-\s*["']\*["'])/gm, (m, i) => { if (/\bresources:\s*(?:\[\s*["']\*["']\s*\]|\n\s*-\s*["']\*["'])/.test(part)) hit('cloud-all-rights', i, 'likely', 'This role may do everything in the cluster'); });
+    if (kind === 'Service' && /\btype:\s*["']?(LoadBalancer|NodePort)/.test(part)) each(/^[ \t]*(?:-\s+)?port:\s*["']?(\d+)/gm, (m, i) => { if (DATABASE_PORTS[m[1]]) hit('compose-open-database', i, 'likely', `${DATABASE_PORTS[m[1]]} on port ${m[1]}`); });
+    if (/^(Cluster)?Role$/.test(kind ?? '')) each(/^[ \t]*(?:-\s+)?verbs:\s*(?:\[\s*["']\*["']\s*\]|\n\s*-\s*["']\*["'])/gm, (m, i) => { if (/\bresources:\s*(?:\[\s*["']\*["']\s*\]|\n\s*-\s*["']\*["'])/.test(part)) hit('cloud-all-rights', i, 'likely', 'This role may do everything in the cluster'); });
     if (/RoleBinding$/.test(kind ?? '') && /roleRef:[\s\S]*?name:\s*["']?cluster-admin\b/.test(part) && /kind:\s*["']?ServiceAccount/.test(part)) each(/\bname:\s*["']?cluster-admin\b/g, (m, i) => hit('cloud-all-rights', i, 'likely', 'An app gets the role cluster-admin, which may do everything'));
   }
 }
@@ -136,7 +136,7 @@ function blocksOf(text, base = 0, outer = null) {
 const valueOf = (body, name) => new RegExp(`^[ \\t]*${name}[ \\t]*=[ \\t]*([^\\n]+)`, 'm').exec(body)?.[1].trim();
 
 function readTerraform(file, hit) {
-  const text = file.text.replace(/<<[-~]?(\w+)[\s\S]*?^\s*\1\s*$/gm, (m) => m.replace(/['`(){}[\]]/g, ' ')).replace(/"(?:\\.|[^"\\\n])*"|\/\*[\s\S]*?\*\/|(?:#|\/\/)[^\n]*/g, (m) => (m.startsWith('"') ? m : blank(m)));
+  const text = file.text.replace(/<<[-~]?(\w+)[\s\S]{0,10000}?^[ \t]*\1\s*$/gm, (m) => m.replace(/['`(){}[\]]/g, ' ')).replace(/"(?:\\.|[^"\\\n])*"|\/\*[\s\S]*?\*\/|(?:#|\/\/)[^\n]*/g, (m) => (m.startsWith('"') ? m : blank(m)));
   for (const b of blocksOf(text)) {
     const kind = b.type === 'resource' ? b.labels[0] : b.outer?.labels[0] ?? '';
     const isIn = b.type === 'ingress' || (/security_group_rule$/.test(kind) && /ingress/.test(valueOf(b.body, 'type') ?? '')) || /security_group_ingress_rule$/.test(kind) || (b.type === 'resource' && kind === 'google_compute_firewall' && !/EGRESS/.test(valueOf(b.body, 'direction') ?? '')) || (/network_security_rule$/.test(kind) || b.type === 'security_rule' ? /Inbound/i.test(b.body) && /Allow/i.test(b.body) : false);
@@ -156,7 +156,7 @@ function readTerraform(file, hit) {
     if (tls) hit('old-tls', b.index, 'confirmed', `${tls[1]} = "${tls[2]}"`);
   }
   for (const m of text.matchAll(/\bstatement\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g)) if (/\bactions\s*=\s*\[\s*"\*(?::\*)?"/.test(m[1]) && /\bresources\s*=\s*\[\s*"\*"/.test(m[1]) && !/effect\s*=\s*"Deny"/i.test(m[1])) hit('cloud-all-rights', m.index, 'confirmed', '"*" on everything ("*")');
-  readPolicies(file.text.replace(/^\s*(?:#|\/\/)[^\n]*/gm, blank), hit);
+  readPolicies(file.text.replace(/^[ \t]*(?:#|\/\/)[^\n]*/gm, blank), hit);
   for (const m of text.matchAll(/^[ \t]*(\w*(?:password|secret|secret_key|access_key|token))[ \t]*=[ \t]*"([^"$\n]+)"/gm)) if (looksLikeSecret(m[2], m[1]) && !SECRET_FIELD.test(m[1])) hit('hardcoded-secret', m.index, 'likely', `The value of "${m[1]}" is written out`, [m[2]]);
 }
 

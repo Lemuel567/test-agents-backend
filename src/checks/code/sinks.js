@@ -2,6 +2,7 @@
 import { brief, sureOfPage, VALUE_SPOT } from '../text/reading.js';
 import { shortPath } from './follow.js';
 import { FORMATS, looksLikeQuery } from './names.js';
+import { holds } from './text.js';
 import { each, isNumberType, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
 
@@ -75,12 +76,6 @@ READS_OBJECTS.kotlin = READS_OBJECTS.java;
 
 const isLooseText = (v) => v.kind === 'text' || v.kind === 'num' || v.kind === 'sym' || v.kind === 'block';
 const isFixed = (v) => isLooseText(v) ? !v.parts?.some((p) => typeof p !== 'string') : v.kind === 'name' && /^[A-Z][A-Z0-9_]+$/.test(v.steps.at(-1)?.name ?? v.name);
-
-// The text that stands first in a value, with a gap for everything that is not fixed.
-function leadOf(seq) {
-  const v = seq.find((x) => x.op === undefined);
-  return v?.kind === 'text' ? plainOf(v.word) : v?.kind === 'group' && v.name === '(' && v.args[0] ? leadOf(v.args[0]) : '\u0001';
-}
 
 export function checkSinks(s, env, hit) {
   const { info, lang, fn, text, inputsIn, checked } = env;
@@ -198,12 +193,12 @@ export function checkSinks(s, env, hit) {
     for (const [re, which] of FILES[lang]) {
       if (!re.test(path) || own()) continue;
       const from = pick(args, which).map((a) => bad(a, 'file')).find((x) => x && !/\b(?:Body|InputStream|getInputStream\(\)|getReader\(\)|body|raw_post)$/.test(x.from) && !/Stream$/.test(x.type ?? ''));
-      if (from && !PATH_CHECKED[lang].test(text)) hit('path-traversal', line(v), 'likely', `${env.name(from)} is part of the file path`);
+      if (from && !holds(fn, PATH_CHECKED[lang])) hit('path-traversal', line(v), 'likely', `${env.name(from)} is part of the file path`);
     }
     if (lang === 'ruby' && path === 'render()') {
       const file = args.find((a) => /^(file|template|partial|action)$/.test(a.label ?? '')) ?? (args[0] && !args[0].label ? args[0] : null);
       const from = file && bad(file, 'file');
-      if (from && !PATH_CHECKED.ruby.test(text)) hit('path-traversal', line(v), 'likely', `${env.name(from)} decides which file is shown`);
+      if (from && !holds(fn, PATH_CHECKED.ruby)) hit('path-traversal', line(v), 'likely', `${env.name(from)} decides which file is shown`);
       const inline = args.find((a) => a.label === 'inline');
       const part = inline && bad(inline, 'code');
       if (part) hit('template-injection', line(v), 'likely', `${env.name(part)} becomes part of the template`);
@@ -213,16 +208,16 @@ export function checkSinks(s, env, hit) {
     for (const [re, which] of REDIRECTS[lang]) {
       if (!re.test(path) || own()) continue;
       const from = pick(args, which).map((a) => bad(a, 'url')).find((x) => x && !OWN_ADDRESS.test(x.from));
-      if (from && !from.isWhole && !REDIRECT_CHECKED.test(text)) hit('open-redirect', line(v), 'likely', `${env.name(from)} decides where visitors are sent`);
+      if (from && !from.isWhole && !holds(fn, REDIRECT_CHECKED)) hit('open-redirect', line(v), 'likely', `${env.name(from)} decides where visitors are sent`);
     }
     if (JVM[lang] && /\.(?:setHeader|addHeader)\(\)$/.test(path) && args[0]?.[0]?.kind === 'text' && /^location$/i.test(plainOf(args[0][0].word)) && args[1]) {
       const from = bad(args[1], 'url');
-      if (from && !REDIRECT_CHECKED.test(text)) hit('open-redirect', line(v), 'likely', `${env.name(from)} decides where visitors are sent`);
+      if (from && !holds(fn, REDIRECT_CHECKED)) hit('open-redirect', line(v), 'likely', `${env.name(from)} decides where visitors are sent`);
     }
     for (const [re, which, needs] of ADDRESSES[lang]) {
-      if (!re.test(path) || (needs && !needs.test(text)) || own()) continue;
+      if (!re.test(path) || (needs && !holds(fn, needs)) || own()) continue;
       const from = pick(args, which).map((a) => bad(a, 'link')).find(Boolean);
-      if (from && !from.isWhole && !OWN_ADDRESS.test(from.from) && !ADDRESS_CHECKED.test(text)) hit('ssrf', line(v), 'likely', `${env.name(from)} decides which address is opened`);
+      if (from && !from.isWhole && !OWN_ADDRESS.test(from.from) && !holds(fn, ADDRESS_CHECKED)) hit('ssrf', line(v), 'likely', `${env.name(from)} decides which address is opened`);
     }
     for (const [re, which, rule, needs] of RUNS_CODE[lang]) {
       if (!re.test(path) || (needs && !needs.test(info.text)) || own()) continue;
@@ -258,7 +253,7 @@ export function checkSinks(s, env, hit) {
     if (!args.length) return;
     const listed = args.length === 1 && args[0].length === 1 && ((args[0][0].kind === 'group' && args[0][0].name !== '(') || (args[0][0].kind === 'new' && args[0][0].isList) || /^(?:Arrays\.asList|List\.of|listOf|arrayOf)\(\)$/.test(pathOf(args[0][0]))) ? args[0][0].args ?? args[0][0].steps[0].args : null;
     const words = listed ?? args;
-    const usesShell = SHELLS.test(text);
+    const usesShell = holds(fn, SHELLS);
     const from = words.map((a) => bad(a, 'shell')).find(Boolean);
     if (from) {
       const first = bad(words[0], 'shell');
@@ -273,17 +268,17 @@ export function checkSinks(s, env, hit) {
 
   // --- Pages ---
   function pages(path, args, v) {
-    if (NOT_PAGE.test(text)) return;
+    if (holds(fn, NOT_PAGE)) return;
     if (JVM[lang]) {
       const isPage = /\.getWriter\(\)\.(?:print\w*|write|append|format)\(\)$|^(?:out|writer|pw|printWriter)\.(?:print\w*|write|append|format)\(\)$/.test(path);
-      if (isPage && /HttpServlet|HttpServletResponse|JspWriter/.test(info.text)) page(v, args.map((seq) => ({ seq })), /text\/html/.test(info.text) || TAG.test(text) ? null : 'potential');
+      if (isPage && /HttpServlet|HttpServletResponse|JspWriter/.test(info.text)) page(v, args.map((seq) => ({ seq })), /text\/html/.test(info.text) || holds(fn, TAG) ? null : 'potential');
     } else if (lang === 'csharp') {
       if (/(?:^|\.)Response\.(?:Write|WriteAsync)\(\)$|^new (?:Mvc)?HtmlString\(\)$|(?:^|\.)Html\.Raw\(\)$|HtmlString\.Create\(\)$/.test(path)) page(v, args.map((seq) => ({ seq })));
       else if (/(?:^|\.)Content\(\)$/.test(path) && args.slice(1).some((a) => /text\/html/.test(a[0]?.word ? plainOf(a[0].word) : ''))) page(v, [{ seq: args[0] }]);
     } else if (lang === 'go') {
       const writes = /^fmt\.F(?:printf|print|println)\(\)$|^io\.WriteString\(\)$/.test(path);
-      if (writes && args[0]?.length === 1 && (/ResponseWriter/.test(env.typeOf(args[0][0].name)) || /^(w|rw|writer|res|c\.Writer|ctx\.Writer)$/.test(pathOf(args[0][0])))) page(v, args.slice(1).map((seq) => ({ seq })), TAG.test(text) || /text\/html/.test(text) ? null : 'potential');
-      else if (/^(?:w|rw|res)\.Write\(\)$/.test(path) || /^template\.(?:HTML|JS|URL|CSS|HTMLAttr)\(\)$/.test(path)) page(v, args.map((seq) => ({ seq })), /^template/.test(path) || TAG.test(text) || /text\/html/.test(text) ? null : 'potential');
+      if (writes && args[0]?.length === 1 && (/ResponseWriter/.test(env.typeOf(args[0][0].name)) || /^(w|rw|writer|res|c\.Writer|ctx\.Writer)$/.test(pathOf(args[0][0])))) page(v, args.slice(1).map((seq) => ({ seq })), holds(fn, TAG) || holds(fn, /text\/html/) ? null : 'potential');
+      else if (/^(?:w|rw|res)\.Write\(\)$/.test(path) || /^template\.(?:HTML|JS|URL|CSS|HTMLAttr)\(\)$/.test(path)) page(v, args.map((seq) => ({ seq })), /^template/.test(path) || holds(fn, TAG) || holds(fn, /text\/html/) ? null : 'potential');
       else if (/\.Data\(\)$/.test(path) && args[1]?.[0]?.word && /text\/html/.test(plainOf(args[1][0].word))) page(v, [{ seq: args[2] }]);
       else if (/^(?:c|ctx|ec)\.HTML\(\)$/.test(path) && args.length === 2) page(v, [{ seq: args[1] }]);
     } else if (/^raw\(\)$|\.html_safe\(\)$/.test(path)) page(v, path === 'raw()' ? args.map((seq) => ({ seq })) : [{ value: v, upTo: v.steps.length - 1 }]);
@@ -316,7 +311,7 @@ export function checkSinks(s, env, hit) {
       const type = env.typeOf(target.name);
       if (field === 'InnerHtml' || (field === 'Text' && (/(?:Label|Literal|LinkButton|HyperLink)$/.test(type) || (!type && /^(lbl|lit|label)/i.test(target.name))) && /\.as[cp]x(\.cs)?$/i.test(info.file.path))) page(target, [{ seq: right }]);
     }
-    if (lang === 'go' && field === 'Path' && /exec\.Cmd/.test(text)) command(target, [Object.assign([...right], { label: null })], field);
+    if (lang === 'go' && field === 'Path' && holds(fn, /exec\.Cmd/)) command(target, [Object.assign([...right], { label: null })], field);
   }
 
   // --- What a function sends back as a page or as an address ---
@@ -326,10 +321,10 @@ export function checkSinks(s, env, hit) {
     const first = back.find((x) => x.op === undefined);
     if (JVM[lang] && first?.kind === 'text' && /^(?:redirect|forward):(?:https?:\/\/)?$/.test(plainOf(first.word)) && back.length > 1) {
       const from = inputsIn(back.slice(back.indexOf(first) + 2)).find((x) => !x.safeFor.has('file') && !checked(x) && !OWN_ADDRESS.test(x.from));
-      if (from && !REDIRECT_CHECKED.test(text)) hit('open-redirect', line(first), 'likely', `${env.name(from)} decides where visitors are sent`);
+      if (from && !holds(fn, REDIRECT_CHECKED)) hit('open-redirect', line(first), 'likely', `${env.name(from)} decides where visitors are sent`);
       return;
     }
-    if (!fn.route || NOT_PAGE.test(text) || NOT_PAGE.test(noteText(fn))) return;
+    if (!fn.route || holds(fn, NOT_PAGE) || NOT_PAGE.test(noteText(fn))) return;
     const isText = back.some((x) => x.op === '+') || first?.parts?.length > 1 || FORMATS.test(first ? pathOf(first) : '');
     const sendsText = (JVM[lang] && fn.route.answersText && /^String$/.test(fn.type)) || (lang === 'ruby' && fn.route.isBlock);
     const inEntity = JVM[lang] && first && /^(?:new )?ResponseEntity(?:\.|\()/.test(pathOf(first)) && TAG.test(textOf(info, first));

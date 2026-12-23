@@ -90,7 +90,7 @@ function readEnv(file, project, report) {
     if (!m || !m[3]) return;
     const [, name, , value] = m;
     if (PUBLIC_PREFIX.test(name) && PRIVATE_NAME.test(name) && !/ANON|PUBLISHABLE|PUBLIC_KEY/.test(name) && !HARMLESS_NAME.test(name)) report({ rule: 'secret-in-public-setting', file: file.path, line: i + 1, certainty: isSample ? 'likely' : 'confirmed', note: name, secrets: [value] });
-    const hasPassword = /:\/\/[^\s:/@]+:([^\s@]+)@([^\s/]+)/.exec(value);
+    const hasPassword = /:\/\/[^\s:/@]{1,200}:([^\s@]{1,200})@([^\s/]+)/.exec(value);
     const isSecret = (SECRET_FIELD.test(name.toLowerCase()) && looksLikeSecret(value, name)) || (hasPassword && !isSamplePassword(hasPassword[1], hasPassword[2])) || KEY_PATTERNS.some((k) => k.level !== 'public' && new RegExp(k.re.source).test(value) && !isMadeUp(value));
     if (!isSecret || (isSample && (SAYS_SAMPLE.test(value) || JUST_WORDS.test(value)))) return;
     secrets++;
@@ -123,7 +123,7 @@ function readConfig(file, report) {
 
 function readFirebaseRules(file, report) {
   const text = file.text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
-  for (const m of text.matchAll(/allow\s+([\w,\s]*(?:read|write|create|update|delete)[\w,\s]*?)\s*(?::\s*if\s+(true)\s*)?;/g)) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `${m[1].trim().replace(/\s+/g, ' ')} is allowed for everyone` });
+  for (const m of text.matchAll(/\ballow\s+([\w,\s]{1,200}?)(?::\s*if\s+true\s*)?;/g)) if (/read|write|create|update|delete/.test(m[1])) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `${m[1].trim().replace(/\s+/g, ' ')} is allowed for everyone` });
   for (const m of text.matchAll(/request\.time\s*<\s*timestamp\.date\((\d{4}),\s*(\d+),\s*(\d+)\)/g)) {
     if (new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) > new Date()) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `Test mode: open to everyone until ${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` });
   }

@@ -1,5 +1,5 @@
 // How the code of Java, Kotlin, C#, Go and Ruby is built: functions that are long, deep or hard to follow, loops that ask the database once per item, and names nobody uses.
-import { statementsOf } from './follow.js';
+import { statementsOf } from './text.js';
 import { each, pathOf, valuesOf } from './trees.js';
 
 const CONTROL = /^(if|else|for|foreach|while|switch|when|case|try|catch|do|using|lock|synchronized|select|unless|until|begin|rescue|elsif)$/;
@@ -49,9 +49,12 @@ function pathsIn(s, lang) {
 
 // The word in front of a block says what it is: "if (…) {", "for x := range list {", "xs.each do".
 function isControl(block) {
+  if (block.isControl !== undefined) return block.isControl;
   const { items } = block.owner;
-  for (let i = items.indexOf(block) - 1; i >= 0 && items[i].t !== 'block'; i--) if (items[i].t === 'id' && CONTROL.test(items[i].v)) return true;
-  return false;
+  let i = items.indexOf(block) - 1;
+  while (i >= 0 && items[i].t !== 'block' && !(items[i].t === 'id' && CONTROL.test(items[i].v))) i--;
+  block.isControl = i >= 0 && items[i].t !== 'block';
+  return block.isControl;
 }
 
 function depthOf(s, fn) {

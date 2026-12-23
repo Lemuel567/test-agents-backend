@@ -2,6 +2,8 @@
 const KNOWN_SETTINGS = /^(NODE_ENV|PORT|HOST|HOME|PATH|USER|PWD|CI|DEBUG|TZ|LANG|SHELL|TERM|VERCEL\w*|NETLIFY\w*|RENDER\w*|RAILWAY\w*|HEROKU\w*|npm_\w+|NEXT_RUNTIME|NEXT_PHASE|ANALYZE|JEST_WORKER_ID|VITEST\w*|BROWSER|PUBLIC_URL|BASE_URL|MODE|DEV|PROD|SSR|FORCE_COLOR|NO_COLOR|APPDATA|TMPDIR|TEMP|USERPROFILE|GITHUB_\w+|HTTPS?_PROXY|NO_PROXY|PLAYWRIGHT\w*|K_SERVICE|AWS_LAMBDA\w*|HOSTNAME|PYTHON\w*|VIRTUAL_ENV|WERKZEUG_\w+|FLASK_(ENV|DEBUG|APP|RUN_\w+)|SERVER_(NAME|PORT|SOFTWARE|PROTOCOL)|REMOTE_ADDR|REQUEST_\w+|DOCUMENT_ROOT|HTTP_\w+|DISPLAY|EDITOR|VISUAL|PAGER|COLUMNS|LINES|LOGNAME|USERNAME|COMPUTERNAME|SYSTEMROOT|WINDIR|COMSPEC|XDG_\w+|SSH_\w+|JAVA_HOME|GOPATH|DOTNET_\w+|ASPNETCORE_\w+|CODESPACE\w*|GITPOD\w*|CODESANDBOX\w*|COVERAGE\w*|NODE_(OPTIONS|PATH|APP_INSTANCE|V8_COVERAGE|TLS_REJECT_UNAUTHORIZED|EXTRA_CA_CERTS|USE_ENV_PROXY|NO_WARNINGS|DEBUG)|INIT_CWD|RUNNER_\w+|CIRCLE\w*|TRAVIS\w*|JENKINS\w*|GITLAB_\w+|BUILD_(NUMBER|ID)|EXPO_OS|JEST_\w+)$/;
 const TEMPLATE_README = /This template provides a minimal setup to get React working in Vite|# Getting Started with Create React App|This is a \[Next\.js\]\([^)]*\) project bootstrapped with|This template should help get you started developing with Vue|Everything you need to build a Svelte project|This project was generated (?:with|using) \[Angular CLI\]|# Astro Starter Kit|A new Flutter project\.|Look at the \[Nuxt(?: 3)? documentation\]/;
 
+const IN_PAGES = /\.(css|scss|sass|less|html?|jsx|tsx|vue|svelte|astro|php|erb|ejs|hbs|jsp|cshtml)$/i;
+
 export default {
   id: 'docs',
   surface: 'Docs and setup files',
@@ -17,7 +19,7 @@ export default {
     if (!readme || readme.path.split('/').length > 3) {
       if (hasCode) report({ rule: 'no-readme', certainty: 'confirmed' });
     } else {
-      const words = readme.text.replace(/<[^>]+>|!\[[^\]]*\]\([^)]*\)/g, ' ').trim();
+      const words = readme.text.replace(/<[^<>]+>|!\[[^[\]]*\]\([^()]*\)/g, ' ').trim();
       if (TEMPLATE_README.test(readme.text)) {
         const extra = words.split(TEMPLATE_README)[0].length;
         report({ rule: 'template-readme', file: readme.path, line: 1, certainty: extra > 400 ? 'potential' : 'confirmed' });
@@ -39,6 +41,14 @@ export default {
       if (/(^|\/)(docs?|tests?|design|\.github|screenshots?|fixtures?|examples?)\//i.test(a.path)) continue;
       const limit = a.kind === 'image' ? 700_000 : a.kind === 'media' ? 15_000_000 : Infinity;
       if (a.size > limit) report({ rule: 'large-image', file: a.path, certainty: 'confirmed', note: `${(a.size / 1_000_000).toFixed(1)} MB` });
+    }
+    for (const file of project.files) {
+      if (file.isTest || file.isExample || !IN_PAGES.test(file.path)) continue;
+      const largest = file.data.toSorted((a, b) => b.size - a.size)[0];
+      if (largest?.size > 150_000) report({
+        rule: 'large-image', file: file.path, line: file.lineAt(largest.index), certainty: 'confirmed', group: 'in the code', title: 'A large picture or font is written into the code',
+        note: `About ${Math.round((largest.size * 0.75) / 1000)} KB`, fix: 'Save it as a file of its own and link to it. The page can then show up first, and the browser keeps the file for the next visit.',
+      });
     }
   },
 };

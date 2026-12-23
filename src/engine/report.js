@@ -47,14 +47,14 @@ function placeOf(hit, project, withCode) {
   const place = { certainty: hit.certainty };
   if (hit.file) place.file = hit.file;
   if (hit.url) place.url = hit.url;
-  if (hit.line) place.line = hit.line;
+  if (hit.line) place.line = file ? file.shownLine(hit.line) : hit.line;
   if (hit.note) place.note = maskSecrets(hit.note, hit.secrets);
   if (hit.element) place.element = maskSecrets(hit.element, hit.secrets);
   if (withCode && file && hit.line > 0 && !/^(keys|lock)$/.test(file.lang) && !/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(file.path)) {
     const from = Math.max(1, hit.line - 1);
     // Mask the lines as one text first, so that a secret spread over lines is hidden too.
     const lines = mask(file.lines.slice(from - 1, hit.line + 1).map((l) => (l.length > 220 ? `${l.slice(0, 220)}…` : l)).join('\n'), hit.secrets).split('\n');
-    place.code = { from, lines };
+    place.code = { from: place.line - (hit.line - from), lines };
   }
   return place;
 }
@@ -159,9 +159,9 @@ function frameworksOf(project) {
   const found = FRAMEWORKS.filter(([name]) => project.hasPackage(name)).map(([, label]) => label);
   const code = project.codeText;
   const add = (re, label) => re.test(code) && found.push(label);
-  add(/^\s*(from|import)\s+django\b/m, 'Django');
-  add(/^\s*(from|import)\s+flask\b/m, 'Flask');
-  add(/^\s*(from|import)\s+fastapi\b/m, 'FastAPI');
+  add(/^[ \t]*(from|import)\s+django\b/m, 'Django');
+  add(/^[ \t]*(from|import)\s+flask\b/m, 'Flask');
+  add(/^[ \t]*(from|import)\s+fastapi\b/m, 'FastAPI');
   add(/\bIlluminate\\/, 'Laravel');
   add(/\bSymfony\\/, 'Symfony');
   add(/org\.springframework/, 'Spring');
@@ -170,7 +170,7 @@ function frameworksOf(project) {
   if (project.all.some((f) => f.name === 'pubspec.yaml' && /flutter:/.test(f.text))) found.push('Flutter');
   if (project.all.some((f) => f.name === 'AndroidManifest.xml')) found.push('Android');
   if (project.all.some((f) => /(^|[/-])Info\.plist$/.test(f.path) && /LSRequiresIPhoneOS|UILaunch/.test(f.text))) found.push('iPhone');
-  add(/^\s*(from|import)\s+(openai|anthropic|langchain\w*|llama_index|transformers|google\.generativeai)\b/m, 'AI model');
+  add(/^[ \t]*(from|import)\s+(openai|anthropic|langchain\w*|llama_index|transformers|google\.generativeai)\b/m, 'AI model');
   if (project.all.some((f) => f.lang === 'terraform')) found.push('Terraform');
   return [...new Set(found)];
 }

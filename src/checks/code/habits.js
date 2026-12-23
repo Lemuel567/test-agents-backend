@@ -3,7 +3,7 @@ import { MONEY_NAME, PERSON_NAME } from '../names.js';
 import { isPhoneApp } from '../phone/index.js';
 import { brief } from '../text/reading.js';
 import { innerType } from './answers.js';
-import { cleanText, textOfFunction } from './passwords.js';
+import { cleanText, codeOf, holds } from './text.js';
 
 const RUNS_ONCE = /^(main|Main|init|Init|Configure\w*|setup|setUp|SetUp|bootstrap|afterPropertiesSet|onStart|contextInitialized|run|seed\w*|Seed\w*|migrate\w*)$/;
 const LOOKUP = /categor|\btag|tags?$|role|countr|currenc|status|type|setting|config|language|locale|permission|option|level|plan|region|cit(?:y|ies)|state|faq|menu|feature/i; // Small tables that are meant to be read whole.
@@ -11,9 +11,9 @@ const LOOKUP = /categor|\btag|tags?$|role|countr|currenc|status|type|setting|con
 export function checkHabits(app, fn, hit) {
   const { info } = fn;
   const { lang } = info;
-  const text = textOfFunction(fn);
+  const text = codeOf(fn);
   if (!text) return;
-  const isServer = app.serverLangs.has(lang) || (lang !== 'kotlin' && /\bextends HttpServlet\b|\bPage_Load\(|\*http\.Request\b/.test(app.project.codeText));
+  const isServer = app.serverLangs.has(lang) || (lang !== 'kotlin' && /\bextends HttpServlet\b|\bPage_Load\(|\*http\.Request\b|<\s*(?:ApplicationController|ActionController::|Sinatra::)/.test(app.project.codeText));
   const first = fn.isRest ? null : lineOfText(fn, info);
   const at = (index) => (first === null ? fn.line : first + text.slice(0, index).split('\n').length - 1);
   if (fn.isRest) return;
@@ -29,7 +29,7 @@ export function checkHabits(app, fn, hit) {
   if (lang === 'go') ignoredErrors();
 
   function leftOpen() {
-    if (/^(java|kotlin)$/.test(lang) && /Cursor/.test(text)) for (const m of text.matchAll(/\bCursor\s+(\w+)\s*=\s*[^;]*\b(?:rawQuery|query)\s*\(/g)) opened(m, m[1]);
+    if (/^(java|kotlin)$/.test(lang) && holds(fn, /Cursor/)) for (const m of text.matchAll(/\bCursor\s+(\w+)\s*=\s*[^;]{0,300}?\b(?:rawQuery|query)\s*\(/g)) opened(m, m[1]);
     for (const m of text.matchAll(OPENS[lang])) opened(m, m[1], m[2]);
   }
   function opened(m, name, kind = '') {
@@ -41,7 +41,8 @@ export function checkHabits(app, fn, hit) {
     if (ends.test(after)) return;
     // Someone else may close it: it is returned, kept, or handed to a function of the app.
     if (new RegExp(`\\breturn\\b[^;\\n]*\\b${name}\\b(?!\\.)|=\\s*(?:&|\\*)?${name}\\s*(?:[;,)]|$)|\\bnew\\s+[\\w.<>]+\\([^;]*\\b${name}\\b|\\{[^{}]*\\b\\w+:\\s*${name}\\s*[,}]`, 'm').test(after)) return;
-    if ([...after.matchAll(new RegExp(`(\\w+)\\([^()]*\\b${name}\\b(?!\\.)[^()]*\\)`, 'g'))].some((c) => app.byName.has(c[1]) || /^(set|add|put|register|append|with|New)/.test(c[1]))) return;
+    // bufio.NewScanner(file) only reads it.
+    if ([...after.matchAll(new RegExp(`((?:\\w+\\.)?)(\\w+)\\([^()]*\\b${name}\\b(?!\\.)[^()]*\\)`, 'g'))].some((c) => app.byName.has(c[2]) || (/^(set|add|put|register|append|with|New)/.test(c[2]) && !/^(?:bufio|csv|json|xml|gob|gzip|zip|zlib|flate|tar|io|image|binary)\.$/.test(c[1])))) return;
     if (lang === 'go' && /\.Do$|^http\./.test(kind) && !new RegExp(`\\b${name}\\.`).test(after) && !/\breturn\b/.test(after)) return;
     hit('left-open', at(m.index), 'likely', `"${name}" is never closed${lang === 'go' && /^http\.|\.(?:Do|Get|Post)$/.test(kind) ? `. Add defer ${name}.Body.Close()` : ''}`);
   }
@@ -49,7 +50,7 @@ export function checkHabits(app, fn, hit) {
   // repository.findById(id).get(), context.Users.First(u => u.Id == id)
   function missingRecords() {
     if (lang === 'java' || lang === 'kotlin') {
-      if (/isPresent\(|isEmpty\(|existsById\(|orElse/.test(text)) return;
+      if (holds(fn, /isPresent\(|isEmpty\(|existsById\(|orElse/)) return;
       for (const m of text.matchAll(/\b\w+\.find(?:One)?By\w+\(([^;{}]{0,120}?)\)\s*\.get\(\)/g)) {
         if (/\.get(?:Id|Email|User[nN]ame|Name)\(\)|\b(?:current|principal|auth|saved|logged)\w*/i.test(m[1])) continue; // Something that was there a moment ago.
         if (fn.route || fn.params.some((p) => new RegExp(`\\b${p.name.replace(/\W/g, '')}\\b`).test(m[1]))) return void hit('missing-record', at(m.index), fn.route ? 'likely' : 'potential', `${brief(m[0], 60)} fails when nothing is found`);
@@ -72,7 +73,7 @@ export function checkHabits(app, fn, hit) {
 
   function loadsAll() {
     if (isFilling || /^(?:init|seed|export|report|sync|count|refresh|reload|rebuild|index(?:All|Into)|migrate|schedul|import|download|clean|purge)/i.test(fn.name)) return;
-    if (fn.notes.some((n) => /^(Scheduled|Cacheable|PostConstruct|EventListener|Bean)$/.test(n.name)) || /[pP]age(?:able|Request|Number|Size|Index)?\b|\b[lL]imit\b|paginate|pagy|Take\(|\.per\(/.test(text)) return;
+    if (fn.notes.some((n) => /^(Scheduled|Cacheable|PostConstruct|EventListener|Bean)$/.test(n.name)) || holds(fn, /[pP]age(?:able|Request|Number|Size|Index)?\b|\b[lL]imit\b|paginate|pagy|Take\(|\.per\(/)) return;
     const m = LOADS_ALL[lang].exec(text);
     if (m && !LOOKUP.test(m[1]) && !LOOKUP.test(fn.name)) hit('load-everything', at(m.index), fn.route ? 'likely' : 'potential', `${brief(m[0].replace(/^=\s*/, ''), 50)} has no limit`);
   }
@@ -126,7 +127,7 @@ const LEFTOVER = {
   java: /\b\w+\.printStackTrace\(\s*\)/,
   kotlin: /\b\w+\.printStackTrace\(\s*\)/,
   csharp: /\bDebugger\.Break\(/,
-  ruby: /\bbinding\.(?:pry|irb|break)\b|^\s*(?:byebug|debugger)\s*$/m,
+  ruby: /\bbinding\.(?:pry|irb|break)\b|^[ \t]*(?:byebug|debugger)\s*$/m,
 };
 
 // --- Values that belong to one visitor, kept where all visitors share them ---
@@ -154,7 +155,7 @@ export function checkShared(app, info, hit) {
       if (field.notes.length || /^(?:final|const|readonly)/.test(field.type) || TOOL.test(name) || TOOL.test(innerType(field.type)) || !(PERSON_NAME.test(name) || /^(?:User|Account|Customer|Member|Cart|Session|Principal)$/.test(innerType(field.type)))) continue;
       for (const m of cls.methods) {
         if (m.name === cls.name || m.isBlock || RUNS_ONCE.test(m.name) || (m.name.toLowerCase() === `set${name.toLowerCase().replace(/^_/, '')}` && m.params.length === 1 && !m.route) || m.notes.some((n) => /^(PostConstruct|Autowired|Scheduled|EventListener|Bean)$/.test(n.name))) continue;
-        const text = textOfFunction(m);
+        const text = codeOf(m);
         const plain = name.replace(/\W/g, '');
         const set = new RegExp(`(?<![\\w.])((?:this|${cls.name})\\.)?${plain}\\s*(?:=(?!=)|\\+=)\\s*([^;\\n]*)`).exec(text);
         if (!set || seen.has(name) || (!set[1] && (m.params.some((p) => p.name === name) || new RegExp(`[\\w>\\]]\\s+${plain}\\s*[=;,)]`).test(text.replace(/\b(?:return|else)\s/g, ''))))) continue;
@@ -179,7 +180,7 @@ function sharedInGo(app, info, hit) {
     if (!(isMap ? !hasLock : isPersonal)) continue;
     for (const fn of app.infos.filter((i) => i.package === info.package).flatMap((i) => i.functions)) {
       if (fn.name === 'init' || fn.name === 'main' || !(fn.route || fn.params.some((p) => /http\.Request|gin\.Context|echo\.Context|fiber\.Ctx/.test(p.type)))) continue;
-      const own = textOfFunction(fn);
+      const own = codeOf(fn);
       const set = new RegExp(isMap ? `(?<![\\w.])(?:${name}\\[[^\\]\\n]*\\]\\s*(?:=(?!=)|\\+=|\\+\\+)|delete\\(\\s*${name}\\s*,)` : `(?<![\\w.])${name}\\s*=(?!=)`).exec(own);
       if (!set || new RegExp(`(?<![\\w.])(?:var\\s+${name}\\b|${name}(?:\\s*,\\s*\\w+)?\\s*:=)`).test(own)) continue;
       hit('shared-between-visitors', lineOfText(fn, fn.info) + own.slice(0, set.index).split('\n').length - 1, 'likely', isMap ? `Several visitors can change the map "${name}" at the same moment. Go stops the app when that happens` : `"${name}" is the same for everybody`, undefined, fn.info.file.path);

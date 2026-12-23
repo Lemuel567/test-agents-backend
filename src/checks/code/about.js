@@ -1,6 +1,7 @@
 // What the function behind an address does: does it look at who is logged in, at a role, at the owner of a record?
-import { codeOf, follow } from './follow.js';
+import { follow } from './follow.js';
 import { REQUEST_NOTE } from './names.js';
+import { codeOf } from './text.js';
 import { each, isNumberType, textOf, valuesOf } from './trees.js';
 
 export const AUTH = /SecurityContextHolder|getUserPrincipal\(|getRemoteUser\(|AuthenticationPrincipal|\bPrincipal\s+\w+|\bAuthentication\s+\w+|getSession\([^)]*\)\s*\.getAttribute\(|\bses(?:sion)?\.getAttribute\(|[vV]alidate\w*Session|User\.(?:Identity|FindFirst|Claims|IsInRole|GetUserId)|\bSession\["|[uU]serManager\.GetUser|\bcurrent_?[uU]ser|CurrentUser|\bsession\[|signed_in\?|logged_in\?|authenticate\w*!?|[aA]uthorization\b|\.MustGet\(|\.Get\("\w*(?:user|uid|claims)\w*"\)|\bclaims\b|Unauthorized|UNAUTHORIZED|Auth::|auth\(\)|->user\(\)|\b401\b|\bjwt\b|JWT|(?:[pP]arse|[vV]erify|[eE]xtract|[cC]heck|[gG]et\w*From)Token/;
@@ -9,7 +10,7 @@ const ROLE = /hasRole|hasAuthority|hasAnyRole|hasPermission|is_?[aA]dmin|IsInRol
 const SELF = /current_?user|[pP]rincipal|SecurityContext|authentication\.getName|Auth::|->user\(\)|auth\(\)|\bsession\[|\bSession\[|getAttribute\(|getSession|GetSession|my_user|UserFrom|FromContext|FromToken|MustGet\(|\.Value\(|\bclaims\b|Locals\(|GetUserAsync|GetUserId|User\.(?:Identity|Find|Claims)|(?<!\.)\b(?:get|Get)\w*User(?:Id|ID|name)?\(|[A-Z]\w*(?:Context|Holder|Utils?|Util)\.get\w*\(|isOwner|is_owner|\bcan\?|\bauthorize\b/;
 const OWNER = /user_?id|\bowner|getOwner|\bauthor(?!i[sz])|getAuthor|\buid\b/i;
 const BY_ID = /(?:[fF]ind|[gG]et|[lL]oad|[fF]etch|[sS]elect|[rR]ead|[dD]elete|[rR]emove|[uU]pdate|[wW]here|First|Single)\w*!?\s*\(?[^;\n]{0,90}\b(?:\w*[iI][dD]|\w*I[dD]|slug|pk|uuid)\b/;
-const WRITES = /\.(?:save\w*|persist|merge|insert\w*|Insert\w*|Add(?:Async|Range\w*)?|Update\w*|Remove\w*|SaveChanges\w*|Save|Create\w*|Delete\w*|delete\w*|remove\w*|update\w*|create\w*|destroy\w*|executeUpdate|Exec|store|sync|attach|detach)[!?]?(?=\s*[(\n]|$)|->(save|update|delete|create|sync|attach|detach)\(|\b(?:INSERT\s+INTO|UPDATE\s+[\w`"]+\s+SET|DELETE\s+FROM)\b/m;
+const WRITES = /\.(?:save\w*|persist|merge|insert\w*|Insert\w*|Add(?:Async|Range\w*)?|Update\w*|Remove\w*|SaveChanges\w*|Save|Create\w*|Delete\w*|delete\w*|remove\w*|update\w*|create\w*|destroy\w*|executeUpdate|Exec|store|sync|attach|detach)[!?]?(?=\s*[(\n]|$)|->(?:save|update|delete|create|sync|attach|detach)\(|::(?:create|insert\w*|upsert|destroy|updateOrCreate|firstOrCreate|forceCreate)\(|\b(?:INSERT\s+INTO|UPDATE\s+[\w`"]+\s+SET|DELETE\s+FROM)\b/m;
 const READS = /[rR]epositor|\b\w*[dD]ao\b|[sS]ervice|jdbc|[qQ]uery|\.(?:[fF]ind|[gG]et|[aA]ll|[wW]here|[sS]elect|[fF]irst|[lL]ist|[lL]oad|[fF]etch)\w*|_context|\bdb\b|DB\(|::(?:find|all|where|get|first|paginate)/;
 const SIGNED = /signature|hmac|constructEvent|ConstructEvent|verify\w*(?:Signature|Webhook)|Webhook::/i;
 

@@ -7,11 +7,11 @@ import { checkFlutter, pubspecPackages } from './flutter.js';
 const FRAMEWORKS = ['react-native', 'expo', '@capacitor/core', 'cordova-android', 'cordova-ios'];
 
 // What only code for a phone brings in.
-const PHONE_CODE = { dart: /package:flutter\//, swift: /^\s*import\s+UIKit\b/m, kotlin: /^\s*import\s+androidx?\./m, java: /^\s*import\s+androidx?\./m };
+const PHONE_CODE = { dart: /package:flutter\//, swift: /^[ \t]*import\s+UIKit\b/m, kotlin: /^[ \t]*import\s+androidx?\./m, java: /^[ \t]*import\s+androidx?\./m };
 
 export const isPhoneApp = (project) => project.hasPackage(...FRAMEWORKS)
   || project.files.some((f) => !f.isTest && PHONE_CODE[f.lang]?.test(f.text))
-  || project.files.some((f) => !f.isTest && (f.name === 'AndroidManifest.xml' || (/(^|[/-])Info\.plist$/.test(f.path) && /LSRequiresIPhoneOS|UILaunch|UIApplicationSceneManifest/.test(f.text)) || (f.name === 'pubspec.yaml' && /^\s+sdk:\s*flutter/m.test(f.text))))
+  || project.files.some((f) => !f.isTest && (f.name === 'AndroidManifest.xml' || (/(^|[/-])Info\.plist$/.test(f.path) && /LSRequiresIPhoneOS|UILaunch|UIApplicationSceneManifest/.test(f.text)) || (f.name === 'pubspec.yaml' && /^[ \t]+sdk:\s*flutter/m.test(f.text))))
   || project.all.some((f) => f.name === 'project.pbxproj' && /SDKROOT = iphoneos/.test(f.text));
 
 export default {
@@ -46,8 +46,8 @@ const NOT_LOGIN = /push|fcm|apns|device|notif|csrf|count|expir/i;
 const STORES = {
   dart: /\b\w*[pP]ref\w*\s*\.\s*setString\s*\(\s*([^,]+),\s*([^;]+?)\)|\b\w*(?:[bB]ox|[sS]torage)\w*\s*\.\s*(?:write|put)\s*\(\s*(['"][^'"]+['"])\s*,\s*([^;]+?)\)/g,
   swift: /UserDefaults\s*\.\s*standard\s*\.\s*set(?:Value)?\s*\(\s*([^,]+),\s*forKey\s*:\s*([^)]+)\)|@AppStorage\s*\(\s*("[^"]+")/g,
-  java: /\.\s*putString\s*\(\s*([^,]+),\s*([^;\n]+?)\)/g,
-  kotlin: /\bputString\s*\(\s*([^,]+),\s*([^;\n]+?)\)/g,
+  java: /\.\s*putString\s*\(\s*([^,;]{1,200}),\s*([^;\n]{1,300}?)\)/g,
+  kotlin: /\bputString\s*\(\s*([^,;]{1,200}),\s*([^;\n]{1,300}?)\)/g,
 };
 const ADVICE = { dart: 'SharedPreferences is an ordinary file. Use flutter_secure_storage', swift: 'UserDefaults is an ordinary file. Use the Keychain', java: 'SharedPreferences is an ordinary file. Use the Android Keystore', kotlin: 'SharedPreferences is an ordinary file. Use the Android Keystore' };
 

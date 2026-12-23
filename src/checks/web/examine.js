@@ -1,5 +1,6 @@
 // Looks at one HTML page or template. Used for files in the app and for pages of a live site.
 import { parse, parseFragment } from 'parse5';
+import { replaceParts } from '../text/reading.js';
 
 const CLICKS = /^(onclick|@click(\..*)?|v-on:click(\..*)?|\(click\)|on:click(\|.*)?|ng-click|x-on:click(\..*)?)$/;
 const DEFAULT_TITLES = /^(document|untitled( document)?|react app|vite app|vite \+ \w+(?: \+ \w+)?|next\.js|create next app|new page|page title|title|home( ?page)?|index|welcome|my app|app|test|website|web page|angular|svelte ?app|nuxt)$/i;
@@ -10,18 +11,20 @@ const ROLES = new Set('alert alertdialog application article banner blockquote b
 // Replaces template code, so that what is left can be read as HTML. Line breaks stay where they are.
 export function withoutTemplateCode(text) {
   const blank = (m, mark) => mark + m.slice(mark.length).replace(/[^\n]/g, ' ');
-  return text
-    .replace(/<\?(?:php|=)?[\s\S]*?(?:\?>|$(?![\s\S]))/g, (m) => blank(m, /^<\?=|echo|print/.test(m) ? 'x' : ''))
-    .replace(/<%[\s\S]*?%>/g, (m) => blank(m, /^<%[=-]/.test(m) ? 'x' : ''))
-    .replace(/\{%[\s\S]*?%\}|\{#[\s\S]*?#\}/g, (m) => blank(m, /trans|_\(|url/.test(m) ? 'x' : ''));
+  let out = text.replace(/<\?(?:php|=)?[\s\S]*?(?:\?>|$(?![\s\S]))/g, (m) => blank(m, /^<\?=|echo|print/.test(m) ? 'x' : ''));
+  out = replaceParts(out, /<%/g, /%>/g, (m) => blank(m, /^<%[=-]/.test(m) ? 'x' : ''));
+  out = replaceParts(out, /\{#/g, /#\}/g, (m) => blank(m, ''));
+  return replaceParts(out, /\{%/g, /%\}/g, (m) => blank(m, /trans|_\(|url/.test(m) ? 'x' : ''));
 }
+
+const DEEPEST = 512; // Browsers stop there as well.
 
 // `written` is the text before template code was taken out.
 export function parsePage(text, written = text) {
   const isFull = /<(html|head|body)[\s>]|<!doctype html/i.test(text);
   const root = (isFull ? parse : parseFragment)(text, { sourceCodeLocationInfo: true });
   const elements = [];
-  const visit = (node, parent) => {
+  const visit = (node, parent, depth) => {
     if (node.tagName && node.sourceCodeLocation) {
       const attrs = Object.create(null);
       for (const a of node.attrs) attrs[a.name] = a.value;
@@ -30,9 +33,11 @@ export function parsePage(text, written = text) {
       elements.push(el);
       parent = el;
     }
-    for (const child of node.content?.childNodes ?? node.childNodes ?? []) visit(child, parent);
+    const children = node.content?.childNodes ?? node.childNodes ?? [];
+    if (depth > DEEPEST) children.length = 0;
+    for (const child of children) visit(child, parent, depth + 1);
   };
-  visit(root, null);
+  visit(root, null, 0);
   return { isFull, elements, hasHead: /<head[\s>]/i.test(text), text: written };
 }
 

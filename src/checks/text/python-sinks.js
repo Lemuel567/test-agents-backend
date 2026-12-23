@@ -79,10 +79,10 @@ export function checkSinks(l, taintOf, isChecked, env) {
       if (from && !isChecked(from)) keepHandOver(project, { views: [view], name, from: label(from), file: file.path, line });
     }
   }
-  const pathChecked = /secure_filename|basename|safe_join|realpath|commonpath|abspath|is_relative_to|\.\.["'/]/.test(around);
+  const pathChecked = () => /secure_filename|basename|safe_join|realpath|commonpath|abspath|is_relative_to|\.\.["'/]/.test(around);
   for (const c of callsIn(code, /^(open|send_file|FileResponse|os\.(remove|unlink|listdir|rename)|shutil\.\w+|io\.open|FileSystemStorage)$/)) {
     const from = taintOf(at(c));
-    if (from && !pathChecked && !isChecked(from)) hit('path-traversal', line, from.by ? 'potential' : 'likely', `${label(from)} is part of the file path`);
+    if (from && !pathChecked() && !isChecked(from)) hit('path-traversal', line, from.by ? 'potential' : 'likely', `${label(from)} is part of the file path`);
   }
   for (const c of callsIn(code, /^(requests|httpx|aiohttp|session|client)\.(get|post|put|patch|delete|head|request)$|^(urllib\.request\.)?urlopen$/)) {
     const index = /\.request$/.test(c.name) && !/urllib/.test(c.name) ? 1 : 0;
@@ -118,8 +118,8 @@ export function checkSinks(l, taintOf, isChecked, env) {
     else if (/md5|sha1/.test(c.name) && !/etag|cache|checksum|gravatar|digest_size|fingerprint|usedforsecurity/i.test(`${code} ${around.slice(0, 400)}`)) hit('weak-hash', line, 'potential', `Uses ${c.name.split('.')[1]}`);
   }
   // Passwords compared or searched as plain text.
-  if (fn && !/hash|bcrypt|argon|crypt|verify|digest/i.test(around)) {
-    const compare = /([\w.]+(?:\[["'][\w-]+["']\])?)\s*[!=]=\s*([\w.]+(?:\[["'][\w-]+["']\])?)/.exec(code);
+  if (fn && !(fn.usesHash ??= /hash|bcrypt|argon|crypt|verify|digest/i.test(around))) {
+    const compare = /(?<![\w.])([\w.]+(?:\[["'][\w-]+["']\])?)\s*[!=]=\s*([\w.]+(?:\[["'][\w-]+["']\])?)/.exec(code);
     if (compare) {
       const names = compare.slice(1, 3).map((x) => /\[["']([\w-]+)["']\]$/.exec(x)?.[1] ?? x.split('.').at(-1));
       if (names.every((n) => PASSWORD.test(n)) && compare[1] !== compare[2]) hit('plain-text-password', line, 'likely', brief(compare[0], 60));

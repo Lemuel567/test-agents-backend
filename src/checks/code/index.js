@@ -1,9 +1,10 @@
 // Java, Kotlin, C#, Go and Ruby: reads them as functions, and follows what visitors send.
+import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
 import { named } from '../text/reading.js';
 import { checkAnswers } from './answers.js';
 import { checkBusiness } from './business.js';
-import { codeOf, createApp, follow, handOver, passOn } from './follow.js';
+import { createApp, follow, handOver, passOn } from './follow.js';
 import { checkHabits, checkMoneyTypes, checkShared } from './habits.js';
 import { checkPasswords } from './passwords.js';
 import { FLOW_LANGS, readCode } from './read.js';
@@ -11,8 +12,9 @@ import { routesOf } from './routes.js';
 import { codeOfPage, isServerPage } from './server-pages.js';
 import { checkShape, checkUnused } from './shape.js';
 import { checkSinks } from './sinks.js';
+import { codeOf } from './text.js';
 
-const ROUNDS = 8;
+const ROUNDS = 25; // A value that goes through more functions than this is lost sight of.
 const LIMIT_MS = 60_000;
 const PER_FUNCTION = [checkShape, checkPasswords, checkAnswers, checkHabits, checkBusiness];
 const PER_FILE = [checkUnused, checkShared, checkMoneyTypes];
@@ -25,7 +27,9 @@ export function readApp(project) {
   if (!known.has(project)) {
     const files = project.files.filter((f) => !f.isTest);
     const pages = files.filter(isServerPage).map((f) => codeOfPage(f, project)).filter(Boolean);
-    const app = createApp([...files.filter((f) => FLOW_LANGS.includes(f.lang)), ...pages].map((f) => readCode(f)), project);
+    const guard = createGuard();
+    const app = createApp([...files.filter((f) => FLOW_LANGS.includes(f.lang)), ...pages].map((f) => guard.run(f.path, () => readCode(f))).filter(Boolean), project);
+    app.guard = guard;
     app.routes = routesOf(app, project);
     app.serverLangs = new Set(app.routes.map((r) => project.byPath.get(r.file)?.lang)); // Languages in which the app answers visitors
     known.set(project, app);
@@ -35,6 +39,7 @@ export function readApp(project) {
 
 const partsOf = (info) => [...info.functions.filter((fn) => !fn.inner), ...(info.blocks ?? []), ...(info.rest ? [info.rest] : [])];
 
+// Returns what was reported where, and whether there was time for all of it.
 export function checkFlow(app, report) {
   const all = app.infos.flatMap(partsOf);
   const until = Date.now() + LIMIT_MS;
@@ -42,13 +47,15 @@ export function checkFlow(app, report) {
   for (let round = 0; round < ROUNDS && waiting.size && Date.now() < until; round++) {
     const next = new Set();
     for (const fn of waiting) {
-      follow(app, fn, (s, env) => {
+      if (Date.now() > until) break;
+      app.guard.run(fn.info.file.path, () => follow(app, fn, (s, env) => {
         for (const changed of passOn(app, s, env)) next.add(changed);
         if (!fn.info.file.isPage) handOver(app, s, env);
-      });
+      }));
     }
     waiting = next;
   }
+  const isWhole = Date.now() < until;
   // The same values can be shown by a template in another language: Thymeleaf, Razor.
   for (const h of app.handed) {
     const { fn } = h;
@@ -65,11 +72,13 @@ export function checkFlow(app, report) {
   for (const info of app.infos) {
     const hit = hitIn(info);
     for (const fn of partsOf(info)) {
-      if (Date.now() > until + LIMIT_MS) return seen;
-      follow(app, fn, (s, env) => checkSinks(s, env, hit));
-      for (const check of PER_FUNCTION) check(app, fn, hit);
+      if (Date.now() > until + LIMIT_MS) return { seen, isWhole: false };
+      app.guard.run(info.file.path, () => {
+        follow(app, fn, (s, env) => checkSinks(s, env, hit));
+        for (const check of PER_FUNCTION) check(app, fn, hit);
+      });
     }
-    for (const check of PER_FILE) check(app, info, hit);
+    app.guard.run(info.file.path, () => { for (const check of PER_FILE) check(app, info, hit); });
   }
-  return seen;
+  return { seen, isWhole };
 }

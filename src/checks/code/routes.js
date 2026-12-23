@@ -98,7 +98,7 @@ function javaRoutes(app, project, add) {
 }
 
 // A handler written on the spot: a function made of the statements in its block.
-const antPattern = (text) => new RegExp(`^${text.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\/\*\*$/, '\u0002').replace(/\*\*/g, '\u0001').replace(/\*/g, '[^/]*').replace(/\{[^}]*\}/g, '[^/]*').replace(/\?/g, '.').replaceAll('\u0002', '(?:/.*)?').replaceAll('\u0001', '.*')}/?$`);
+const antPattern = (text) => new RegExp(`^${text.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\/\*\*$/, '\u0002').replace(/\*\*/g, '\u0001').replace(/\*/g, '[^/]*').replace(/\{[^{}]*\}/g, '[^/]*').replace(/\?/g, '.').replaceAll('\u0002', '(?:/.*)?').replaceAll('\u0001', '.*')}/?$`);
 
 // .requestMatchers("/login").permitAll().anyRequest().authenticated()
 function securityRules(app) {

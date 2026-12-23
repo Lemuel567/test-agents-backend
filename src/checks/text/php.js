@@ -1,4 +1,5 @@
 // Flaws in PHP code. php-input.js works out which values a visitor can choose.
+import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
 import { isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { readPhp } from './php-code.js';
@@ -15,8 +16,9 @@ export default {
   notApplicable: 'The app has no PHP code.',
   applies: (project) => project.files.some((f) => f.lang === 'php'),
 
-  async run({ project, report }) {
-    const infos = project.files.filter((f) => f.lang === 'php' && !f.isTest).map(readPhp);
+  async run({ project, report, note }) {
+    const guard = createGuard();
+    const infos = project.files.filter((f) => f.lang === 'php' && !f.isTest).map((f) => guard.run(f.path, () => readPhp(f))).filter(Boolean);
     const app = createPhpApp(infos);
     const results = new Map();
     const until = Date.now() + TIME_LIMIT;
@@ -24,11 +26,12 @@ export default {
     let waiting = new Set(infos);
     for (let round = 0; waiting.size && round < 8; round++) {
       const changed = new Set();
-      for (const info of waiting) if (!round || Date.now() < until) results.set(info, checkFile(info, app, project, changed));
+      for (const info of waiting) if (!round || Date.now() < until) results.set(info, guard.run(info.file.path, () => checkFile(info, app, project, changed)) ?? results.get(info) ?? []);
       waiting = changed;
     }
     for (const hits of results.values()) hits.forEach(report);
     checkForms(infos.map((info) => info.file), report);
+    guard.tell(note);
   },
 };
 
@@ -57,7 +60,7 @@ function checkFile(info, app, project, changed) {
     if (echo && !/header\(\s*['"]content-type:\s*(application\/json|text\/plain)/i.test(whole)) html(echo[1], code);
 
     // return view('search', ['q' => $q])->with('page', $page), or view('search', compact('q'))
-    for (const c of callsIn(bare, /^(?:view|View::make|Inertia::render)$/)) {
+    if (callsIn(bare, /^(?:view|View::make|Inertia::render)$/).length) {
       const views = [/\b(?:view|make|render)\(\s*["']([\w./-]+)["']/.exec(code)?.[1].replace(/\./g, '/')].filter(Boolean); // 'shop.search' is shop/search.blade.php
       const pairs = [...[...code.matchAll(/["'](\w+)["']\s*=>\s*([^,\]]+)/g), ...code.matchAll(/->with\(\s*["'](\w+)["']\s*,\s*([^;]+)\)/g)].map((m) => [m[1], m[2]]), ...[...code.matchAll(/\bcompact\(([^)]*)\)/g)].flatMap((m) => [...m[1].matchAll(/["'](\w+)["']/g)].map((x) => [x[1], `$${x[1]}`]))];
       for (const [name, value] of pairs) {
@@ -139,7 +142,7 @@ function checkFile(info, app, project, changed) {
       const literal = /^(["'])([^"'$]*)\1\s*;?\s*$/.exec(a.written);
       if (literal && SECRET_FIELD.test(a.name) && looksLikeSecret(literal[2], a.name)) hit('hardcoded-secret', line, 'likely', `The value of "$${a.name}" is written out`, [literal[2]]);
       const from = checked(a.value) ? null : taintOf(a.value, 'html');
-      if (from && s.strings.some((q, k) => /<[a-z][^>]*>/i.test(q.value) && holesOf(s, k).some((h) => taintOf(h.expression, 'html')))) hit('xss-from-input', line, sureOfPage(from), `${from} is joined into HTML`);
+      if (from && s.strings.some((q, k) => /<[a-z][^<>]*>/i.test(q.value) && holesOf(s, k).some((h) => taintOf(h.expression, 'html')))) hit('xss-from-input', line, sureOfPage(from), `${from} is joined into HTML`);
     }
   });
 

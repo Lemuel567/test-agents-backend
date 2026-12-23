@@ -165,8 +165,8 @@ function value(items, at, seq, lang) {
     i++;
     i = called(items, i, v, v, lang, seq);
   }
-  // .name(…), ?.name, ::name, [index]
-  for (; i < items.length;) {
+  // .name(…), ?.name, ::name, [index]. A chain of more than 500 calls is cut in two.
+  while (i < items.length && v.steps.length < 500) {
     const x = items[i];
     if (x.t === 'op' && ((lang === 'php' ? /^(->|\?->|::)$/ : /^(\.|\?\.|&\.|::|!!)$/).test(x.v) || (x.v === '!' && lang === 'csharp' && !x.sp && /^[.,[(]$|^$/.test(items[i + 1]?.v ?? '')) || (x.v === '?' && items[i + 1]?.v === '[' && !items[i + 1].sp && lang === 'csharp'))) {
       if (x.v === '!!' || x.v === '!' || x.v === '?') {
@@ -229,7 +229,8 @@ function called(items, at, target, v, lang, seq) {
   const starts = x.t === 'str' || x.t === 'num' || x.t === 'sym' || x.t === 'label' || (x.t === 'id' && !RUBY_STOP.test(x.v) && !/^(else|end|elsif|when)$/.test(x.v)) || (x.t === 'group' && x.v === '[' && /^(puts|p|return|raise|yield|render|system|exec|where|order|select)$/.test(target.name)) || (x.t === 'op' && /^(\*|&|-|::|!|->|\*\*)$/.test(x.v) && next && !next.sp);
   if (!starts || /^(self|nil|true|false|super)$/.test(target.name) || /^@/.test(target.name)) return i;
   let end = i;
-  while (end < items.length && !(items[end].t === 'id' && RUBY_STOP.test(items[end].v)) && !(items[end].t === 'block' && items[end].v === 'do')) end++;
+  while (end < items.length && end - i <= 500 && !(items[end].t === 'id' && RUBY_STOP.test(items[end].v)) && !(items[end].t === 'block' && items[end].v === 'do')) end++;
+  if (end - i > 500) return i; // Not code that somebody wrote.
   target.args = argumentsOf(items.slice(i, end), lang);
   target.bare = true;
   v.e = items[end - 1].e;

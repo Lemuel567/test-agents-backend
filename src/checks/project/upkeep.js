@@ -1,4 +1,6 @@
 // Things that make code harder to look after: copies, leftovers, huge files and unfinished merges.
+import { textsIn, withoutComments } from '../text/reading.js';
+
 const MANY = new Intl.NumberFormat('en-US');
 const WINDOW = 12; // Lines that must match before a copy counts.
 const HASH_COMMENT = /^(python|ruby|shell|yaml|config|docker|env|terraform)$/;
@@ -53,7 +55,14 @@ function readComments(file, report) {
   });
   flush(file.lines.length);
   if (file.lang !== 'typescript' || file.isTest || /\.d\.ts$/.test(file.path)) return;
-  const code = file.text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|(["'`])(?:\\.|(?!\1)[^\\\n])*\1/g, (m) => m.replace(/[^\n]/g, ' '));
+  let code = withoutComments(file.text, file.lang);
+  const blanks = [];
+  let from = 0;
+  for (const { index, end } of textsIn(code, ['"', "'", '`'], { oneLine: true })) {
+    blanks.push(code.slice(from, index), code.slice(index, end).replace(/[^\n]/g, ' '));
+    from = end;
+  }
+  code = blanks.join('') + code.slice(from);
   const anys = [...code.matchAll(/(?::\s*|\bas\s+|<|,\s*|\|\s*)any\b(?=\s*(?:[\])},;=>|{\n]|$))/gm)];
   if (anys.length < 3) return; // One or two are often fair.
   for (const m of anys) report({ rule: 'type-checks-skipped', file: file.path, line: file.lineAt(m.index + m[0].length - 1), certainty: 'confirmed', note: '"any" is used as a type' });

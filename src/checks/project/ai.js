@@ -6,7 +6,7 @@ import { LIMITER } from './logins.js';
 
 const SCRIPT = /^(javascript|typescript|vue|svelte|astro)$/;
 const PHONE = /^(dart|swift|kotlin|java)$/;
-const LIBRARY = /['"](?:openai|@anthropic-ai\/[\w-]+|@google\/(?:generative-ai|genai)|ai|@ai-sdk\/[\w-]+|langchain|@langchain\/[\w-]+|cohere-ai|replicate|groq-sdk|@mistralai\/mistralai|ollama|@huggingface\/inference|together-ai)(?:\/[\w./-]+)?['"]|^\s*(?:from|import)\s+(?:openai|anthropic|google\.generativeai|google\.genai|langchain\w*|llama_index|cohere|mistralai|groq|transformers|ollama|litellm|crewai|autogen|smolagents|pydantic_ai|huggingface_hub)\b|\bfrom\s+google\s+import\s+genai\b|package:(?:google_generative_ai|dart_openai|chat_gpt_sdk|langchain\w*)\//m;
+const LIBRARY = /['"](?:openai|@anthropic-ai\/[\w-]+|@google\/(?:generative-ai|genai)|ai|@ai-sdk\/[\w-]+|langchain|@langchain\/[\w-]+|cohere-ai|replicate|groq-sdk|@mistralai\/mistralai|ollama|@huggingface\/inference|together-ai)(?:\/[\w./-]+)?['"]|^[ \t]*(?:from|import)\s+(?:openai|anthropic|google\.generativeai|google\.genai|langchain\w*|llama_index|cohere|mistralai|groq|transformers|ollama|litellm|crewai|autogen|smolagents|pydantic_ai|huggingface_hub)\b|\bfrom\s+google\s+import\s+genai\b|package:(?:google_generative_ai|dart_openai|chat_gpt_sdk|langchain\w*)\//m;
 const ADDRESS = /\b(?:api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com|api\.mistral\.ai|api\.cohere\.(?:ai|com)|openrouter\.ai\/api|api\.deepseek\.com|api\.together\.xyz|api\.perplexity\.ai)\b/;
 const ASKS = /\.(?:chat\.completions|completions|responses|messages)\.(?:create|stream|parse)\s*\(|\b(?:generate|stream)(?:Text|Object)\s*\(|\.generateContent(?:Stream)?\s*\(|\.generate_content\s*\(|\bChatCompletion\.create\s*\(|\b\w*(?:chain|llm|agent)\w*\.(?:a?invoke|run|predict|call)\s*\(/i;
 
@@ -68,7 +68,7 @@ const RUNS = /(?<![.\w])(eval|exec|execSync|execFile|spawn|spawnSync)\s*\(|\bnew
 function checkAnswers(code, isPython, hit) {
   const names = new Set();
   const assignments = [...code.matchAll(/(?:^|[;{}])[ \t]*(?:(?:const|let|var)\s+)?(\w+)\s*(?::\s*[\w[\], |]+)?=(?!=)\s*([^;\n]+)/gm)];
-  for (const m of code.matchAll(/\{\s*(?:text|object|content)\s*(?::\s*(\w+))?[^}]*\}\s*=\s*await\s+generate(?:Text|Object)\s*\(/g)) names.add(m[1] ?? 'text');
+  for (const m of code.matchAll(/\{\s*(?:text|object|content)\s*(?::\s*(\w+))?[^{}]{0,300}\}\s*=\s*await\s+generate(?:Text|Object)\s*\(/g)) names.add(m[1] ?? 'text');
   for (let round = 0; round < 3; round++) {
     const has = names.size ? new RegExp(`(?<![.\\w])(?:${[...names].join('|')})\\b(?!\\s*=[^=])`) : null;
     for (const m of assignments) if (ANSWER.test(m[2]) || has?.test(m[2])) names.add(m[1]);

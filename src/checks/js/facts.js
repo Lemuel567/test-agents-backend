@@ -40,7 +40,7 @@ export function describe(src, fn) {
     role: /role|isAdmin|is_admin|permission/i.test(code),
     owner: OWNER.test(code),
     self: SELF.test(code),
-    byId: /params(?:\.|\[|\s*[;)])|\{[^}]*\bid\b[^}]*\}\s*=\s*(?:await\s+)?(?:\w+\.)?params/i.test(code) && DB.test(code),
+    byId: /params(?:\.|\[|\s*[;)])|\{[^{}]{0,300}?\bid\b[^{}]{0,300}\}\s*=\s*(?:await\s+)?(?:\w+\.)?params/i.test(code) && DB.test(code),
     writes: WRITES.test(code),
     reads: DB.test(code),
     // An ID from the form decides which record is changed, and nothing compares it with who is logged in.

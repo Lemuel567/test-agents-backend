@@ -1,14 +1,23 @@
 // Splits Java, Kotlin, C#, Go and Ruby code (and the PHP of Laravel's address lists) into words, signs and texts. Values inside a text, as in "id = #{id}", are split as well.
+import { TooDeep } from '../guard.js';
+
 const SIGNS = ['?->', '...', '<=>', '===', '||=', '&&=', '??=', '<<=', '**=', '?.', '&.', '!!', '?:', '::', '->', '=>', ':=', '==', '!=', '<=', '>=', '&&', '||', '??', '++', '--', '+=', '-=', '*=', '/=', '%=', '|=', '&=', '^=', '=~', '!~', '<<', '**', '..', '<-'];
 const ONLY = { '?->': 'php', '&.': 'ruby', '=~': 'ruby', '!~': 'ruby', '<=>': 'ruby', '===': 'ruby kotlin', '**': 'ruby', '**=': 'ruby', '||=': 'ruby', '&&=': 'ruby', '?:': 'kotlin', '!!': 'kotlin', '<-': 'go', ':=': 'go', '?.': 'kotlin csharp', '??': 'csharp', '??=': 'csharp' };
 const WORD = /[A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*/y;
 const RUBY_WORD = /(?:@@?|\$)?[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*(?:[?!](?![=~]))?/y;
 const NUMBER = /0[xXbB][\da-fA-F_]+[uUlL]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[a-zA-Z]*/y;
+const DEEPEST = 200; // Brackets inside brackets, and texts inside texts.
+
+export function checkDepth(depth) {
+  if (depth > DEEPEST) throw new TooDeep();
+}
+
 const CLOSER = { '(': ')', '[': ']', '{': '}', '<': '>' };
 const RUBY_START = /^(if|unless|when|and|or|not|return|while|until|in|then|do|else|elsif|puts|render|case)$/;
 
 // Every word is { t, v, s, e, nl, sp }: kind, value, start, end, on a new line, after a space. A text also has `parts`: plain text and lists of words.
-export function wordsOf(text, lang, start = 0, stop = text.length, inHole = false) {
+export function wordsOf(text, lang, start = 0, stop = text.length, inHole = 0) {
+  checkDepth(inHole);
   const signs = SIGNS.filter((x) => !ONLY[x] || ONLY[x].split(' ').includes(lang));
   const out = [];
   const waiting = []; // Ruby texts that begin on the next line: <<~SQL
@@ -209,7 +218,7 @@ export function wordsOf(text, lang, start = 0, stop = text.length, inHole = fals
             continue;
           }
         } else {
-          const inside = wordsOf(text, lang, k + (holes === '{' ? 1 : 2), stop, true);
+          const inside = wordsOf(text, lang, k + (holes === '{' ? 1 : 2), stop, inHole + 1);
           parts.push(plain, inside.words);
           plain = '';
           k = inside.end + 1;
@@ -233,7 +242,7 @@ export function wordsOf(text, lang, start = 0, stop = text.length, inHole = fals
     let plain = '';
     while (k < close) {
       if (w.v !== "'" && text.startsWith('#{', k)) {
-        const inside = wordsOf(text, lang, k + 2, close, true);
+        const inside = wordsOf(text, lang, k + 2, close, inHole + 1);
         w.parts.push(plain, inside.words);
         plain = '';
         k = inside.end + 1;

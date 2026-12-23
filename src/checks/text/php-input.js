@@ -118,8 +118,12 @@ export function followPhp(info, app, visit, alone = null) {
   };
   // Whether the file compares this value with a list or a pattern somewhere.
   const checked = (expression) => [...expression.matchAll(/\$(\w+)(?:\[['"](\w+)['"]\])?/g)].some((m) => {
+    info.checks ??= new Map();
+    if (info.checks.has(m[0])) return info.checks.get(m[0]);
     const v = m[2] ? `\\$${m[1]}\\[['"]${m[2]}['"]\\]` : `\\$${m[1]}\\b`;
-    return new RegExp(`(in_array|is_numeric|ctype_\\w+|array_key_exists|preg_match)\\([^;]*${v}|switch\\s*\\(\\s*${v}`).test(whole);
+    const found = new RegExp(`(in_array|is_numeric|ctype_\\w+|array_key_exists|preg_match)\\([^;]*${v}|switch\\s*\\(\\s*${v}`).test(whole);
+    info.checks.set(m[0], found);
+    return found;
   });
   // The input inside an expression, with everything it is still dangerous for.
   const mixed = (expression) => {

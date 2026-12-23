@@ -75,7 +75,7 @@ function readSql(file, add, extra) {
     for (const act of later) act();
     if (columns.size) add(table);
   }
-  for (const m of text.matchAll(/\bcreate\s+(unique\s+)?index\b[^;(]*?\bon\s+(?:only\s+)?([\w."'`[\]]+)[^;(]*\(([^;]*?)\)/gi)) extra({ table: plain(m[2]), columns: cols(m[3].replace(/\blower\(\s*([^()]+)\)/i, '$1')), unique: Boolean(m[1]) });
+  for (const m of text.matchAll(/\bcreate\s+(unique\s+)?index\b[^;(]*?\bon\s+(?:only\s+)?([\w."'`[\]]+)[^;(]*\(((?:[^();]|\([^();]*\))*)\)/gi)) extra({ table: plain(m[2]), columns: cols(m[3].replace(/\blower\(\s*([^()]+)\)/i, '$1')), unique: Boolean(m[1]) });
   for (const m of text.matchAll(/\balter\s+table\s+(?:only\s+)?([\w."'`[\]]+)([^;]*)/gi)) {
     for (const a of m[2].matchAll(/\badd\s+(?:constraint\s+\S+\s+)?(primary\s+key|unique(?:\s+(?:key|index))?|key|index)\b[^(,]*\(([^()]*(?:\(\d+\)[^()]*)*)\)/gi)) extra({ table: plain(m[1]), columns: cols(a[2]), unique: /^(primary|unique)/i.test(a[1]) });
   }
@@ -110,8 +110,8 @@ function readScript(file, add, extra) {
       at = index + part.length;
       const c = /^["']?(\w+)["']?\s*:\s*([\s\S]+)$/.exec(part);
       if (!c) continue;
-      const isUnique = /\bunique\s*:\s*(?!false)|\.unique\(|\bprimaryKey\b/.test(c[2]);
-      columns.set(key(c[1]), { name: c[1], type: /\b(FLOAT|DOUBLE|REAL)\b/.exec(c[2])?.[1] ?? /\b(real|doublePrecision|double|float)\(/.exec(c[2])?.[1]?.replace('P', ' p') ?? '', unique: isUnique, index: isUnique || /\bindex\s*:\s*(?!false)/.test(c[2]), link: /\breferences\b/.test(c[2]), ref: /\bref\s*:/.test(c[2]), line: file.lineAt(index) });
+      const isUnique = /\bunique\s*:(?!\s*false)|\.unique\(|\bprimaryKey\b/.test(c[2]);
+      columns.set(key(c[1]), { name: c[1], type: /\b(FLOAT|DOUBLE|REAL)\b/.exec(c[2])?.[1] ?? /\b(real|doublePrecision|double|float)\(/.exec(c[2])?.[1]?.replace('P', ' p') ?? '', unique: isUnique, index: isUnique || /\bindex\s*:(?!\s*false)/.test(c[2]), link: /\breferences\b/.test(c[2]), ref: /\bref\s*:/.test(c[2]), line: file.lineAt(index) });
     }
     if (columns.size) add({ name, columns, line: file.lineAt(open), auto: false, ...more });
     return end;
@@ -140,7 +140,7 @@ function readScript(file, add, extra) {
     const end = closing(text, open);
     if (end < 0) continue;
     const columns = new Map();
-    for (const c of text.slice(open + 1, end).matchAll(/((?:@\w+\((?:[^()]|\([^()]*\))*\)\s*)+)(?:(?:public|private|readonly)\s+)*(\w+)[?!]?\s*:\s*(\w+)/g)) {
+    for (const c of text.slice(open + 1, end).matchAll(/((?:@\w+\((?:[^()]|\([^()]*\))*\)\s*){1,20})(?:(?:public|private|readonly)\s+)*(\w+)[?!]?\s*:\s*(\w+)/g)) {
       const isUnique = /unique\s*:\s*true|@PrimaryGeneratedColumn|@PrimaryColumn|@Index\([^)]*unique/.test(c[1]);
       columns.set(key(c[2]), { name: c[2], type: /["'](float\d?|double(?: precision)?|real)["']/i.exec(c[1])?.[1] ?? '', unique: isUnique, index: isUnique || /@Index\(/.test(c[1]), line: file.lineAt(open + 1 + c.index) });
     }
@@ -213,7 +213,7 @@ function readRails(file, add, extra, project) {
       for (const name of names(c[2].split(/,\s*\w+:/)[0])) {
         const full = /^(references|belongs_to)$/.test(c[1]) ? `${name}_id` : name;
         const isUnique = /unique:\s*true/.test(c[2]);
-        columns.set(key(full), { name: full, type: /^(float|double)$/.test(c[1]) ? c[1] : '', unique: isUnique, index: isUnique || /index:\s*(?!false)/.test(c[2]) || (/^(references|belongs_to)$/.test(c[1]) && !/index:\s*false/.test(c[2])), link: /_id$/.test(full), line });
+        columns.set(key(full), { name: full, type: /^(float|double)$/.test(c[1]) ? c[1] : '', unique: isUnique, index: isUnique || /index:(?!\s*false)/.test(c[2]) || (/^(references|belongs_to)$/.test(c[1]) && !/index:\s*false/.test(c[2])), link: /_id$/.test(full), line });
       }
     }
     if (columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: false });
@@ -234,18 +234,19 @@ function readJava(file, add, extra) {
   const text = withoutComments(file.text, 'java');
   for (const m of text.matchAll(/@(?:Entity|Document)\b([\s\S]{0,600}?)\bclass\s+(\w+)([^{(]*)([({])/g)) {
     const open = m.index + m[0].length - 1;
-    const pattern = file.lang === 'java' ? /((?:@\w+(?:\((?:[^()]|\([^()]*\))*\))?\s*)*)(?:private|protected|public)\s+(?:final\s+)?[\w<>.[\]]+\s+(\w+)\s*(?:=[^;]*)?;/g : /((?:@(?:\w+:)?\w+(?:\((?:[^()]|\([^()]*\))*\))?\s*)*)(?:private\s+|lateinit\s+|override\s+)*(?:var|val)\s+(\w+)\s*:/g;
+    const pattern = file.lang === 'java' ? /((?:@\w+(?:\((?:[^()]|\([^()]*\))*\))?\s*){0,20})(?:private|protected|public)\s+(?:final\s+)?[\w<>.[\]]+\s+(\w+)\s*(?:=[^;]*)?;/g : /((?:@(?:\w+:)?\w+(?:\((?:[^()]|\([^()]*\))*\))?\s*){0,20})(?:private\s+|lateinit\s+|override\s+)*(?:var|val)\s+(\w+)\s*:/g;
     const columns = fieldsOf(text, open, pattern, file, (c) => ({ name: c[2], unique: /unique\s*=\s*true|@(?:\w+:)?(?:Id|NaturalId|Unique\w*)\b/.test(c[1]) }));
     if (columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: true });
-    for (const x of m[1].matchAll(/@UniqueConstraint\([^)]*columnNames\s*=\s*[{[]?([^)}\]]*)|@Index\(([^)]*unique\s*=\s*true[^)]*)\)/g)) extra({ table: m[2], columns: (x[1] ?? /columnList\s*=\s*"([^"]*)"/.exec(x[2])?.[1] ?? '').split(',').map(plain).filter(Boolean), unique: true });
+    for (const x of m[1].matchAll(/@UniqueConstraint\([^)]{0,300}?columnNames\s*=\s*[{[]?([^)}\]]*)|@Index\(([^)]{0,300}?unique\s*=\s*true[^)]{0,300})\)/g)) extra({ table: m[2], columns: (x[1] ?? /columnList\s*=\s*"([^"]*)"/.exec(x[2])?.[1] ?? '').split(',').map(plain).filter(Boolean), unique: true });
   }
 }
 
 function readDotnet(file, add, extra, project) {
+  if (!/\bDbSet</.test(project.codeText)) return;
   const text = withoutComments(file.text, 'csharp');
-  for (const m of text.matchAll(/((?:\[[^\]\n]*\]\s*)*)(?:public\s+)?(?:(?:sealed|partial)\s+)*class\s+(\w+)[^{;]*\{/g)) {
+  for (const m of text.matchAll(/((?:\[[^\]\n]{0,300}\]\s*){0,20})(?:public\s+)?(?:(?:sealed|partial)\s+)*class\s+(\w+)\b[^{;]{0,500}\{/g)) {
     if (!new RegExp(`\\bDbSet<\\s*${m[2]}\\s*>`).test(project.codeText)) continue;
-    const columns = fieldsOf(text, m.index + m[0].length - 1, /((?:\[[^\]\n]*\]\s*)*)public\s+(?:virtual\s+|required\s+)*[\w<>?.[\]]+\s+(\w+)\s*\{\s*get/g, file, (c) => ({ name: c[2], unique: /\[Key\b/.test(c[1]) }));
+    const columns = fieldsOf(text, m.index + m[0].length - 1, /((?:\[[^\]\n]{0,300}\]\s*){0,20})public\s+(?:virtual\s+|required\s+)*[\w<>?.[\]]+\s+(\w+)\s*\{\s*get/g, file, (c) => ({ name: c[2], unique: /\[Key\b/.test(c[1]) }));
     if (columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: true });
     for (const x of m[1].matchAll(/\bIndex\(([^\n]*?)IsUnique\s*=\s*true/g)) extra({ table: m[2], columns: [...x[1].matchAll(/nameof\((?:\w+\.)?(\w+)\)|"(\w+)"/g)].map((c) => c[1] ?? c[2]), unique: true });
   }

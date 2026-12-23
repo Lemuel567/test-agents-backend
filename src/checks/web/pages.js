@@ -1,5 +1,6 @@
 // HTML pages, templates and stylesheets inside the app.
 import { handedOver } from '../hand-over.js';
+import { replaceParts } from '../text/reading.js';
 import { examinePage, parsePage, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
@@ -19,23 +20,25 @@ const TRACKERS = [
 const CONSENT = /cookie-?consent|cookie-?banner|cookiebot|onetrust|osano|usercentrics|klaro|tarteaucitron|iubenda|termly|consent[_-]?(mode|manager|banner)|\bgtag\(\s*['"]consent|react-cookie-consent|GDPR/i;
 // Ways to switch off cleaning in template languages: [languages, pattern, how it is written]
 const RAW = [
-  [/\.(ejs)$/, /<%-(?!\s*(?:include|partial|contentFor|body|-?%>|JSON\.stringify|await include))\s*([^%]+?)-?%>/g, '<%- %>'],
-  [/\.(hbs|handlebars|mustache)$/, /\{\{\{\s*(?!body|>|content|yield)([^}]+)\}\}\}/g, '{{{ }}}'],
-  [/\.(njk|twig|jinja2?|j2|html|htm|swig)$/, /\{\{\s*([^}|]+?)\s*\|\s*(?:safe|raw)\b[^}]*\}\}/g, '|safe'],
-  [/\.blade\.php$/, /\{!!\s*([\s\S]+?)\s*!!\}/g, '{!! !!}'],
+  [/\.(ejs)$/, /<%-(?!\s*(?:include|partial|contentFor|body|-?%>|JSON\.stringify|await include))([^%]{1,500}?)-?%>/g, '<%- %>'],
+  [/\.(hbs|handlebars|mustache)$/, /\{\{\{(?!\s*(?:body|>|content|yield))([^{}]{1,500})\}\}\}/g, '{{{ }}}'],
+  [/\.(njk|twig|jinja2?|j2|html|htm|swig)$/, /\{\{([^{}]{1,500}?)\|\s*(?:safe|raw)\b[^{}]{0,300}\}\}/g, '|safe'],
+  [/\.blade\.php$/, /\{!!((?:(?!\{!!|!!\})[\s\S]){1,1000})!!\}/g, '{!! !!}'],
   [/\.vue$/, /\bv-html\s*=\s*"([^"]+)"/g, 'v-html'],
-  [/\.svelte$/, /\{@html\s+([^}]+)\}/g, '{@html}'],
-  [/\.(pug|jade)$/, /(?:!\{([^}]+)\}|^\s*[\w.#-]*!=\s*(.+)$)/gm, '!='],
-  [/\.(cshtml|razor)$/, /@\(?Html\.Raw\(\s*((?:[^()]|\([^()]*\))+)\)|\(MarkupString\)\s*\(?([\w.@?[\]"]+)/g, 'Html.Raw'],
-  [/\.(erb|rhtml)$/, /<%==\s*([^%]+)%>|<%=\s*raw[\s(]+([^%]+)%>|<%=\s*([^%"']+?)(?<!\.(?:to_json|inspect))\.html_safe\s*-?%>/g, 'raw'],
+  [/\.svelte$/, /\{@html\s([^}]{1,500})\}/g, '{@html}'],
+  [/\.(pug|jade)$/, /(?:!\{([^{}]{1,500})\}|^[ \t]*[\w.#-]*!=(.+)$)/gm, '!='],
+  [/\.(cshtml|razor)$/, /@\(?Html\.Raw\(((?:[^()]|\([^()]*\)){1,500})\)|\(MarkupString\)\s*\(?([\w.@?[\]"]+)/g, 'Html.Raw'],
+  [/\.(erb|rhtml)$/, /<%==([^%]{1,500})%>|<%=\s*raw[\s(]([^%]{1,500})%>|<%=([^%"']{1,500}?)(?<!\.(?:to_json|inspect))\.html_safe\s*-?%>/g, 'raw'],
   [/\.html$/, /\bth:utext\s*=\s*"([^"]+)"/g, 'th:utext'],
   [/\.html$/, /\bng-bind-html\s*=\s*"([^"]+)"/g, 'ng-bind-html'],
-  [/\.jsp[xf]?$/, /<%=\s*([^%"]*?\b\w+\.get\w+\(\)[^%"]*?)\s*;?\s*%>/g, '<%= %>'],
+  [/\.jsp[xf]?$/, /<%=(?=[^%"]*\w\.get\w+\(\))([^%"]{1,500}?);?\s*%>/g, '<%= %>'],
   [/\.(?:aspx|ascx|master)$/, /<%=\s*([\w.[\]]+\.\w+)\s*;?\s*%>|<%#\s*((?:Eval|Bind|DataBinder\.Eval)\([^%]*?\))\s*%>/g, '<%= %>'],
 ];
 // What JSP and ASPX pages show is never cleaned. Only words that people typed matter there: names, comments, messages.
 const TYPED = /(?:name|title|content|comment|message|description|text|body|bio|about|address|subject|note|review|caption|answer|question|email|phone|city)s?["']?\s*(?:\(\)|\))*$/i;
 const NOT_CLEANED = /\.(?:jsp[xf]?|aspx|ascx|master)$/;
+// {{ price|floatformat|safe }}: filters that leave nothing dangerous.
+const CLEANED = /\|\s*(?:e|bleach\w*|striptags|int|float\w*|length|urlencode|date|time\w*|number_format|intcomma|slugify)\b/;
 // Input that a template reads by itself: {{ request.args.q|safe }}, {!! request('q') !!}
 const OWN_INPUT = /\brequest\.(?:args|form|values|GET|POST|cookies|query|params|get\(|query_params)|\breq\.(?:query|body|params)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b|\brequest\(\s*["']|\bRequest(?:::(?:input|get|query)|\.(?:Query|Form|QueryString|Params)\b)|\bapp\.request\b|\$\{\s*param\b|\bparams\[/;
 
@@ -78,7 +81,7 @@ export default {
 // Keeps the markup of a component file. Scripts and styles become spaces.
 function onlyMarkup(text, whole = false) {
   const blank = (m) => m.replace(/[^\n]/g, ' ');
-  const out = text.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, blank);
+  const out = replaceParts(replaceParts(text, /<script\b/gi, /<\/script>/gi, blank), /<style\b/gi, /<\/style>/gi, blank);
   if (whole) return out;
   const start = out.search(/<template\b/i);
   const end = out.lastIndexOf('</template>');
@@ -92,7 +95,7 @@ function findRawHtml(file, project, report) {
     if (!name.test(file.path)) continue;
     for (const m of file.text.matchAll(pattern)) {
       const value = (m[1] ?? m[2] ?? m[3] ?? '').trim();
-      if (!value || /sanitize|purify|escape|JSON|csrf|asset|url\(|icon|svg|i18n|translate|\bt\(|csp|nonce|messages?\.\w*html/i.test(value)) continue;
+      if (!value || CLEANED.test(value) || /sanitize|purify|escape|JSON|csrf|asset|url\(|icon|svg|i18n|translate|\bt\(|csp|nonce|messages?\.\w*html/i.test(value)) continue;
       if (NOT_CLEANED.test(file.path) && !TYPED.test(value)) continue;
       const shown = value.replace(/\s+/g, ' ').slice(0, 60);
       const line = file.lineAt(m.index);
@@ -161,17 +164,17 @@ function findHiddenFocus(file, report) {
   for (const { css, from } of sheets) {
     const clean = css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
     if (!/outline(-style|-width)?\s*:\s*(none|0)\b/.test(clean) || /:focus-visible[^{]*\{[^}]*(outline(?!\s*:\s*(none|0))|box-shadow|border|ring)/.test(clean)) continue;
-    const blocks = [...clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+    const blocks = [...clean.matchAll(/(?<![^{}])([^{}]+)\{([^{}]*)\}/g)];
     for (const m of blocks) {
       const selector = m[1].trim();
       if (!/outline(-style|-width)?\s*:\s*(none|0)\b/.test(m[2])) continue;
       const isFocus = /:focus(?!-within)/.test(selector);
       const isControl = /(^|[\s,>+~])(\*|a|button|input|select|textarea|:root|html|body)(?=[\s,:.[]|$)/.test(selector);
       if ((!isFocus && !isControl) || /:focus:not\(:focus-visible\)|:active|:hover/.test(selector)) continue;
-      if (/box-shadow\s*:\s*(?!none)|border(-\w+)?\s*:\s*(?!none|0)|background(-color)?\s*:|text-decoration\s*:\s*underline|@apply/.test(m[2]) && isFocus) continue;
+      if (/box-shadow\s*:(?!\s*none)|border(-\w+)?\s*:(?!\s*(?:none|0))|background(-color)?\s*:|text-decoration\s*:\s*underline|@apply/.test(m[2]) && isFocus) continue;
       // The same selector may get another style further on.
       const name = selector.split(',')[0].replace(/:focus.*$/, '').trim().split(/\s+/).at(-1);
-      if (name && blocks.some((o) => o.index !== m.index && /:focus/.test(o[1]) && (o[1].includes(name) || /^\s*(\*|:focus)/.test(o[1])) && /box-shadow\s*:\s*(?!none)|border(-\w+)?\s*:\s*(?!none|0)|outline\s*:\s*(?!none|0)|background/.test(o[2]))) continue;
+      if (name && blocks.some((o) => o.index !== m.index && /:focus/.test(o[1]) && (o[1].includes(name) || /^\s*(\*|:focus)/.test(o[1])) && /box-shadow\s*:(?!\s*none)|border(-\w+)?\s*:(?!\s*(?:none|0))|outline\s*:(?!\s*(?:none|0))|background/.test(o[2]))) continue;
       report({ rule: 'focus-hidden', file: file.path, line: file.lineAt(from + m.index + m[1].length - m[1].trimStart().length), certainty: isFocus ? 'confirmed' : 'likely', note: selector.replace(/\s+/g, ' ').slice(0, 80) });
     }
   }
@@ -203,7 +206,7 @@ function findPrivacyPage(project, report) {
   for (const f of all) {
     if (!PAGE_LANGS.test(f.lang) && !/\.(jsx|tsx|js)$/.test(f.path)) continue;
     const isSignUp = /sign[\s_-]?up|register|create[\s_-]?(an[\s_-])?account/i.test(f.path + f.text);
-    const m = /<(?:input|TextField|Input|Form\.Control|Field)\b[^>]*\btype=["'](email|tel)["']/i.exec(f.text);
+    const m = /<(?:input|TextField|Input|Form\.Control|Field)\b[^>]{0,500}?\btype=["'](email|tel)["']/i.exec(f.text);
     if (m && isSignUp) {
       report({ rule: 'no-privacy-page', file: f.path, line: f.lineAt(m.index), certainty: 'likely' });
       return;

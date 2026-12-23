@@ -4,7 +4,7 @@ import { snippet, textOf } from '../web/examine.js';
 import { linksIn } from '../../engine/site.js';
 
 const MOST = 40;
-const DETAILS = /Traceback \(most recent call last\)|\bat [\w.<>$ [\]]+ \((?:\/|[A-Z]:\\|file:|node:)[^)\n]+:\d+:\d+\)|\/(?:home|var\/www|usr\/src|app)\/[\w./-]+\.(?:js|ts|py|php|rb)\b|DEBUG = True|(?:Fatal error|Warning|Notice): .{0,200} on line \d+|Whitelabel Error Page|Werkzeug Debugger|ActionController::RoutingError|Stack trace:/;
+const DETAILS = /Traceback \(most recent call last\)|\bat [\w.<>$ [\]]{1,200} \((?:\/|[A-Z]:\\|file:|node:)[^)\n]+:\d+:\d+\)|\/(?:home|var\/www|usr\/src|app)\/[\w./-]+\.(?:js|ts|py|php|rb)\b|DEBUG = True|(?:Fatal error|Warning|Notice): .{0,200} on line \d+|Whitelabel Error Page|Werkzeug Debugger|ActionController::RoutingError|Stack trace:/;
 const strip = (html) => html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/nonce="[^"]*"|\b[0-9a-f]{16,}\b/gi, '').replace(/\s+/g, ' ');
 
 export default {

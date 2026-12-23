@@ -205,7 +205,7 @@ export function pythonPackages(project) {
   const direct = new Set();
   for (const f of project.files) {
     if (f.name !== 'pyproject.toml' || f.isTest) continue;
-    for (const m of f.text.matchAll(/^\s*["']([A-Za-z][\w.-]*)(?:\[[^\]]*\])?\s*(?:==\s*([\w.!+-]+))?[^"'\n]*["']\s*,?\s*(?:#.*)?$/gm)) {
+    for (const m of f.text.matchAll(/^[ \t]*["']([A-Za-z][\w.-]*)(?:\[[^\]]*\])?\s*(?:==\s*([\w.!+-]+))?[^"'\n]*["']\s*,?\s*(?:#.*)?$/gm)) {
       direct.add(pyName(m[1]));
       if (m[2] && !locks.length) out.push({ name: pyName(m[1]), version: m[2], exact: true, direct: true, file: f.path, line: f.lineAt(m.index + m[0].indexOf(m[1])) });
     }
@@ -244,7 +244,7 @@ const OTHER = [
     return [...(lock.packages ?? []), ...(lock['packages-dev'] ?? []).map((p) => ({ ...p, dev: true }))].map((p) => ({ name: p.name, version: String(p.version ?? '').replace(/^v/, ''), dev: Boolean(p.dev), line: line(p.name) }));
   }],
   ['RubyGems', /(^|\/)Gemfile\.lock$/i, (f) => [...f.text.matchAll(/^ {4}([\w.-]+) \((\d[^)\s]*)\)/gm)].map((m) => ({ name: m[1], version: m[2].replace(/-(x86|arm|aarch|java|universal|x64).*$/, ''), line: f.lineAt(m.index) }))],
-  ['Go', /(^|\/)go\.mod$/, (f) => [...f.text.matchAll(/^\s*(?:require\s+)?([\w.-]+\.[a-z]+\/[^\s]+)\s+v(\d[^\s/]*)/gm)].map((m) => ({ name: m[1], version: m[2].replace(/\+incompatible$/, ''), line: f.lineAt(m.index + m[0].indexOf(m[1])) }))],
+  ['Go', /(^|\/)go\.mod$/, (f) => [...f.text.matchAll(/^[ \t]*(?:require\s+)?([\w.-]+\.[a-z]+\/[^\s]+)\s+v(\d[^\s/]*)/gm)].map((m) => ({ name: m[1], version: m[2].replace(/\+incompatible$/, ''), line: f.lineAt(m.index + m[0].indexOf(m[1])) }))],
   ['crates.io', /(^|\/)Cargo\.lock$/i, (f) => [...f.text.matchAll(/^name = "([^"]+)"\s*\nversion = "([^"]+)"\s*\nsource = "registry/gm)].map((m) => ({ name: m[1], version: m[2], line: f.lineAt(m.index) }))],
   ['Maven', /(^|\/)pom\.xml$/, (f) => {
     const values = Object.fromEntries([...f.text.matchAll(/<([\w.-]+)>([^<]+)<\/\1>/g)].map((m) => [m[1], m[2]]));
@@ -254,7 +254,7 @@ const OTHER = [
     });
   }],
   ['Maven', /(^|\/)build\.gradle(\.kts)?$/, (f) => [...f.text.matchAll(/\b(\w*(?:implementation|api|compile|runtimeOnly)\w*)\s*\(?\s*["']([\w.-]+:[\w.-]+):([\w.-]+)["']/gi)].map((m) => ({ name: m[2], version: m[3], dev: /test/i.test(m[1]), line: f.lineAt(m.index) }))],
-  ['NuGet', /\.(cs|fs|vb)proj$|(^|\/)packages\.config$|(^|\/)Directory\.Packages\.props$/, (f) => [...f.text.matchAll(/<(?:PackageReference|PackageVersion|package)\s+[^>]*?(?:Include|id)="([^"]+)"[^>]*?[Vv]ersion="(\d[^"]*)"/g)].map((m) => ({ name: m[1], version: m[2], line: f.lineAt(m.index) }))],
+  ['NuGet', /\.(cs|fs|vb)proj$|(^|\/)packages\.config$|(^|\/)Directory\.Packages\.props$/, (f) => [...f.text.matchAll(/<(?:PackageReference|PackageVersion|package)\s+[^<>]{0,300}?(?:Include|id)="([^"<>]+)"[^<>]{0,300}?[Vv]ersion="(\d[^"]*)"/g)].map((m) => ({ name: m[1], version: m[2], line: f.lineAt(m.index) }))],
   ['Pub', /(^|\/)pubspec\.lock$/, (f) => [...f.text.matchAll(/^ {2}(\w+):\n((?: {4,}.*\n?)+)/gm)].map((m) => ({ name: m[1], version: /version: "([^"]+)"/.exec(m[2])?.[1], dev: /direct dev/.test(m[2]), line: f.lineAt(m.index), skip: /source: (sdk|path|git)/.test(m[2]) })).filter((p) => !p.skip)],
 ];
 

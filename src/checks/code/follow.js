@@ -1,6 +1,7 @@
 // Follows what visitors send through Java, Kotlin, C#, Go and Ruby: into variables, through the app's own functions, and back.
 import { brief, named } from '../text/reading.js';
 import { cleansFor, COMMON, FORMATS, GO_CONTEXT, GO_FRAMEWORK, isHarmless, isOpenStart, looksLikeQuery, PASS, REQUEST_NOTE, SOURCES, USES } from './names.js';
+import { codeOf, holds, statementsOf } from './text.js';
 import { each, isNumberType, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
 
@@ -13,6 +14,7 @@ const COUNTS = /^(\*|\/|-|\^|&|\*\*)$/;
 const SETS = /^(=|:=|\+=|\|\|=|\?\?=|&&=|<<)$/;
 const FILLS = /^(append|add|put|push|insert|concat|write|set\w*|Add|Append\w*|Insert|Push|Put|Write\w*|Set\w*|unshift|<<|addAll|AddRange|merge!|Enqueue|store)$/;
 const FILLED_BY = /^(Decode|Unmarshal|Bind\w*|ShouldBind\w*|MustBind\w*|BodyParser|QueryParser|ParamsParser|ReadJSON|ReadForm|ReadBody|DecodeJSON\w*|ParseBody|ParseForm)$/;
+const MAY_CHECK = /contains|include\?|match|key\?|member\?|\b(?:switch|when|case)\b|=~|!~|isNumeric|isAlpha|isDigits|IsLocalUrl|valueOf|IsDefined|\b(?:in|is|not)\s+(?:listOf|setOf|arrayOf|")|valid|sanit|allowed|whitelist|safe/i;
 const SKIPPED_NAME = /^(_|err|error|ok|e|ex|exc|exception)$/;
 
 // The functions and classes of the app: who calls whom, what they are given and what they hand back.
@@ -176,28 +178,26 @@ export function follow(app, fn, visit, start = null) {
   // Every input inside a list of values. Each says for which uses it was made safe.
   const inputsIn = (seq) => {
     const out = [];
+    const asks = seq.findLastIndex((x) => x.op === '?' || (x.op === '&&' && lang === 'ruby')); // Up to there, values are only looked at: a ? b : c
+    const starts = []; // Where the sum begins that a value is part of: base + "/users/" + id
+    let hasQuery = null;
     for (let k = 0; k < seq.length; k++) {
       const v = seq[k];
       if (v.op !== undefined) continue;
       const a = seq[k - 1]?.op;
       const b = seq[k + 1]?.op;
+      starts[k] = a === '+' && k > 1 && seq[k - 2].op === undefined ? starts[k - 2] : k;
       if (COMPARES.test(a ?? '') || (COMPARES.test(b ?? '') && b !== '!' && b !== 'not') || COUNTS.test(a ?? '') || (COUNTS.test(b ?? '') && b !== '*')) continue;
-      if (seq.slice(k + 1).some((x) => x.op === '?' || (x.op === '&&' && lang === 'ruby'))) continue;
+      if (k < asks) continue;
       const own = inputsOf(v);
       // In base + "/users/" + id, the id cannot change which server is meant.
-      const first = own.length && a === '+' ? startOf(seq, k) : null;
-      const query = own.length && (a === '+' || b === '+' || v.parts?.length > 1) && seq.some((x) => x.kind === 'text' && looksLikeQuery(plainOf(x.word, '1')));
+      const first = own.length && starts[k] < k ? seq[starts[k]] : null;
+      const query = own.length && (a === '+' || b === '+' || v.parts?.length > 1) && (hasQuery ??= seq.some((x) => x.kind === 'text' && looksLikeQuery(plainOf(x.word, '1'))));
       const more = [...(first && !(first.kind === 'text' && isOpenStart(plainOf(first.word))) ? ['url', 'link'] : []), ...(query ? ['sql'] : [])]; // The query itself is reported where it is put together.
       out.push(...(more.length ? add(own, more) : own));
     }
     return out;
   };
-  const startOf = (seq, k) => {
-    let i = k;
-    while (i >= 2 && seq[i - 1].op === '+' && seq[i - 2].op === undefined) i -= 2;
-    return i < k ? seq[i] : null;
-  };
-
   const add = (list, extra) => list.map((x) => ({ ...x, safeFor: new Set([...x.safeFor, ...extra]) }));
 
   const inputsOf = (v) => {
@@ -302,7 +302,13 @@ export function follow(app, fn, visit, start = null) {
   // Whether the function compares this value with a list or a pattern.
   const checked = (input) => {
     if (!input?.name) return false;
-    const n = `${input.name.replace(/[^\w@]/g, '')}(?:\\??\\.\\w+(?:\\(\\))?|\\[[^\\]]*\\])*`;
+    if (!holds(fn, MAY_CHECK)) return false;
+    fn.checks ??= new Map(); // Name → yes or no
+    if (!fn.checks.has(input.name)) fn.checks.set(input.name, isChecked(input.name));
+    return fn.checks.get(input.name);
+  };
+  const isChecked = (name) => {
+    const n = `${name.replace(/[^\w@]/g, '')}(?:\\??\\.\\w+(?:\\(\\))?|\\[[^\\]]*\\])*`;
     return new RegExp(`\\.(?:contains|containsKey|Contains|ContainsKey|include\\?|matches|IsMatch|Match|MatchString|matcher|match\\?|key\\?|member\\?)\\s*\\(?\\s*${n}\\s*[,)\\n]|\\b${n}\\s*\\.(?:matches|match\\??)\\s*\\(|\\bslices\\.Contains\\([^,]+,\\s*${n}|\\b(?:switch|when|case)\\s*\\(?\\s*${n}\\s*\\)?\\s*[{\\n]|\\b${n}\\s*(?:=~|!~)|\\b(?:isNumeric|isAlpha\\w*|isDigits|IsLocalUrl|valueOf|IsDefined)\\([^)]*\\b${n}|\\b${n}\\s*(?:!in|in|is not|is)\\s+(?:listOf|setOf|arrayOf|")|(?:\\b(?:if|unless|while|return|assert\\w*|require\\w*)\\b[^\\n;{]*?|(?:^|[\\n;{}])\\s*(?:\\w+\\.)*)(?:\\w*(?:[vV]alid|[sS]anit|[aA]llowed|[wW]hitelist)\\w*|SAFE\\w*|ALLOWED\\w*)[(\\[][^)\\]]*\\b${n}`).test(text);
   };
 
@@ -447,20 +453,6 @@ function lastEnd(info, step) {
   const from = step.index ? info.text.indexOf(']', step.index.at(-1)?.e ?? step.s) : info.text.indexOf(')', step.args.at(-1)?.e ?? step.s);
   if (step.bare) return step.args.at(-1)?.e ?? step.s;
   return from < 0 ? step.s : from + 1;
-}
-
-// The code of a function as text, without comments.
-// The statements of a function, those in its inner blocks included.
-export const statementsOf = (fn) => fn.list ?? (fn.from === fn.to ? [fn.head] : fn.info.statements.slice(fn.from, fn.to));
-
-export function codeOf(fn) {
-  if (fn.code !== undefined) return fn.code;
-  const { info } = fn;
-  const parts = [];
-  const list = fn.list ?? (fn.from === fn.to ? [fn.head] : [fn.head, ...info.statements.slice(fn.from, fn.to)]);
-  for (const s of list) if (s?.items.length) parts.push(info.text.slice(s.items[0].s, Math.max(s.end, s.items[0].e)));
-  fn.code = parts.join('\n').replace(/^[ \t]*(?:\/\/|#(?!\{)).*$/gm, '');
-  return fn.code;
 }
 
 export function resultOf(fn) {

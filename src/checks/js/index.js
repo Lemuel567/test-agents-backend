@@ -4,6 +4,7 @@ import tsParser from '@typescript-eslint/parser';
 import a11y from 'eslint-plugin-jsx-a11y';
 import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
+import { checkNesting, createGuard, TooDeep } from '../guard.js';
 import { answersGraphql, numberArguments } from '../project/graphql.js';
 import { browserRules } from './browser.js';
 import { bugRules, labelRules, reactRules } from './bugs.js';
@@ -110,7 +111,7 @@ function config(options) {
 
 function attempts(file, script) {
   const isTs = script.typescript;
-  const isModule = /^\s*(?:import\s*[\w{*'"]|export\s+(?:default|const|let|var|function|class|async|\{|\*|type|interface|enum|abstract)|import\.meta)/m.test(script.code) || /\bimport\.meta\b/.test(script.code);
+  const isModule = /^[ \t]*(?:import\s*[\w{*'"]|export\s+(?:default|const|let|var|function|class|async|\{|\*|type|interface|enum|abstract)|import\.meta)/m.test(script.code) || /\bimport\.meta\b/.test(script.code);
   const type = script.isModule || isModule || /\.m[jt]s$/.test(file.path) ? 'module' : /\brequire\(|module\.exports|\bexports\.\w+\s*=/.test(script.code) ? 'commonjs' : 'script';
   const first = { typescript: isTs, jsx: !isTs || /\.tsx$/.test(file.path) || Boolean(script.isPart), sourceType: isTs ? 'module' : type };
   if (isTs) return [first, { ...first, jsx: !first.jsx }];
@@ -148,7 +149,7 @@ export default {
     const autoImports = project.hasPackage('nuxt', 'unplugin-auto-import', '@nuxt/kit');
     const outsideScripts = usesUnknownScripts(project);
     const shared = new Set();
-    for (const f of files) if (!/^\s*(import|export)\s/m.test(f.text)) for (const n of definesNames(f.text)) shared.add(n);
+    for (const f of files) if (!/^[ \t]*(import|export)\s/m.test(f.text)) for (const n of definesNames(f.text)) shared.add(n);
 
     const asyncNames = new Map();
     const asyncExports = (from, module, name) => {
@@ -186,10 +187,11 @@ export default {
           }
           failure ??= fatal;
         }
+        if (/call stack|too much recursion/i.test(failure?.message ?? '')) throw new TooDeep();
         if (failure) {
           const flow = /@flow\b/.test(script.code.slice(0, 500));
           // A page that a program puts together is only complete once it runs. In PHP, \" and ' . $x . ' give that away.
-          const templated = script.isPart ? /<\?|<%|\{\{|\{%/.test(script.code) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]/.test(script.code)) : /<%|\{%|\{\{[^}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
+          const templated = script.isPart ? /<\?|<%|\{\{|\{%/.test(script.code) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]/.test(script.code)) : /<%|\{%|\{\{[^{}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
           if (!flow && !templated) found.items.push({ rule: 'syntax-error', file: file.path, line: failure.line, certainty: 'confirmed', note: failure.message.replace(/^Parsing error:\s*/, '').split('\n')[0] });
           continue;
         }
@@ -207,7 +209,7 @@ export default {
           const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? 'confirmed', note: noteFor(m.ruleId, m.message) ?? undefined };
           if (m.ruleId === 'no-undef') {
             if (autoImports || KNOWN_GLOBALS.has(name) || current.implied.has(name)) continue;
-            const isModule = fileFacts.imports.length || /^\s*export\s/m.test(script.code);
+            const isModule = fileFacts.imports.length || /^[ \t]*export\s/m.test(script.code);
             if (!isModule) {
               found.waiting.push({ item, name });
               continue;
@@ -219,13 +221,20 @@ export default {
       results.set(file.path, found);
     };
 
+    const guard = createGuard();
+    const tryFile = (file) => guard.run(file.path, () => {
+      results.set(file.path, { items: [], waiting: [] });
+      facts.set(file.path, { path: file.path, side: sideOf(file, project), ...noFacts() });
+      checkNesting(file.text);
+      check(file);
+    });
     let done = 0;
     for (const file of files) {
       if (Date.now() - started > TIME_LIMIT) {
         note(`Reading the JavaScript took too long, so the last ${files.length - done} files were not checked.`);
         break;
       }
-      check(file);
+      tryFile(file);
       if (++done % 25 === 0) await progress((done / files.length) * 0.9);
     }
 
@@ -233,7 +242,7 @@ export default {
     links = createLinks(project, facts);
     const until = Date.now() + LINK_TIME_LIMIT;
     const again = (paths) => {
-      for (const path of paths) if (Date.now() < until && facts.get(path)?.side !== 'browser') check(project.byPath.get(path));
+      for (const path of paths) if (Date.now() < until && facts.get(path)?.side !== 'browser') tryFile(project.byPath.get(path));
     };
     if (hasSchemas) again(new Set([...facts.keys()].flatMap((path) => [...links.addChecked(path)])));
     let changed = new Set([...facts.keys()].flatMap((path) => [...links.addCalls(path)]));
@@ -247,6 +256,7 @@ export default {
       waiting.push(...unsure);
     }
     for (const { item, name } of waiting) if (!shared.has(name) && !outsideScripts) report(item);
+    guard.tell(note);
     project.facts = facts;
   },
 };

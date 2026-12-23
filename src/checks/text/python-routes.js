@@ -43,7 +43,7 @@ function describe(code, params = '') {
     auth: /\bcurrent_user\b|\bsession\s*(\[|\.get)|\bg\.(user|current)|get_jwt|verify_token|get_current|request\.user|is_authenticated|Authorization|check_auth|HTTP_401|PermissionDenied|\b401\b/i.test(code) || /\bcurrent_user\b|CurrentUser/.test(params),
     role: /role|is_admin|is_staff|is_superuser|permission/i.test(code),
     owner: /current_user|user_id|owner|author|g\.user|request\.user|get_jwt_identity|session\[/.test(code),
-    byId: /\.(get|get_or_404|filter|filter_by|find_one|execute)\([^)]*\b(\w*id|pk)\b|get_object_or_404\([^)]*\b(\w*id|pk)\b/i.test(code),
+    byId: /\.(get|get_or_404|filter|filter_by|find_one|execute)\([^)]{0,300}?\b(\w*id|pk)\b|get_object_or_404\([^)]{0,300}?\b(\w*id|pk)\b/i.test(code),
     writes: WRITES.test(code),
     reads: /\.(query|all|filter\w*|execute|select|find\w*|get|get_\w+(?=\()|list_\w+(?=\()|fetch\w*|objects|scalars?)\b|_or_404\(|\b(service|repo\w*|crud|db|dao|manager)\b/i.test(code),
   };
@@ -252,7 +252,7 @@ function byDescription({ find, inFile }, project, add) {
     let path = null;
     let block = null;
     const finish = () => {
-      const operation = block && /^\s*["']?operationId["']?\s*:\s*["']?([\w.]+)/m.exec(block.text)?.[1];
+      const operation = block && /^[ \t]*["']?operationId["']?\s*:\s*["']?([\w.]+)/m.exec(block.text)?.[1];
       const owner = block && /x-(?:openapi|swagger)-router-controller["']?\s*:\s*["']?([\w.]+)/.exec(block.text)?.[1];
       const parts = operation ? `${owner ? `${owner}.` : ''}${operation}`.split('.') : [];
       for (let n = parts.length - 1; n > 0; n--) {
@@ -260,7 +260,7 @@ function byDescription({ find, inFile }, project, add) {
         const found = target && inFile(target.path, parts.slice(n));
         if (!found) continue;
         for (const m of block.path.matchAll(/\{(\w+)\}/g)) if (found.fn.params.some((p) => new RegExp(`^${m[1]}\\b`).test(p))) found.fn.entry.set(m[1], { from: m[1] });
-        add(found.info, found.fn, { methods: [block.method], path: block.path, guards: /^\s*["']?security["']?\s*:\s*(?!\[\s*\])/m.test(block.text) ? ['security'] : [], handler: describe(found.fn.code) });
+        add(found.info, found.fn, { methods: [block.method], path: block.path, guards: /^[ \t]*["']?security["']?\s*:(?!\s*\[\s*\])/m.test(block.text) ? ['security'] : [], handler: describe(found.fn.code) });
         break;
       }
       block = null;

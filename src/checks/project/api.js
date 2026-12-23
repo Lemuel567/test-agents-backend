@@ -7,6 +7,10 @@ const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|
 const OPEN_BY_DESIGN = /(^|\/)(products?|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?)(\/|$)/i;
 const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notification|callback)/i;
 const ADMIN_PATH = /(^|\/)(admin\w*|back-?office|superuser)(\/|$)/i;
+// In .NET, [Authorize] alone only asks for a login. So does @PreAuthorize("isAuthenticated()") in Spring.
+const LOGIN_ONLY = /^Authorize(?:\((?:AuthenticationSchemes\s*=.*)?\))?$|^RequireAuthorization\(\)$|^PreAuthorize\(['"]?is(?:Fully)?Authenticated\(\)['"]?\)$/;
+// auth('manageUsers') names a permission, so it is more than a login check.
+const asksRole = (g) => !LOGIN_ONLY.test(g) && (ROLE_NAME.test(g) || /\(\s*\[?\s*['"`]\w/.test(g));
 const GUARD_WORDS = (g) => GUARD_NAME.test(g) || g === 'login check';
 
 function joinPath(...parts) {
@@ -38,19 +42,19 @@ export default {
         else if (changes) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: `${name}. The app has no login at all, so anyone who can reach it can change this data` });
         else if (withLogin && r.method === 'GET' && PRIVATE_PATH.test(r.path) && !OPEN_BY_DESIGN.test(r.path) && (r.handler.reads || r.handler.byId)) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: name });
       }
-      // auth('manageUsers') names a permission, so it is more than a login check.
-      const admin = r.guards.some((g) => ROLE_NAME.test(g) || /\(\s*\[?\s*['"`]\w/.test(g)) || r.handler.role;
+      const admin = r.guards.some(asksRole) || r.handler.role;
       if (guarded && !admin && ADMIN_PATH.test(r.path) && !isPublic(r) && !r.central) report({ rule: 'admin-no-role-check', ...where, certainty: r.handler.known === false ? 'potential' : 'likely', note: name });
       const checksOwner = /[:<{[](\w+:)?(user_?id|uid|user|account_?id|customer_?id)\b/i.test(r.path) ? r.handler.self ?? r.handler.owner : r.handler.owner;
       // The record's owner is read, but nothing looks at who is logged in.
       const onlyReads = checksOwner && r.handler.self === false && r.isFollowed && !(r.method === 'POST' && OPEN_BY_DESIGN.test(r.path));
-      if (guarded && !admin && !ADMIN_PATH.test(r.path) && r.handler.byId && (!checksOwner || onlyReads) && /[:<{[]/.test(r.path) && !(r.method === 'GET' && PUBLIC_PERSON.test(r.path)) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(r.path) && !PRIVATE_PATH.test(r.path))) {
+      const byId = r.handler.byId || (/^(PUT|PATCH|DELETE)$/.test(r.method) && r.handler.writes && /[:<{[](\w+:)?\w*(id|slug|uuid|pk)\b/i.test(r.path) && !PUBLIC_PATH.test(spacedPath(r.path)) && !/(^|\/)sessions?\//i.test(r.path)); // PUT /orders/{id}. DELETE /sessions/:id logs out.
+      if (guarded && !admin && !ADMIN_PATH.test(r.path) && byId && (!checksOwner || onlyReads) && /[:<{[]/.test(r.path) && !(r.method === 'GET' && PUBLIC_PERSON.test(r.path)) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(r.path) && !PRIVATE_PATH.test(r.path))) {
         report({ rule: 'no-owner-check', ...where, certainty: changes && r.handler.writes && !onlyReads ? 'likely' : 'potential', note: name });
       }
     }
 
     for (const r of routes) {
-      if (r.handler.byForm && (r.guards.length || r.handler.auth) && !r.handler.role && !r.guards.some((g) => ROLE_NAME.test(g)) && !PUBLIC_PATH.test(spacedPath(r.path))) report({ rule: 'no-owner-check', file: r.file, line: r.line, certainty: 'likely', note: `${r.method} ${r.path}. The ID comes from the form` });
+      if (r.handler.byForm && (r.guards.length || r.handler.auth) && !r.handler.role && !r.guards.some(asksRole) && !PUBLIC_PATH.test(spacedPath(r.path))) report({ rule: 'no-owner-check', file: r.file, line: r.line, certainty: 'likely', note: `${r.method} ${r.path}. The ID comes from the form` });
       if (/^(POST|ALL)$/.test(r.method) && WEBHOOK_PATH.test(r.path) && r.handler.known !== false && !r.handler.signed && !r.guards.length) report({ rule: 'webhook-not-verified', file: r.file, line: r.line, certainty: r.handler.writes ? 'likely' : 'potential', note: `${r.method} ${r.path}` });
     }
     checkLogins(project, routes, report);

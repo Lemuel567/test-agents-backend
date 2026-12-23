@@ -2,7 +2,7 @@
 import { checkFlow, FLOW_LANGS, readApp } from '../code/index.js';
 import { isServerPage } from '../code/server-pages.js';
 import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
-import { brief, SECRET_WORD, SQL, SQL_CASE, VALUE_SPOT, withoutComments } from './reading.js';
+import { brief, SECRET_WORD, SQL, SQL_CASE, textsIn, VALUE_SPOT, withoutComments } from './reading.js';
 
 const NAMES = { java: 'Java', kotlin: 'Kotlin', csharp: 'C#', go: 'Go', ruby: 'Ruby', dart: 'Dart', swift: 'Swift', rust: 'Rust', scala: 'Scala' };
 const LANGS = Object.keys(NAMES);
@@ -23,25 +23,25 @@ const PATTERNS = [
   [JVM, /allowedOriginPatterns\(\s*"\*"\s*\)[\s\S]{0,120}allowCredentials\(\s*true/, 'cors-any-site-login', 'confirmed'],
   [JVM, /setHostnameVerifier\([^)]*->\s*true|ALLOW_ALL_HOSTNAME_VERIFIER|NoopHostnameVerifier|checkServerTrusted\([^)]*\)[^{;]*\{\s*\}/, 'tls-check-off', 'confirmed'],
   [['java'], /\b\w+(?:\.\w+\(\))?\s*(?:==|!=)\s*"[^"]*"|"[^"]+"\s*(?:==|!=)\s*\w+/, 'broken-logic', 'confirmed', 'In Java, == checks for the same object. Compare text with equals()'],
-  [[...JVM, 'csharp', 'dart', 'swift'], /catch\s*(?:\([^)]*\)|\w+)?\s*\{\s*\}/, 'swallowed-error', 'confirmed'],
+  [[...JVM, 'csharp', 'dart', 'swift'], /catch\s*(?:\([^)]{0,400}\)|\w+)?\s*\{\s*\}/, 'swallowed-error', 'confirmed'],
   [['csharp'], /\b(?:BinaryFormatter|SoapFormatter|NetDataContractSerializer|LosFormatter)\b\s*\(/, 'unsafe-deserialization', 'likely', 'This reader can run code hidden in the data'],
   [['csharp'], /TypeNameHandling\.(?:All|Auto|Objects)/, 'unsafe-deserialization', 'potential', 'TypeNameHandling lets the data choose which class is created'],
   [['csharp'], /\b(?:MD5|SHA1)(?:Managed|CryptoServiceProvider)?\.(?:Create|HashData)\(|new\s+(?:MD5|SHA1)\w*\(/, 'weak-hash', 'potential', 'Uses MD5 or SHA-1'],
   [['csharp'], /ServerCertificate(?:Custom)?ValidationCallback\s*\+?=\s*(?:\([^)]*\)|delegate)[^;]*true|DangerousAcceptAnyServerCertificateValidator/, 'tls-check-off', 'confirmed'],
   [['csharp'], /\.AllowAnyOrigin\(\)/, 'cors-any-site', 'confirmed'],
   [['csharp'], /SetIsOriginAllowed\([^)]*=>\s*true\)[\s\S]{0,160}AllowCredentials/, 'cors-any-site-login', 'confirmed'],
-  [['csharp'], /Html\.Raw\(\s*(?!["'])/, 'html-from-variable', 'potential', 'Html.Raw() does not clean the value'],
+  [['csharp'], /Html\.Raw\((?!\s*["'])/, 'html-from-variable', 'potential', 'Html.Raw() does not clean the value'],
   [['go'], /InsecureSkipVerify\s*:\s*true/, 'tls-check-off', 'confirmed'],
   [['go'], /\b(?:md5|sha1)\.(?:New|Sum)\w*\(/, 'weak-hash', 'potential', 'Uses MD5 or SHA-1'],
   [['go'], /template\.(?:HTML|JS|URL)\(\s*[a-z]/, 'html-from-variable', 'potential', 'template.HTML() switches off cleaning'],
   [['go'], /Access-Control-Allow-Origin"\s*,\s*"\*"|AllowAllOrigins\s*[:=]+\s*true|AllowOrigins\s*:\s*\[\]string\{\s*"\*"/, 'cors-any-site', 'confirmed'],
-  [['go'], /if\s+err\s*!=\s*nil\s*\{\s*\}|^\s*_\s*=\s*err\s*$/m, 'swallowed-error', 'confirmed'],
+  [['go'], /if\s+err\s*!=\s*nil\s*\{\s*\}|^[ \t]*_\s*=\s*err\s*$/m, 'swallowed-error', 'confirmed'],
   [['go'], /\bhttp\.(?:Get|Post)\(/, 'request-no-timeout', 'likely', 'The default Go client never gives up. Use http.Client{Timeout: …}'],
   [['ruby'], /skip_before_action\s+:verify_authenticity_token/, 'csrf-off', 'likely'], // with: :null_session is fine: a request without the code counts as logged out.
   [['ruby'], /\b(?:YAML|Psych)\.(?:load|unsafe_load)\(|Marshal\.(?:load|restore)\(/, 'unsafe-deserialization', 'potential', 'Use YAML.safe_load or JSON'],
   [['ruby'], /\bparams(?:\.require\([^)]*\))?\.permit!/, 'mass-assignment', 'confirmed', 'permit! accepts every field'],
   [['ruby'], /\.(?:create|update|new|update_attributes)!?\(\s*params(?:\[[^\]]*\])?\s*\)/, 'mass-assignment', 'likely', 'All parameters are passed on'],
-  [['ruby'], /(?<!["']|\.to_json|\.inspect)\.html_safe\b|\braw\(\s*(?!["'])/, 'html-from-variable', 'potential', 'html_safe switches off cleaning'],
+  [['ruby'], /(?<!["']|\.to_json|\.inspect)\.html_safe\b|\braw\((?!\s*["'])/, 'html-from-variable', 'potential', 'html_safe switches off cleaning'],
   [['ruby'], /redirect_to\s*\(?\s*params\[/, 'open-redirect', 'likely', 'params decide where visitors are sent'],
   [['ruby'], /\beval\s*\(?\s*params|\.(?:constantize|send)\s*\(?\s*params|params\[[^\]]*\]\.constantize/, 'code-from-input', 'likely', 'params decide which code runs'],
   [['ruby'], /verify_mode\s*=\s*OpenSSL::SSL::VERIFY_NONE/, 'tls-check-off', 'confirmed'],
@@ -61,8 +61,10 @@ export default {
   async run({ project, report, note }) {
     const files = project.files.filter((f) => LANGS.includes(f.lang));
     const app = readApp(project);
-    const seen = app.infos.length ? checkFlow(app, report) : new Set();
-    for (const file of [...files, ...app.infos.map((i) => i.file).filter((f) => f.isPage)]) if (!file.isTest) checkFile(file, seen, report);
+    const { seen, isWhole } = app.infos.length ? checkFlow(app, report) : { seen: new Set(), isWhole: true };
+    if (!isWhole) note('The app has a lot of Java, Kotlin, C#, Go or Ruby code. There was no time to follow what visitors send through all of it, so something may have been missed there.', { incomplete: true });
+    for (const file of [...files, ...app.infos.map((i) => i.file).filter((f) => f.isPage)]) if (!file.isTest) app.guard.run(file.path, () => checkFile(file, seen, report));
+    app.guard.tell(note);
     const fewer = [...new Set(files.filter((f) => !FLOW_LANGS.includes(f.lang)).map((f) => NAMES[f.lang]))];
     if (fewer.length) note(`${fewer.join(', ')} code gets fewer checks than the other languages. It is searched for well-known risky patterns.`);
   },
@@ -95,7 +97,7 @@ function checkFile(file, seen, report) {
   if (file.lang === 'csharp' && /UseDeveloperExceptionPage\(\)/.test(code) && !/IsDevelopment\(\)/.test(code)) hit('error-details-leak', code.search(/UseDeveloperExceptionPage/), 'confirmed', 'The developer error page is always on');
 
   // new Cookie("role", role), Cookies.Append("UserId", id), http.Cookie{Name: "user", Value: name}, cookies[:user_id] = id
-  for (const m of code.matchAll(/\bnew\s+(?:Http)?Cookie\(\s*"([\w-]+)"\s*,\s*([^;\n]+)|\bCookies\.Append\(\s*"([\w-]+)"\s*,\s*([^;\n]+)|\bhttp\.Cookie\{[^}]*?Name:\s*"([\w-]+)"[^}]*?Value:\s*([^,}\n]+)|(?<![.\w])cookies(?:\.permanent)?\[[:'"](\w+)['"]?\]\s*=(?!=)\s*([^\n]+)/g)) {
+  for (const m of code.matchAll(/\bnew\s+(?:Http)?Cookie\(\s*"([\w-]+)"\s*,\s*([^;\n]+)|\bCookies\.Append\(\s*"([\w-]+)"\s*,\s*([^;\n]+)|\bhttp\.Cookie\{[^{}]{0,400}?Name:\s*"([\w-]+)"[^{}]{0,400}?Value:\s*([^,}\n]+)|(?<![.\w])cookies(?:\.permanent)?\[[:'"](\w+)['"]?\]\s*=(?!=)\s*([^\n]+)/g)) {
     const [name, value] = m.slice(1).filter(Boolean);
     if (value && !/^(""|''|null\b|nil\b)/.test(value.trim()) && unsignedCookie(name, value)) hit('login-cookie-not-signed', m.index, 'potential', `The "${name}" cookie can be changed in the browser`);
   }
@@ -107,21 +109,19 @@ function checkFile(file, seen, report) {
   if (random && !(file.lang === 'go' && /"crypto\/rand"/.test(code)) && !(file.lang === 'swift')) {
     for (const m of code.matchAll(/\b(\w*(?:[tT]oken|[oO]tp|OTP|[sS]ecret|[pP]assword|[rR]esetCode|[vV]erificationCode|[sS]essionId))\b[^=\n]{0,20}=\s*([^;\n]+)/g)) if (random.test(m[2])) hit('predictable-token', m.index, 'likely', `"${m[1]}" comes from an ordinary random generator`);
   }
-  for (const m of code.matchAll(/^\s*(?:TODO|unimplemented!|throw new NotImplementedException)\(/gm)) hit('todo-notes', m.index, 'confirmed', 'Not written yet');
+  for (const m of code.matchAll(/^[ \t]*(?:TODO|unimplemented!|throw new NotImplementedException)\(/gm)) hit('todo-notes', m.index, 'confirmed', 'Not written yet');
 }
 
 // Queries that are put together from text, such as "SELECT … WHERE id = $id" in Dart.
 function checkQueries(file, code, hit) {
-  const strings = file.lang === 'dart' ? /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'/g : /"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"/g;
-  for (const m of code.matchAll(strings)) {
-    const text = m[0].replace(/^("""|["'])([\s\S]*)\1$/, '$2');
+  for (const { index, end, value: text } of textsIn(code, file.lang === 'dart' ? ['"""', "'''", '"', "'"] : ['"""', '"'])) {
     if (!SQL.test(text) || !SQL_CASE.test(text)) continue;
     const holes = [];
     const inside = { dart: /\$\{?([\w.]+)\}?/g, scala: /\$\{?([\w.]+)\}?/g, swift: /\\\(([^()]+)\)/g }[file.lang];
     if (inside) for (const h of text.matchAll(inside)) holes.push({ expression: h[1], before: text.slice(0, h.index) });
-    const joined = /^\s*\+\s*([\w.()[\]":]+)/.exec(code.slice(m.index + m[0].length, m.index + m[0].length + 200));
+    const joined = /^\s*\+\s*([\w.()[\]":]+)/.exec(code.slice(end, end + 200));
     if (joined) holes.push({ expression: joined[1], before: text });
     const weak = holes.find((h) => VALUE_SPOT.test(h.before) && !/^[A-Z][A-Z0-9_.]+$/.test(h.expression));
-    if (weak) hit('sql-string-building', m.index, /['"]%?\s*$/.test(weak.before) ? 'likely' : 'potential', `${brief(weak.expression)} is joined into the query`);
+    if (weak) hit('sql-string-building', index, /['"]%?\s*$/.test(weak.before) ? 'likely' : 'potential', `${brief(weak.expression)} is joined into the query`);
   }
 }

@@ -76,3 +76,36 @@ test('trackers need a consent question, sign-up forms need a privacy page', asyn
   assert.deepEqual(rulesOf(await run({ 'index.html': page(form) })), ['no-privacy-page']);
   assert.deepEqual(await run({ 'index.html': page(`${form}<a href="privacy.html">Privacy policy</a>`), 'privacy.html': page('') }), []);
 });
+
+// How each template language shows text without cleaning it: [file, flawed, fine]
+const RAW = [
+  ['a.ejs', '<%- comment.text %>', '<%= comment.text %><%- include("top") %>'],
+  ['a.hbs', '{{{comment.text}}}', '{{comment.text}}{{{body}}}'],
+  ['a.njk', '{{ comment.text | safe }}', '{{ comment.text }}'],
+  ['a.html', '{{ comment.text|linebreaks|safe }}', '{{ price|floatformat:2|safe }}{{ note|escape|linebreaks|safe }}'],
+  ['a.twig', '{{ comment.text|raw }}', '{{ comment.text|e|raw }}'],
+  ['a.blade.php', '{!! $comment->text !!}', '{{ $comment->text }}{!! csrf_field() !!}'],
+  ['a.svelte', '<p>{@html comment.text}</p>', '<p>{comment.text}</p>'],
+  ['a.vue', '<template><p v-html="comment.text"></p></template>', '<template><p>{{ comment.text }}</p></template>'],
+  ['a.pug', 'p!= comment.text', 'p= comment.text'],
+  ['a.cshtml', '<p>@Html.Raw(Model.Comment.Text(1))</p>', '<p>@Model.Comment.Text(1)</p>'],
+  ['a.html.erb', '<p><%= raw(comment.text) %></p>', '<p><%= comment.text %></p>'],
+  ['a.erb', '<p><%= comment.text.html_safe %></p>', '<p><%= comment.to_json.html_safe %></p>'],
+  ['a.erb', '<p><%== comment.text %></p>', '<p><%= comment.text %></p>'],
+  ['a.html', '<p th:utext="${comment.text}"></p>', '<p th:text="${comment.text}"></p>'],
+  ['a.html', '<p ng-bind-html="comment.text"></p>', '<p ng-bind="comment.text"></p>'],
+  ['a.jsp', '<p><%= comment.getText() %></p>', '<p><%= comment.getCount() %></p>'],
+  ['a.aspx', '<p><%# Eval("Comment") %></p>', '<p><%#: Eval("Comment") %></p>'],
+];
+for (const [file, flawed, fine] of RAW) {
+  test(`text shown without cleaning in ${file}: ${flawed}`, async () => {
+    const found = async (body) => (await run({ [file]: `${body}\n` })).filter((h) => h.rule === 'html-from-variable');
+    assert.equal((await found(flawed)).length, 1);
+    assert.deepEqual(await found(fine), []);
+  });
+}
+
+test('elements inside elements without end', async () => {
+  const hits = await run({ 'index.html': page(`<img src="data:,">${'<b>'.repeat(50_000)}`) });
+  assert.ok(rulesOf(hits).includes('image-no-alt'));
+});

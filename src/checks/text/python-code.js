@@ -1,5 +1,5 @@
 // Reads Python source as text: lines that belong together, the functions and classes in a file, and what it imports.
-import { splitArguments } from './reading.js';
+import { DEEPEST, LONGEST, splitArguments } from './reading.js';
 
 // A name for use inside a pattern.
 export const plain = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -15,6 +15,7 @@ export function logicalLines(text) {
   const begin = () => (current ??= { line, indent: 0, code: '', bare: '' });
   const add = (c, bare = c) => {
     begin();
+    if (current.code.length > LONGEST || depth > DEEPEST) return;
     current.code += c;
     current.bare += bare;
   };

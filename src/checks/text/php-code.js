@@ -1,5 +1,5 @@
 // Splits PHP files into statements, and finds the functions and methods in them.
-import { splitArguments } from './reading.js';
+import { DEEPEST, LONGEST, splitArguments } from './reading.js';
 
 // Keeps only the PHP parts of a file. Everything else becomes spaces, so positions stay the same.
 function phpOnly(text) {
@@ -30,6 +30,7 @@ function statements(text) {
   const push = (c, bare = c) => {
     if (!current && /\s/.test(c)) return;
     start();
+    if (current.code.length > LONGEST || depth > DEEPEST) return;
     current.code += c;
     current.bare += bare;
   };

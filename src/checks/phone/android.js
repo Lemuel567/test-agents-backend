@@ -27,7 +27,7 @@ export function checkAndroid(project, hit) {
     else if (/\/res\/xml[\w-]*\/[^/]+\.xml$/.test(file.path) && file.text.includes('<network-security-config')) readNetworkRules(file, hit);
     else if (/\/res\/layout[\w-]*\/[^/]+\.xml$/.test(file.path)) readScreen(file, hit);
     else if (/\.gradle(\.kts)?$/.test(file.name)) readBuildFile(file, hit);
-    else if (/\.versions\.toml$/.test(file.name)) checkTarget(file, file.text, /^\s*[\w-]*targetSdk[\w-]*\s*=\s*"(\d{2})"/gim, hit);
+    else if (/\.versions\.toml$/.test(file.name)) checkTarget(file, file.text, /^[ \t]*[\w-]*targetSdk[\w-]*\s*=\s*"(\d{2})"/gim, hit);
     else if (file.lang === 'java' || file.lang === 'kotlin') readCode(file, hit);
   }
 }
@@ -130,14 +130,14 @@ function readCode(file, hit) {
     const value = m[1] ?? m[2];
     const name = /^(\w+)\s*\)/.exec(value)?.[1];
     const made = name ? new RegExp(`\\b${name}\\s*(?::\\s*\\w+\\s*)?=\\s*([^;]+)`).exec(code)?.[1] ?? '' : value;
-    if (/^(?:new\s+byte\[\s*\d*\s*\]\s*(?!\{)|ByteArray\(\s*\d+\s*\)|(?:new\s+byte\[\]\s*)?\{[\s\d,x()byte]*\}|"[^"]*"\s*\.\s*(?:getBytes|toByteArray))/.test(made.trim()) && !(name && new RegExp(`nextBytes\\(\\s*${name}|(?:arraycopy|read(?:Fully)?)\\([^;]*\\b${name}\\b`).test(code))) hit('weak-encryption', file, file.lineAt(m.index), 'likely', 'The starting value (IV) is always the same');
+    if (/^(?:new\s+byte\[\s*\d*\s*\](?!\s*\{)|ByteArray\(\s*\d+\s*\)|(?:new\s+byte\[\]\s*)?\{[\s\d,x()byte]*\}|"[^"]*"\s*\.\s*(?:getBytes|toByteArray))/.test(made.trim()) && !(name && new RegExp(`nextBytes\\(\\s*${name}|(?:arraycopy|read(?:Fully)?)\\([^;]*\\b${name}\\b`).test(code))) hit('weak-encryption', file, file.lineAt(m.index), 'likely', 'The starting value (IV) is always the same');
   }
   // Log.e("pay", "Card: " + card)
   for (const m of code.matchAll(/\bLog\s*\.\s*(?:[vdiwe]|wtf)\s*\(|\bSystem\.out\.print(?:ln)?\s*\(|\bTimber\s*\.\s*[vdiwe]\s*\(|(?<![.\w])println\s*\(/g)) {
     const open = m.index + m[0].length - 1;
     const inside = code.slice(open + 1, Math.max(open, closing(code, open)));
     const what = PRIVATE_IN_LOG.exec(inside.replace(/"(?:\\.|[^"\\\n])*"/g, (s) => (s.includes('$') ? s : '""')));
-    const said = /"[^"]*\b(passwords?|credit card|card number|pin)\s*[:=]?\s*"\s*\+\s*(?!(?:e|ex|err\w*)\b)[\w.()]*[a-z]/i.exec(inside);
+    const said = /"[^"]*\b(passwords?|credit card|card number|pin)\s*[:=]?\s*"\s*\+(?!\s*(?:e|ex|err\w*)\b)\s*[\w.()]*[a-z]/i.exec(inside);
     if (what || said) hit('personal-data-in-logs', file, file.lineAt(m.index), 'likely', `"${(what ?? said)[1]}" is written to the log of the phone`);
   }
   // if (typed.equals("letmein"))

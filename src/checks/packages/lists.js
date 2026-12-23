@@ -29,7 +29,7 @@ export default {
     for (const f of project.files) {
       for (const [name, lockName] of others) {
         if (!name.test(f.path) || f.isTest || project.paths.has(f.dir ? `${f.dir}/${lockName}` : lockName)) continue;
-        if (!/"type"\s*:\s*"library"/.test(f.text) && /"require"|^\s*gem\s/m.test(f.text)) report({ rule: 'no-lockfile', file: f.path, line: 1, certainty: project.origin === 'github' ? 'confirmed' : 'likely', note: `${lockName} is missing` });
+        if (!/"type"\s*:\s*"library"/.test(f.text) && /"require"|^[ \t]*gem\s/m.test(f.text)) report({ rule: 'no-lockfile', file: f.path, line: 1, certainty: project.origin === 'github' ? 'confirmed' : 'likely', note: `${lockName} is missing` });
       }
     }
   },

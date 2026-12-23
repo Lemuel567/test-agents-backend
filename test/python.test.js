@@ -6,6 +6,10 @@ import { makeProject, rulesOf, runCheck } from './helpers.js';
 const flask = (body, head = '') => `from flask import Flask, request, redirect, render_template_string, send_file, jsonify\nimport os, subprocess, hashlib, random, requests, pickle, yaml, jwt\n${head}\napp = Flask(__name__)\n\n@app.route('/x', methods=['GET', 'POST'])\ndef view():\n${body.split('\n').map((l) => `    ${l}`).join('\n')}\n`;
 
 const CASES = [
+  ['shared-between-visitors', 'global', flask("global current_user\ncurrent_user = find(request.form['name'])\nreturn 'ok'"), flask("current_user = find(request.form['name'])\nreturn 'ok'")],
+  ['shared-between-visitors', 'global with a new dictionary', flask("global current_user\ncurrent_user = {'name': request.form['name']}\nreturn 'ok'"), flask("global current_user\ncurrent_user = {}\nreturn 'ok'")],
+  ['missing-record', 'first()', flask("item = Item.query.filter_by(name=request.args['name']).first()\nreturn item.title"), flask("item = Item.query.filter_by(name=request.args['name']).first()\nif item is None:\n    return 'Not found', 404\nreturn item.title")],
+  ['missing-record', 'Django get()', "def show(request, pk):\n    item = Item.objects.get(pk=pk)\n    return render(request, 'item.html', {'item': item})\n", "def show(request, pk):\n    item = get_object_or_404(Item, pk=pk)\n    return render(request, 'item.html', {'item': item})\n"],
   ['sql-injection', 'f-string', flask("name = request.args.get('name')\ncursor.execute(f\"SELECT * FROM users WHERE name = '{name}'\")\nreturn 'ok'"), flask("name = request.args.get('name')\ncursor.execute('SELECT * FROM users WHERE name = %s', (name,))\nreturn 'ok'")],
   ['sql-injection', 'percent', flask("cursor.execute(\"SELECT * FROM users WHERE id = %s\" % request.form['id'])\nreturn 'ok'"), flask("uid = int(request.form['id'])\ncursor.execute(\"SELECT * FROM users WHERE id = %s\" % uid)\nreturn 'ok'")],
   ['sql-injection', 'added with +', flask("q = \"SELECT * FROM users WHERE email = '\" + request.form['email'] + \"'\"\ndb.execute(q)\nreturn 'ok'"), flask("q = \"SELECT * FROM users WHERE email = ?\"\ndb.execute(q, [request.form['email']])\nreturn 'ok'")],

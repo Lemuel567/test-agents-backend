@@ -1,7 +1,7 @@
 // Servers that answer GraphQL questions: how large a question may be, and whether the tools for developers are open to everyone.
 import { closing, splitArguments } from '../text/reading.js';
 
-const SERVER = /['"](?:apollo-server(?:-\w+)?|@apollo\/server(?:\/[\w./-]+)?|express-graphql|graphql-yoga|graphql-http(?:\/[\w./-]+)?|@nestjs\/graphql|mercurius|@graphql-yoga\/\w+|koa-graphql)['"]|^\s*(?:from|import)\s+(?:graphene|graphene_django|strawberry|ariadne|flask_graphql|tartiflette)\b|\bGraphQL\\Server\\|graphql\.servlet|com\.graphql-java|GraphQL::Schema\b|github\.com\/(?:99designs\/gqlgen|graphql-go\/)/m;
+const SERVER = /['"](?:apollo-server(?:-\w+)?|@apollo\/server(?:\/[\w./-]+)?|express-graphql|graphql-yoga|graphql-http(?:\/[\w./-]+)?|@nestjs\/graphql|mercurius|@graphql-yoga\/\w+|koa-graphql)['"]|^[ \t]*(?:from|import)\s+(?:graphene|graphene_django|strawberry|ariadne|flask_graphql|tartiflette)\b|\bGraphQL\\Server\\|graphql\.servlet|com\.graphql-java|GraphQL::Schema\b|github\.com\/(?:99designs\/gqlgen|graphql-go\/)/m;
 const LIMITS = /depth-?_?limit|query-?_?complexity|cost-?_?analysis|graphql-armor|max_?(?:query_?)?(?:depth|complexity|cost|aliases|tokens)|query_?depth|Query(?:Depth|Cost|Complexity)|complexity_?limit|validation_?rules|onlyPersisted|persisted_?(?:only|documents)|no-schema-introspection/i;
 const CODE = /^(javascript|typescript|python|php|java|kotlin|go|ruby)$/;
 
@@ -14,7 +14,7 @@ export function numberArguments(project) {
   const numbers = new Set();
   const others = new Set();
   for (const file of project.files.filter(isPlan)) {
-    const lists = [...file.text.matchAll(/\w\s*\(([^()]*:[^()]*)\)\s*:/g), ...file.text.matchAll(/\binput\s+\w+[^{\n]*\{([^}]*)\}/g)];
+    const lists = [...file.text.matchAll(/\w\s*\(([^()]*:[^()]*)\)\s*:/g), ...file.text.matchAll(/\binput\s+\w+[^{\n]{0,200}\{([^{}]*)\}/g)];
     for (const [, list] of lists) for (const m of list.matchAll(/(\w+)\s*:\s*\[?\s*(\w+)/g)) (/^(Int|Float|Boolean)$/.test(m[2]) ? numbers : others).add(m[1]);
   }
   return new Set([...numbers].filter((name) => !others.has(name)));
@@ -51,7 +51,7 @@ function isServer(f) {
 }
 
 const PUBLIC = /^(log_?in|sign_?in|sign_?up|register|log_?out|sign_?out|create_?(?:user|account)|add_?user|refresh|forgot|reset|request_?(?:password|reset)|verify|confirm|activate|resend|contact|subscribe|social|google|facebook|github|authenticate|token)/i;
-const KNOWS_WHO = /\b(?:context|ctx|contextValue|c)\b\??\.\s*(?:\w+\??\.)*(?:user|currentUser|auth|session|userId|me|viewer|token|req|request|account|isAuth)\w*|\(\s*[^()]*,\s*\{[^}]*\b(?:user|currentUser|userId|me|session|auth|viewer|token|req|isAuth|account)\b[^}]*\}\s*(?:,\s*\w+\s*)?\)\s*(?:=>|\{)|require_?(?:auth|login|user)|check_?(?:auth|user|permission)|is_?auth|authenti|authori[sz]|get_?user_?id|ensure_?(?:auth|login)|forbidden|unauth|permission|combineResolvers|with_?auth|protect|guard/i;
+const KNOWS_WHO = /\b(?:context|ctx|contextValue|c)\b\??\.\s*(?:\w+\??\.)*(?:user|currentUser|auth|session|userId|me|viewer|token|req|request|account|isAuth)\w*|\(\s*[^()]{0,200}?,\s*\{[^{}]{0,300}?\b(?:user|currentUser|userId|me|session|auth|viewer|token|req|isAuth|account)\b[^{}]{0,300}\}\s*(?:,\s*\w+\s*)?\)\s*(?:=>|\{)|require_?(?:auth|login|user)|check_?(?:auth|user|permission)|is_?auth|authenti|authori[sz]|get_?user_?id|ensure_?(?:auth|login)|forbidden|unauth|permission|combineResolvers|with_?auth|protect|guard/i;
 const WRITES = /\.\s*(?:save|create|insert\w*|update\w*|delete\w*|remove|destroy|upsert|findByIdAnd\w+|findOneAnd\w+|push|splice)\s*\(|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
 
 // Every question and change the server answers in JavaScript, and whether it looks at who is asking.
@@ -113,9 +113,9 @@ function roundTrip(project) {
   const points = new Map();
   for (const file of project.files) {
     if (!isPlan(file)) continue;
-    for (const m of file.text.matchAll(/^\s*(?:extend\s+)?type\s+(\w+)[^{\n]*\{([^}]*)\}/gm)) {
+    for (const m of file.text.matchAll(/^[ \t]*(?:extend\s+)?type\s+(\w+)[^{\n]*\{([^}]*)\}/gm)) {
       if (/^(Query|Mutation|Subscription)$/.test(m[1])) continue;
-      const fields = [...m[2].matchAll(/^\s*(\w+)\s*(?:\([^)]*\))?\s*:\s*(\[)?\s*(\w+)/gm)].map((f) => ({ name: f[1], many: Boolean(f[2]), to: f[3] }));
+      const fields = [...m[2].matchAll(/^[ \t]*(\w+)\s*(?:\([^)]*\))?\s*:\s*(\[)?\s*(\w+)/gm)].map((f) => ({ name: f[1], many: Boolean(f[2]), to: f[3] }));
       points.set(m[1], [...(points.get(m[1]) ?? []), ...fields]);
     }
   }

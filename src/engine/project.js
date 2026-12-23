@@ -1,5 +1,6 @@
 // The app being checked, held in memory. Nothing from it is ever run or written to disk.
 import semver from 'semver';
+import { cutEndless } from './endless.js';
 import { languageOf, isTestPath, isExamplePath, CODE_LANGUAGES, LANGUAGE_NAMES, notHandWritten } from './files.js';
 import { createIgnore } from './gitignore.js';
 import { createResolver } from './resolve.js';
@@ -8,9 +9,10 @@ export class SourceFile {
   #lines = null;
   #starts = null;
 
-  constructor(path, text) {
+  // text: what is in the file. With isMade, it was put together by SENTINEL and stays as it is.
+  constructor(path, text, { isMade = false } = {}) {
     this.path = path;
-    this.text = text;
+    Object.assign(this, isMade ? { text, data: [], gaps: [] } : cutEndless(text));
     this.lang = languageOf(path);
     this.isTest = isTestPath(path);
     this.isExample = isExamplePath(path);
@@ -46,6 +48,11 @@ export class SourceFile {
     }
     return low + 1;
   }
+
+  // The number an editor shows for a line, also when empty lines above it were left out.
+  shownLine(line) {
+    return this.gaps.reduce((n, gap) => (this.lineAt(gap.index) <= line ? n + gap.count : n), line);
+  }
 }
 
 const PACKAGE_LISTS = /(^|\/)(pom\.xml|build\.gradle(\.kts)?|libs\.versions\.toml|[^/]+\.(cs|fs|vb)proj|Directory\.Packages\.props|packages\.config|go\.mod|Gemfile|composer\.json|requirements[\w.-]*\.txt|pyproject\.toml|Pipfile)$/i;
@@ -76,7 +83,7 @@ export class Project {
     this.files = [];
     for (const { path, text } of texts) {
       const file = new SourceFile(path, text);
-      const reason = notHandWritten(path, text);
+      const reason = notHandWritten(path, file.text);
       this.all.push(file);
       if (reason) this.skippedFiles.push({ path, reason });
       else this.files.push(file);
@@ -143,7 +150,7 @@ export class Project {
   get codeText() {
     this.#code ??= this.files
       .filter((f) => f.isCode && !f.isTest)
-      .map((f) => (/^(python|ruby|shell)$/.test(f.lang) ? f.text.replace(/^\s*#.*$/gm, '') : f.text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$|\s\/\/ .*$/gm, '')))
+      .map((f) => (/^(python|ruby|shell)$/.test(f.lang) ? f.text.replace(/^[ \t]*#.*$/gm, '') : f.text.replace(/\/\*[\s\S]*?\*\/|^[ \t]*\/\/.*$|\s\/\/ .*$/gm, '')))
       .join('\n');
     return this.#code;
   }
@@ -161,7 +168,7 @@ export class Project {
 
   // Whether passwords are turned into slow hashes anywhere.
   get hashesPasswords() {
-    return this.ask('hash', (code) => /\b(bcrypt|bcryptjs|argon2?|scrypt|pbkdf2)\w*\.\w+\(|\.hash(Sync)?\(|scrypt(Sync)?\(|pbkdf2(Sync)?\(|password_hash\(|make_password|generate_password_hash|set_password|create_user\(|Hash::make|BCryptPasswordEncoder|PasswordHasher|has_secure_password|bcrypt\.GenerateFromPassword|pwd_context|auth\.(signUp|createUser)|createUserWithEmailAndPassword|better-auth|NextAuth/i.test(code));
+    return this.ask('hash', (code) => /\b(bcrypt|bcryptjs|argon2?|scrypt|pbkdf2)\w*\.\w+\(|\.hash(Sync)?\(|scrypt(Sync)?\(|pbkdf2(Sync)?\(|password_hash\(|make_password|generate_password_hash|set_password|create_user\(|Hash::make|(?<!NoOp)PasswordEncoder\b|PasswordHasher|Rfc2898DeriveBytes|\bUserManager<|has_secure_password|(?:BCrypt|Argon2|SCrypt)::Password|bcrypt\.GenerateFromPassword|pwd_context|auth\.(signUp|createUser)|createUserWithEmailAndPassword|better-auth|NextAuth/i.test(code));
   }
 
   // Whether password hashes are left out when users are read from the database.

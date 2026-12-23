@@ -1,4 +1,5 @@
 // The addresses of Laravel apps: routes/web.php and routes/api.php, and the middleware in front of them.
+import { createGuard } from '../guard.js';
 import { readCode } from './read.js';
 import { joined } from './paths.js';
 import { pathOf, valuesOf } from './trees.js';
@@ -11,11 +12,17 @@ const blank = (m) => m.replace(/[^\n]/g, ' ');
 const textsIn = (seq) => (seq ?? []).filter((x) => x.op === undefined).flatMap((v) => (v.kind === 'text' ? [plainOf(v.word)] : v.kind === 'group' ? v.args.flatMap(textsIn) : v.kind === 'name' && v.steps.at(-1)?.name === 'class' ? [v.name] : []));
 
 export function laravelRoutes(project, add) {
-  const read = (file) => readCode(file, 'php', file.text.replace(/<\?php|\?>/g, blank));
+  const guard = createGuard();
+  const read = (file) => guard.run(file.path, () => readCode(file, 'php', file.text.replace(/<\?php|\?>/g, blank))) ?? { classes: [], statements: [], functions: [] };
   const lists = project.files.filter((f) => f.lang === 'php' && !f.isTest && /(^|\/)routes\/[\w/-]+\.php$/.test(f.path) && /\bRoute::/.test(f.text));
   if (!lists.length) return;
   const classes = new Map();
-  for (const f of project.files) if (f.lang === 'php' && !f.isTest && /class\s+\w*Controller\b/.test(f.text)) for (const c of read(f).classes) classes.set(c.name, c);
+  const forms = new Map(); // class UpdateArticle extends FormRequest { function authorize() { … } }: Laravel asks it first.
+  for (const f of project.files) {
+    if (f.lang !== 'php' || f.isTest) continue;
+    if (/class\s+\w*Controller\b/.test(f.text)) for (const c of read(f).classes) classes.set(c.name, c);
+    else if (/function\s+authorize\s*\(/.test(f.text)) for (const c of read(f).classes) forms.set(c.name, c.methods.find((m) => m.name === 'authorize'));
+  }
   const provider = project.files.filter((f) => /RouteServiceProvider\.php$|bootstrap\/app\.php$/.test(f.path)).map((f) => f.text).join('\n');
 
   for (const file of lists) {
@@ -78,7 +85,8 @@ export function laravelRoutes(project, add) {
       if (route.resource !== undefined && found && !fn) return;
       const block = !cls && route.handler?.find((x) => x.kind === 'block')?.block;
       const closure = block ? { name: '', owner: '', params: [], notes: [], type: '', info: ctx.info, head: s, list: ctx.info.statements.slice(block.from, block.to), from: 0, to: 0 } : null;
-      add(fn ?? closure, { method, path: joined(ctx.path, path), ...place, guards: [...ctx.guards, ...(found ? inConstructor(found, name) : [])] });
+      const before = (fn?.params ?? []).map((p) => forms.get(p.type.split('\\').at(-1))).filter(Boolean);
+      add(fn ?? closure, { method, path: joined(ctx.path, path), ...place, before, guards: [...ctx.guards, ...(found ? inConstructor(found, name) : [])] });
     };
     if (route.resource === undefined) {
       for (const method of route.methods) one(method, route.path, action);

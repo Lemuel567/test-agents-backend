@@ -174,7 +174,7 @@ export function parseGithubLink(input) {
   const text = String(input ?? '').trim();
   const m = /^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)?([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:\/tree\/([^?#]+))?\/?(?:[?#].*)?$/.exec(text);
   if (!m || /^\.+$/.test(m[2])) return null;
-  let ref = null;
+  let ref;
   try {
     ref = m[3] ? decodeURIComponent(m[3]).replace(/\/$/, '') : null;
   } catch {

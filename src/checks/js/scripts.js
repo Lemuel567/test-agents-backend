@@ -1,7 +1,7 @@
 // Finds the scripts in a file. Scripts inside HTML or Vue files keep their line numbers.
 const WHOLE = new Set(['javascript', 'typescript']);
 const PARTS = new Set(['html', 'vue', 'svelte', 'template', 'php']);
-const BLOCK = /<script\b(?![^>]*\brunat\b)([^>]*)>([\s\S]*?)<\/script>/gi; // runat="server" is C#
+const BLOCK = /<script\b(?![^<>]*\brunat\b)([^>]*)>([\s\S]*?)<\/script>/gi; // runat="server" is C#
 
 export function scriptsIn(file, { quick = false } = {}) {
   if (WHOLE.has(file.lang)) {

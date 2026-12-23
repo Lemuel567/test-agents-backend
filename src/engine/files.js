@@ -145,7 +145,7 @@ const LIBRARY_NAME = /(^|\/)(jquery|bootstrap|popper|angular|vue|react|react-dom
 // What tools write at the top of the files they make. "The id is auto-generated" in somebody's own code does not count, and neither does @GeneratedValue.
 const MADE_BY_TOOL = [
   /^\W*(?:@generated\b|<auto-?generated)/im,
-  /^\s*@(?:\w+\.)*Generated\b/m,
+  /^[ \t]*@(?:\w+\.)*Generated\b/m,
   /^\W*(?:(?:(?:this|the) )?(?:file|code|class|module|source|commands|mocks)\b.{0,60}?\b)?(?:auto(?:matically)?[- ]?)?generated (?:by (?!hand)|from |with |using |code\b|file\b)/im,
   /^\W*(?:this|the) (?:file|code|class|module|source)\b.{0,60}\bauto(?:matically)?[- ]?generated\b/im,
   /^\W*auto(?:matically)?[- ]?generated\W*$/im,

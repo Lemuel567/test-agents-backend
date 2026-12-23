@@ -1,8 +1,8 @@
 // The rules of the app itself in Java, Kotlin, C#, Go and Ruby: who sets the price, which amounts are allowed, and what the login page gives away.
 import { FREE_AMOUNT, IN_ONE_STEP, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, REVEALS, STOCK } from '../names.js';
 import { brief } from '../text/reading.js';
-import { statementsOf } from './follow.js';
-import { cleanText, lastName, textOfFunction } from './passwords.js';
+import { lastName } from './passwords.js';
+import { cleanText, codeOf, holds, statementsOf } from './text.js';
 import { each, isNumberType, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
 
@@ -15,7 +15,7 @@ export function checkBusiness(app, fn, hit) {
   if (fn.isRest || !fn.head) return;
   const { info } = fn;
   const { lang } = info;
-  const text = textOfFunction(fn);
+  const text = codeOf(fn);
   const line = (v) => info.file.lineAt(v.s);
   const { project } = app;
 
@@ -98,7 +98,7 @@ export function checkBusiness(app, fn, hit) {
       told.add('amount');
       hit('negative-amount', line(target), fn.route ? 'likely' : 'potential', `Nothing checks that ${found.from} is above zero`);
     }
-    if (!told.has('race') && !IN_ONE_STEP.test(text) && !IN_ONE_STEP.test(notesText()) && /\.(?:save\w*|Save\w*|update\w*|Update\w*|merge|persist)\b/.test(text)) {
+    if (!told.has('race') && !holds(fn, IN_ONE_STEP) && !IN_ONE_STEP.test(notesText()) && holds(fn, /\.(?:save\w*|Save\w*|update\w*|Update\w*|merge|persist)\b/)) {
       told.add('race');
       hit('race-on-balance', line(target), 'likely', `${brief(textOf(info, target).replace(/\(.*$/s, '()'), 40)} is read first and saved later`);
     }
@@ -138,14 +138,14 @@ export function checkBusiness(app, fn, hit) {
   function price(seq, key, v, isPayment) {
     const found = firstSent(seq);
     if (!found || (found.name && new RegExp(`\\b${found.name.replace(/\W/g, '')}\\b(?:\\(\\))?\\s*(?:!=|==)|(?:!=|==)\\s*[\\w.]*\\b(?:get)?${found.name.replace(/\W/g, '')}\\b|\\.compareTo\\(|\\.equals\\(`, 'i').test(text))) return;
-    const isFree = FREE_AMOUNT.test(info.file.path) || FREE_AMOUNT.test(text) || (isPayment && !LOOKED_UP.test(project.codeText));
+    const isFree = FREE_AMOUNT.test(info.file.path) || holds(fn, FREE_AMOUNT) || (isPayment && !LOOKED_UP.test(project.codeText));
     if (!fn.route && !isPayment) return;
     hit('price-from-browser', line(v), isFree ? 'potential' : 'likely', `${found.from} is used as the ${key}`);
   }
 
   function loggingIn() {
     if (/regist|sign_?up|invite|logout|sign_?out/i.test(fn.name) || (/create/i.test(fn.name) && !/Session|Login|Auth/.test(fn.cls?.name ?? ''))) return;
-    const takesName = NAME_PARAM.test(fn.params.map((p) => `${p.name} ${p.type}`).join(' ')) || /(?:getParameter|FormValue|PostForm|params\[)\W*(?:e?mail|user|login|phone)|\.(?:get)?(?:Email|UserName|Username|Login|Phone\w*)\b/i.test(text);
+    const takesName = NAME_PARAM.test(fn.params.map((p) => `${p.name} ${p.type}`).join(' ')) || holds(fn, /(?:getParameter|FormValue|PostForm|params\[)\W*(?:e?mail|user|login|phone)|\.(?:get)?(?:Email|UserName|Username|Login|Phone\w*)\b/i);
     if (takesName && fn.name !== 'loadUserByUsername') { // Spring keeps this one to itself.
       for (const s of statementsOf(fn)) if (s) {
         const code = info.text.slice(s.items[0]?.s ?? s.start, s.end);
@@ -158,11 +158,11 @@ export function checkBusiness(app, fn, hit) {
     // A session that was there before the visitor logged in.
     if (lang === 'java' && !project.ask('uses Spring Security', (code) => /springframework\.security/.test(code))) {
       const m = /\bgetSession\([^)]*\)\s*\.setAttribute\(\s*"([^"]*(?:user|login|auth|account)[^"]*)"|\b(?:session|ses|sess)\.setAttribute\(\s*"([^"]*(?:user|login|auth|account)[^"]*)"/i.exec(text);
-      if (m && !/changeSessionId\(|\.invalidate\(/.test(text)) hit('session-not-renewed', lineOf(m.index), 'likely', `"${m[1] ?? m[2]}" is set without starting a new session`);
+      if (m && !holds(fn, /changeSessionId\(|\.invalidate\(/)) hit('session-not-renewed', lineOf(m.index), 'likely', `"${m[1] ?? m[2]}" is set without starting a new session`);
     }
     if (lang === 'ruby') {
       const m = /\bsession\[:(\w*(?:user|account|login)\w*)\]\s*=(?!\s*nil)/.exec(text);
-      if (m && !/reset_session/.test(text)) hit('session-not-renewed', lineOf(m.index), 'potential', `session[:${m[1]}] is set without reset_session`);
+      if (m && !holds(fn, /reset_session/)) hit('session-not-renewed', lineOf(m.index), 'potential', `session[:${m[1]}] is set without reset_session`);
     }
   }
   function lineOf(index) {

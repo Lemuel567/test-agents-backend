@@ -22,7 +22,7 @@ export default {
   async run({ site, report }) {
     const { headers, html } = site.start;
     const hit = (rule, certainty, note) => report({ rule, url: site.url, certainty, note });
-    const inPage = html ? /<meta[^>]+http-equiv=["']?content-security-policy["']?[^>]*content=(["'])([\s\S]*?)\1/i.exec(html)?.[2].replaceAll('&#39;', "'").replaceAll('&quot;', '"') : null;
+    const inPage = html ? /<meta[^<>]{1,500}?http-equiv=["']?content-security-policy["']?[^<>]{0,500}?content=(["'])([\s\S]{0,8000}?)\1/i.exec(html)?.[2].replaceAll('&#39;', "'").replaceAll('&quot;', '"') : null;
     const policy = parsePolicy(headers['content-security-policy'] ?? inPage ?? '');
     if (html) {
       const scripts = policy.get('script-src') ?? policy.get('default-src');

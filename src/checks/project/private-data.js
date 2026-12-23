@@ -17,7 +17,7 @@ const DECLARATIONS = [
   { langs: /^./, when: /\bcreate\s+table\b/i, re: String.raw`^[\s"'(]*[\x60"\[]?(${FIELD})[\x60"\]]?\s+(?:var)?(?:char|text|int|bigint|numeric|decimal|nvarchar|string|character)\w*` },
 ].map((d) => ({ ...d, re: new RegExp(d.re, 'gim') }));
 
-const withoutComments = (text, lang) => text.replace(/^python$|^ruby$/.test(lang) ? /^\s*#.*$/gm : /\/\*[\s\S]*?\*\/|^\s*(?:\/\/|--).*$/gm, (m) => m.replace(/[^\n]/g, ' '));
+const withoutComments = (text, lang) => text.replace(/^python$|^ruby$/.test(lang) ? /^[ \t]*#.*$/gm : /\/\*[\s\S]*?\*\/|^[ \t]*(?:\/\/|--).*$/gm, (m) => m.replace(/[^\n]/g, ' '));
 
 // Databases, copies of databases and lists of people that ended up between the code.
 const DATABASE_FILE = /\.(?:sqlite3?|db3?|mdb|accdb|rdb|dump|dmp|bak)$|\.sql\.(?:gz|zip|bz2|xz)$|(?:^|\/)(?:db|database)?[-_]?(?:dump|backup)[^/]*\.(?:gz|zip|tar)$/i;

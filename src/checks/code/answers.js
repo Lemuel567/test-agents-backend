@@ -1,8 +1,9 @@
 // What Java, Kotlin, C#, Go and Ruby apps give away in their logs and answers, and what they take in without looking: whole records and files.
 import { brief, SECRET_WORD } from '../text/reading.js';
-import { shortPath, statementsOf } from './follow.js';
+import { shortPath } from './follow.js';
 import { FORMATS } from './names.js';
-import { lastName, textOfFunction } from './passwords.js';
+import { lastName } from './passwords.js';
+import { codeOf, holds, statementsOf } from './text.js';
 import { each, pathOf, textOf, valuesOf } from './trees.js';
 
 const LOGS = {
@@ -21,7 +22,7 @@ const isHidden = (field) => field.notes.some((n) => /^(JsonIgnore|IgnoreDataMemb
 export function checkAnswers(app, fn, hit) {
   const { info } = fn;
   const { lang } = info;
-  const text = textOfFunction(fn);
+  const text = codeOf(fn);
   const line = (v) => info.file.lineAt(v.s);
   const isAnswer = Boolean(fn.route) || fn.notes.some((n) => n.name === 'ExceptionHandler') || /\b(?:HttpServletResponse|ResponseWriter|gin\.Context|echo\.Context|fiber\.Ctx|HttpContext)\b/.test(fn.params.map((p) => p.type).join(' ')) || (lang === 'csharp' && /\.as[cp]x\.cs$/i.test(info.file.path)) || (lang === 'ruby' && /_controller\.rb$/.test(info.file.path));
   const handled = fn.notes.some((n) => n.name === 'ExceptionHandler') ? fn.params.find((p) => BROAD.test(p.type)) : null;
@@ -55,7 +56,7 @@ export function checkAnswers(app, fn, hit) {
     if (!caught) return;
     const code = info.text.slice(s.items[0]?.s ?? s.start, s.end);
     const word = caught.replace(/\W/g, '');
-    const whole = new RegExp(`\\b${word}\\.printStackTrace\\(\\s*(?!\\))|\\bgetStackTraceAsString\\(\\s*${word}|\\bgetStackTrace\\(\\s*${word}|\\b${word}\\.(?:StackTrace\\b|backtrace\\b|ToString\\(\\))`).test(code);
+    const whole = new RegExp(`\\b${word}\\.printStackTrace\\((?!\\s*\\))|\\bgetStackTraceAsString\\(\\s*${word}|\\bgetStackTrace\\(\\s*${word}|\\b${word}\\.(?:StackTrace\\b|backtrace\\b|ToString\\(\\))`).test(code);
     const part = new RegExp(`\\b${word}\\.(?:getMessage\\(\\)|getLocalizedMessage\\(\\)|toString\\(\\)|Message\\b|InnerException\\b|message\\b|Error\\(\\)|localizedMessage\\b|inspect\\b|to_s\\b)|#\\{${word}\\}`).test(code) || (lang !== 'go' && /\breturn\b|print|write|body\(/i.test(code) && new RegExp(`[(+,]\\s*${word}\\s*[),+]`).test(code) && !/log|throw|raise/i.test(code));
     if (!whole && !part) return;
     const names = seq.length ? seq.filter((x) => x.op === undefined).map((x) => pathOf(x)).join(' ') : '';
@@ -167,12 +168,12 @@ export function checkAnswers(app, fn, hit) {
   }
 
   function uploads() {
-    const isFile = fn.params.some((p) => /\b(?:MultipartFile|FilePart|IFormFile\w*|HttpPostedFile\w*|Part|multipart\.\w*File\w*)\b/.test(p.type)) || /\.(?:FormFile|getPart|SaveAs|getSubmittedFileName|getOriginalFilename)\(|\.original_filename\b|\.PostedFile\b/.test(text);
+    const isFile = fn.params.some((p) => /\b(?:MultipartFile|FilePart|IFormFile\w*|HttpPostedFile\w*|Part|multipart\.\w*File\w*)\b/.test(p.type)) || holds(fn, /\.(?:FormFile|getPart|SaveAs|getSubmittedFileName|getOriginalFilename)\(|\.original_filename\b|\.PostedFile\b/);
     if (!isFile) return;
     const stores = { java: /transferTo\(|Files\.(?:write|copy)\(|FileOutputStream\(|FileCopyUtils|copyInputStreamToFile|writeByteArrayToFile/, csharp: /\.CopyTo(?:Async)?\(|\.SaveAs\(|new FileStream\(|File\.(?:WriteAllBytes|Create)\w*\(/, go: /os\.(?:Create|OpenFile|WriteFile)\(|SaveUploadedFile\(|SaveFile\(|ioutil\.WriteFile\(/, ruby: /File\.(?:open|binwrite|write|new)\(|FileUtils\.(?:cp|mv|copy|move)|IO\.(?:binwrite|write)/ }[lang === 'kotlin' ? 'java' : lang];
     const m = stores.exec(text);
     if (!m || app.checksFiles) return;
-    app.checksFiles = app.infos.some((i) => i.lang === lang && i.functions.some((f) => TAKES_FILE.test(textOfFunction(f)) && CHECKS_FILE.test(textOfFunction(f))));
+    app.checksFiles = app.infos.some((i) => i.lang === lang && i.functions.some((f) => TAKES_FILE.test(codeOf(f)) && CHECKS_FILE.test(codeOf(f))));
     if (!app.checksFiles) hit('upload-unrestricted', fn.line + text.slice(0, m.index).split('\n').length - 1, 'likely', 'The type of the file is never checked');
   }
 
@@ -236,7 +237,8 @@ function caughtIn(s, info) {
       const [name, type] = info.lang === 'kotlin' ? [words[0], words.slice(1).join('')] : [words.at(-1), words.slice(0, -1).join('')];
       return BROAD.test(type) || (info.lang === 'csharp' && /^System\./.test(type) && BROAD.test(type.slice(7))) ? name : null;
     }
-    if (info.functions.some((f) => f.head === b.owner)) return null;
+    info.heads ??= new Set(info.functions.map((f) => f.head));
+    if (info.heads.has(b.owner)) return null;
   }
   return null;
 }

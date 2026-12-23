@@ -1,5 +1,6 @@
 // Pages that mix HTML with program code (JSP, ASPX and ERB). Each becomes one function, line for line, so that the same checks can read them.
 import { SourceFile } from '../../engine/project.js';
+import { closer } from '../text/reading.js';
 
 const KINDS = [
   [/\.jsp[xf]?$/i, 'java'],
@@ -10,7 +11,22 @@ const kindOf = (path) => KINDS.find(([pattern]) => pattern.test(path))?.[1] ?? n
 export const isServerPage = (file) => Boolean(kindOf(file.path)) && /<%|\$\{/.test(file.text);
 
 // <%! members %>, <%= shown %>, <% code %>, and ${shown} in JSP.
-const PARTS = /<%--[\s\S]*?--%>|<%(!|@|==|=|#|:|\$|-|%)?([\s\S]*?)-?%>|<script\b[^>]*\brunat\s*=\s*["']?server\b[^>]*>([\s\S]*?)<\/script\s*>|\$\{([^{}]*)\}/gi;
+const OPEN = /<%(!|@|==|=|#|:|\$|--|-|%)?|<script\b[^<>]{0,300}?\brunat\s*=\s*["']?server\b[^<>]{0,300}>|\$\{([^{}]*)\}/gi;
+function* partsOf(text) {
+  const next = { code: closer(text, /%>/g), note: closer(text, /--%>/g), script: closer(text, /<\/script\s*>/gi) };
+  let done = 0;
+  for (const m of text.matchAll(OPEN)) {
+    if (m.index < done) continue;
+    const from = m.index + m[0].length;
+    const isCode = m[0].startsWith('<%');
+    const note = m[1] === '--' ? next.note(from) : null;
+    const end = m[2] !== undefined ? { index: from, stop: from } : note ?? next[isCode ? 'code' : 'script'](from);
+    if (!end) continue;
+    done = end.stop;
+    const inside = text.slice(from, end.index).replace(isCode ? /-$/ : /$/, '');
+    yield { index: m.index, whole: text.slice(m.index, end.stop), mark: note ? '#' : m[1], code: isCode ? inside : undefined, shown: m[2], members: isCode || m[2] !== undefined ? undefined : inside };
+  }
+}
 const newlines = (text) => text.replace(/[^\n]/g, '');
 
 // Every shape has the same parts: where the function starts and ends, how a shown value looks, and how code ends.
@@ -77,13 +93,12 @@ export function codeOfPage(file, project) {
     if (lang !== 'ruby') for (const c of code.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\/\/[^\n]*/g, '')) depth += c === '{' ? 1 : c === '}' ? -1 : 0;
     return code;
   };
-  for (const m of file.text.matchAll(PARTS)) {
-    out += newlines(file.text.slice(last, m.index));
-    last = m.index + m[0].length;
-    const [whole, mark, code, members, shown] = m;
+  for (const { index, whole, mark, code, members, shown } of partsOf(file.text)) {
+    out += newlines(file.text.slice(last, index));
+    last = index + whole.length;
     if (members !== undefined) out += lang === 'csharp' ? newlines(whole.slice(0, whole.indexOf('>'))) + member(add(members)) : newlines(whole);
     else if (shown !== undefined) {
-      const value = lang === 'java' ? shownByJsp(file.text, m.index, shown) : null;
+      const value = lang === 'java' ? shownByJsp(file.text, index, shown) : null;
       if (value) {
         enter();
         out += shape.show(add(value));
@@ -102,7 +117,7 @@ export function codeOfPage(file, project) {
   }
   if (!found) return null;
   if (inside) out += '} '.repeat(Math.max(0, Math.min(depth, 20))) + shape.close;
-  const page = new SourceFile(file.path, out + shape.end);
+  const page = new SourceFile(file.path, out + shape.end + newlines(file.text.slice(last)), { isMade: true });
   page.lang = lang;
   page.isPage = true;
   return page;
@@ -110,8 +125,8 @@ export function codeOfPage(file, project) {
 
 // ${param.name} is shown as it is. Inside a tag such as <c:out value="${…}"/> it is up to the tag.
 function shownByJsp(text, at, code) {
-  const open = text.lastIndexOf('<', at);
-  const tag = open >= 0 && !text.slice(open, at).includes('>') ? /^<(\w+:\w+)\b/.exec(text.slice(open, open + 60))?.[1] : null;
+  const open = Math.max(0, at - 2000) + text.slice(Math.max(0, at - 2000), at).lastIndexOf('<');
+  const tag = text[open] === '<' && !text.slice(open, at).includes('>') ? /^<(\w+:\w+)\b/.exec(text.slice(open, open + 60))?.[1] : null;
   if (tag && !(tag === 'c:out' && /escapeXml\s*=\s*["']false/i.test(text.slice(open, text.indexOf('>', at) + 1)))) return null;
   const m = /^\s*(?:(param|paramValues|header|cookie|requestScope|sessionScope|pageScope|applicationScope)(?:\.(\w+)|\[\s*["']([\w-]+)["']\s*\])|(\w+))((?:\.\w+(?:\(\))?)*)\s*$/.exec(code);
   if (!m) return null;

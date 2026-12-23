@@ -1,4 +1,5 @@
 // Flaws in Python code. python-input.js works out which values a visitor can choose.
+import { createGuard } from '../guard.js';
 import { PERSON_NAME } from '../names.js';
 import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { createPythonApp, readPython } from './python-app.js';
@@ -14,19 +15,22 @@ export default {
   notApplicable: 'The app has no Python code.',
   applies: (project) => project.files.some((f) => f.lang === 'python'),
 
-  async run({ project, report }) {
+  async run({ project, report, note }) {
+    const guard = createGuard();
     const usesMongo = /\b(pymongo|flask_pymongo|motor|mongoengine)\b/.test(project.codeText);
     const files = new Map();
     for (const file of project.files) {
       if (file.lang !== 'python') continue;
-      const info = readPython(file);
+      const info = guard.run(file.path, () => readPython(file));
+      if (!info) continue;
       if (info.unclosed) report({ rule: 'syntax-error', file: file.path, line: info.unclosed, certainty: 'likely', note: 'A bracket that opens here is never closed' });
       if (!file.isTest) files.set(file.path, info);
     }
     const app = createPythonApp(project, files);
     project.pythonRoutes = pythonRoutes(app, project);
     const trace = traceInput(app);
-    for (const info of files.values()) checkFile(info, trace, project, usesMongo, report);
+    for (const info of files.values()) guard.run(info.file.path, () => checkFile(info, trace, project, usesMongo, report));
+    guard.tell(note);
   },
 };
 
@@ -97,7 +101,7 @@ function checkFile(info, trace, project, usesMongo, report) {
     if (isCrypto) checkCipher(code, line, hit);
     for (const c of callsIn(code, /^(print|logging\.\w+|logger\.\w+|log\.\w+|app\.logger\.\w+|current_app\.logger\.\w+)$/)) {
       const word = [...(l.bare.slice(c.index, c.end).matchAll(/\b([A-Za-z_][\w.]*)(?:\[["']([\w-]+)["']\])?/g))].map((m) => m[2] ?? m[1].split('.').at(-1)).find((w) => SECRET_WORD.test(w));
-      const named = word ?? /\{[^}]*\b(password|passwd|secret|token|otp)\b[^}]*\}/i.exec(c.inside)?.[1];
+      const named = word ?? /\{[^{}]{0,300}?\b(password|passwd|secret|token|otp)\b[^{}]{0,300}\}/i.exec(c.inside)?.[1];
       if (named && !/^(token)$/.test(named)) hit('personal-data-in-logs', line, 'confirmed', `${named} is logged`);
     }
   }
@@ -139,16 +143,19 @@ function checkFile(info, trace, project, usesMongo, report) {
 }
 
 // Functions that answer visitors: values kept for everybody, and records that may not be there.
+// user = db.session.query(User).filter(func.lower(User.name) == name).first()
+const BRACKETS = String.raw`\((?:[^()]|\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))*\)`;
+const FINDS_ONE = new RegExp(String.raw`^\s*(\w+)\s*=\s*(?:await\s+)?([\w.]+(?:${BRACKETS}[\w.]*)*?\.(?:query\.get|session\.get|first|one_or_none|scalar_one_or_none|find_one|objects\.get))\((.*)\)\s*$`, 's');
 const OWN_RECORD = /current_user|\bsession\b|\bg\.|request\.user|\buser_?id\b|identity|\buid\b/; // Someone who is logged in exists.
 function checkView(lines, hit) {
   const text = lines.map((l) => l.bare).join('\n');
-  for (const m of text.matchAll(/^\s*global\s+([\w, \t]+)$/gm)) for (const name of m[1].split(',').map((n) => n.trim())) {
-    const set = PERSON_NAME.test(name) && lines.find((l) => new RegExp(`^\\s*${name}\\s*=(?!=)\\s*(?!None\\b|["'\\[{]|False\\b|0\\b)`).test(l.bare));
+  for (const m of text.matchAll(/^[ \t]*global\s+([\w, \t]+)$/gm)) for (const name of m[1].split(',').map((n) => n.trim())) {
+    const set = PERSON_NAME.test(name) && lines.find((l) => new RegExp(`^\\s*${name}\\s*=(?!=)(?!\\s*(?:None\\b|False\\b|0\\b|["']|\\[\\s*\\]|\\{\\s*\\}))`).test(l.bare));
     if (set) hit('shared-between-visitors', set.line, 'likely', `"${name}" is the same for everybody`);
   }
   for (let i = 0; i < lines.length; i++) {
     const { bare, line } = lines[i];
-    const m = /^\s*(\w+)\s*=\s*(?:await\s+)?([\w.]+(?:\([^\n]*?\)[\w.]*)*?\.(?:query\.get|session\.get|first|one_or_none|scalar_one_or_none|find_one|objects\.get))\((.*)\)\s*$/s.exec(bare);
+    const m = FINDS_ONE.exec(bare);
     if (!m || OWN_RECORD.test(bare.slice(bare.indexOf('=')))) continue;
     const [, name, call] = m;
     const what = `${call.replace(/\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '()').split('.').slice(-3).join('.')}()`;

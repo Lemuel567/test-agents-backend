@@ -1,5 +1,5 @@
 // Reads Java, Kotlin, C#, Go and Ruby as statements, functions and classes. It is not a full compiler: what it does not know, it passes over.
-import { plainOf, wordsOf } from './words.js';
+import { checkDepth, plainOf, wordsOf } from './words.js';
 
 export const FLOW_LANGS = ['java', 'kotlin', 'csharp', 'go', 'ruby'];
 const CLOSING = { '(': ')', '[': ']', '{': '}' };
@@ -53,7 +53,7 @@ function newStatement(list, start, level) {
 function braceStatements(words, lang) {
   const list = Object.assign([], { blocks: [] });
   const byLine = lang === 'go' || lang === 'kotlin';
-  let frame = { s: null, open: [], owner: null, up: null, level: 0 };
+  let frame = { s: null, open: [], owner: null, up: null, level: 0, depth: 0 };
   const put = (w) => {
     frame.s ??= newStatement(list, w.s, frame.level);
     (frame.open.at(-1)?.items ?? frame.s.items).push(w);
@@ -74,12 +74,14 @@ function braceStatements(words, lang) {
       const group = { t: 'group', v: w.v, items: [], s: w.s, e: w.e, nl: w.nl, sp: w.sp };
       put(group);
       frame.open.push(group);
+      checkDepth(frame.depth + frame.open.length);
     } else if (w.v === '{') {
       frame.s ??= newStatement(list, w.s, frame.level);
       const block = { t: 'block', v: '{', s: w.s, e: w.e, from: list.length, to: list.length, owner: frame.s };
       list.blocks.push(block);
       put(block);
-      frame = { s: null, open: [], owner: block, up: frame, level: frame.level + 1 };
+      frame = { s: null, open: [], owner: block, up: frame, level: frame.level + 1, depth: frame.depth + frame.open.length + 1 };
+      checkDepth(frame.depth);
     } else if (w.v === ')' || w.v === ']' || w.v === '}') {
       const at = frame.open.findLastIndex((g) => CLOSING[g.v] === w.v);
       if (at >= 0) {
@@ -124,7 +126,7 @@ const onlyNotes = (items) => items.length > 0 && !noteless(items).length;
 // --- Ruby: def … end ---
 function rubyStatements(words) {
   const list = Object.assign([], { blocks: [] });
-  let frame = { s: null, open: [], owner: null, up: null, level: 0, waits: null };
+  let frame = { s: null, open: [], owner: null, up: null, level: 0, depth: 0, waits: null };
   const put = (w) => {
     frame.s ??= newStatement(list, w.s, frame.level);
     (frame.open.at(-1)?.items ?? frame.s.items).push(w);
@@ -138,7 +140,8 @@ function rubyStatements(words) {
     const block = { t: 'block', v: close === '}' ? '{' : w.v, s: w.s, e: w.e, from: list.length, to: list.length, params: [], owner: frame.s };
     list.blocks.push(block);
     put(block);
-    frame = { s: null, open: [], owner: block, up: frame, level: frame.level + 1, close };
+    frame = { s: null, open: [], owner: block, up: frame, level: frame.level + 1, depth: frame.depth + frame.open.length + 1, close };
+    checkDepth(frame.depth);
   };
   const leave = (w, next) => {
     frame.owner.to = list.length;
@@ -204,6 +207,7 @@ function rubyStatements(words) {
       const group = { t: 'group', v: w.v, items: [], s: w.s, e: w.e, nl: w.nl, sp: w.sp };
       put(group);
       frame.open.push(group);
+      checkDepth(frame.depth + frame.open.length);
     } else if (w.t === 'op' && /^[)\]}]$/.test(w.v)) {
       const at = frame.open.findLastIndex((g) => CLOSING[g.v] === w.v);
       if (at >= 0) {
