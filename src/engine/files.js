@@ -58,7 +58,7 @@ const UNREAD = new Map(Object.entries({
 export function unreadLanguage(path, text) {
   const ext = /\.(\w+)$/.exec(path)?.[1].toLowerCase();
   if (ext === 'm') return /^[ \t]*(#import|@interface|@implementation|@import|@protocol)\b/m.test(text) ? 'Objective-C' : 'MATLAB';
-  if (ext === 'cls' || ext === 'trigger') return /\b(public|private|global)\s+[\w\s]*\bclass\s+\w+|\btrigger\s+\w+\s+on\b/i.test(text) ? 'Apex' : null;
+  if (ext === 'cls' || ext === 'trigger') return /\b(public|private|global)\s[\w\s]{0,80}\bclass\s+\w+|\btrigger\s+\w+\s+on\b/i.test(text) ? 'Apex' : null;
   if (!ext) return /^#!.*\bperl\b/.test(text) ? 'Perl' : /^#!.*\blua\b/.test(text) ? 'Lua' : null;
   return UNREAD.get(ext) ?? null;
 }

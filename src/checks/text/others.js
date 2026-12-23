@@ -59,7 +59,7 @@ const PATTERNS = [
   [['rust'], /\bCommand::new\s*\(\s*"(?:\/bin\/)?(?:sh|bash|cmd)"\s*\)[^;]{0,200}\bformat!/, 'command-string-building', 'potential', 'A value is part of the command'],
   [['rust'], /^[ \t]*todo!\s*\(/m, 'todo-notes', 'confirmed', 'Not written yet. The program stops here'],
   [['c'], /(?<![\w.>:])gets\s*\(/, 'unlimited-copy', 'confirmed', 'gets() never checks how much it reads. Use fgets()'],
-  [['c'], /(?<![\w.>:])(?:f|s)?scanf\s*\([^;"\n]*"(?:[^"\n%]|%(?!s|\[)[^"\n]?)*%(?:s|\[)/, 'unlimited-copy', 'likely', 'Put the size in, such as %15s'],
+  [['c'], /(?<![\w.>:])(?:f|s)?scanf\s*\([^;"\n]*"(?:[^"\n%]|%(?!s|\[))*%(?:s|\[)/, 'unlimited-copy', 'likely', 'Put the size in, such as %15s'],
   [['c'], /(?<![\w.>:])str(?:cpy|cat)\s*\([^;,"]{1,200},\s*(?!\s*["'])[^;")]/, 'unlimited-copy', 'potential', 'Check that the text fits first, or use a function that takes the size'],
   [['c'], /(?<![\w.>:])v?sprintf\s*\([^;,"]{1,200},\s*"[^"\n]*%s/, 'unlimited-copy', 'potential', 'Use snprintf(), which takes the size'],
   [['c'], /(?<![\w.>:])strn(?:cpy|cat)\s*\([^;,]{1,200},\s*([^;,\s][^;,]{0,200}?)\s*,\s*strlen\s*\(\s*\1\s*\)/, 'unlimited-copy', 'likely', 'The limit has to be the size of the target, not of the source'],
