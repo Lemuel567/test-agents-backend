@@ -1,0 +1,90 @@
+// What the function behind an address does: does it look at who is logged in, at a role, at the owner of a record?
+import { codeOf, follow } from './follow.js';
+import { REQUEST_NOTE } from './names.js';
+import { each, isNumberType, textOf, valuesOf } from './trees.js';
+
+export const AUTH = /SecurityContextHolder|getUserPrincipal\(|getRemoteUser\(|AuthenticationPrincipal|\bPrincipal\s+\w+|\bAuthentication\s+\w+|getSession\([^)]*\)\s*\.getAttribute\(|\bses(?:sion)?\.getAttribute\(|[vV]alidate\w*Session|User\.(?:Identity|FindFirst|Claims|IsInRole|GetUserId)|\bSession\["|[uU]serManager\.GetUser|\bcurrent_?[uU]ser|CurrentUser|\bsession\[|signed_in\?|logged_in\?|authenticate\w*!?|[aA]uthorization\b|\.MustGet\(|\.Get\("\w*(?:user|uid|claims)\w*"\)|\bclaims\b|Unauthorized|UNAUTHORIZED|Auth::|auth\(\)|->user\(\)|\b401\b|\bjwt\b|JWT|(?:[pP]arse|[vV]erify|[eE]xtract|[cC]heck|[gG]et\w*From)Token/;
+const ROLE = /hasRole|hasAuthority|hasAnyRole|hasPermission|is_?[aA]dmin|IsInRole|admin\?|\bROLE_|\brole\b|[gG]etRole|can\?|authorize!|\bauthorize\b|AuthorizeAsync|Gate::|[pP]ermission/;
+// Who is logged in. And softer words, which may also only be read from the record: order.getOwner()
+const SELF = /current_?user|[pP]rincipal|SecurityContext|authentication\.getName|Auth::|->user\(\)|auth\(\)|\bsession\[|\bSession\[|getAttribute\(|getSession|GetSession|my_user|UserFrom|FromContext|FromToken|MustGet\(|\.Value\(|\bclaims\b|Locals\(|GetUserAsync|GetUserId|User\.(?:Identity|Find|Claims)|(?<!\.)\b(?:get|Get)\w*User(?:Id|ID|name)?\(|[A-Z]\w*(?:Context|Holder|Utils?|Util)\.get\w*\(|isOwner|is_owner|\bcan\?|\bauthorize\b/;
+const OWNER = /user_?id|\bowner|getOwner|\bauthor(?!i[sz])|getAuthor|\buid\b/i;
+const BY_ID = /(?:[fF]ind|[gG]et|[lL]oad|[fF]etch|[sS]elect|[rR]ead|[dD]elete|[rR]emove|[uU]pdate|[wW]here|First|Single)\w*!?\s*\(?[^;\n]{0,90}\b(?:\w*[iI][dD]|\w*I[dD]|slug|pk|uuid)\b/;
+const WRITES = /\.(?:save\w*|persist|merge|insert\w*|Insert\w*|Add(?:Async|Range\w*)?|Update\w*|Remove\w*|SaveChanges\w*|Save|Create\w*|Delete\w*|delete\w*|remove\w*|update\w*|create\w*|destroy\w*|executeUpdate|Exec|store|sync|attach|detach)[!?]?(?=\s*[(\n]|$)|->(save|update|delete|create|sync|attach|detach)\(|\b(?:INSERT\s+INTO|UPDATE\s+[\w`"]+\s+SET|DELETE\s+FROM)\b/m;
+const READS = /[rR]epositor|\b\w*[dD]ao\b|[sS]ervice|jdbc|[qQ]uery|\.(?:[fF]ind|[gG]et|[aA]ll|[wW]here|[sS]elect|[fF]irst|[lL]ist|[lL]oad|[fF]etch)\w*|_context|\bdb\b|DB\(|::(?:find|all|where|get|first|paginate)/;
+const SIGNED = /signature|hmac|constructEvent|ConstructEvent|verify\w*(?:Signature|Webhook)|Webhook::/i;
+
+// params[:user_id], r.FormValue("uid"), request.getParameter("userId"), $request->input('user_id')
+const SENT = /\b(?:params|cookies)(?:\.(?:require|fetch|permit|dig))?\s*[[(]\s*[:"'][\w.-]+["']?\s*[\])]|\b(?:getParameter|getHeader|FormValue|PostFormValue|PathValue|PostForm|DefaultQuery|Param|Params|Query|QueryParam|URLParam|ByName|pathParam|queryParam|formParam|input|route|query|post|get(?=\(['"]\w*id))\(\s*(?:r\s*,\s*)?["'][\w.-]+["']\s*\)|(?:Query\(\)|Header|Form)\.Get\(\s*"[\w.-]+"\s*\)|\b(?:Form|Query|QueryString|RouteValues|Headers|Cookies|Request|Vars\(\w+\))\[\s*"[\w.-]+"\s*\]|\$(?:request|_GET|_POST|_REQUEST)(?:->\w+\b(?!\()|\[\s*['"]\w+['"]\s*\])/g;
+const LOOKS_UP = /[fF]ind|[lL]oad|[fF]etch|[sS]elect|[qQ]uer|[rR]epositor|[sS]ervice|\b\w*[dD]ao\b|\bdb\b|DB\(|[cC]urrent|[pP]rincipal|FromToken|[sS]ession/;
+const FORM_ID = /\b(?:params\[|FormValue\(|PostForm\(|getParameter\(|Form\[|input\(|_POST\[|->)\s*[:"']?(?:\w+_)?(?:id|uid|userid)\b/i;
+
+export function describe(app, fn, before = []) {
+  if (fn.about) return fn.about;
+  const all = { text: '', rest: '', work: '' };
+  const seen = new Set();
+  for (const f of before) reach(app, f, 1, null, seen, all);
+  reach(app, fn, 2, null, seen, all);
+  const params = fn.params.map((p) => `${p.notes.map((n) => n.name).join(' ')} ${p.type} ${p.name}`).join(', ');
+  const self = SELF.test(all.rest) || /Principal|Authentication|CurrentUser/.test(params);
+  const owner = self || OWNER.test(all.rest);
+  const writes = WRITES.test(all.work);
+  fn.about = {
+    known: true, auth: AUTH.test(all.text) || AUTH.test(params), role: ROLE.test(all.text) || ROLE.test(params), owner, self,
+    byId: BY_ID.test(all.text), writes, reads: READS.test(all.text), signed: SIGNED.test(all.text),
+    byForm: writes && !self && FORM_ID.test(codeOf(fn)),
+  };
+  return fn.about;
+}
+
+// Collects the text of a function and of the app's own functions it calls.
+// rest: without everything that the visitor sent. work: without the calls to own functions, because their text is there too.
+function reach(app, fn, depth, given, seen, all) {
+  if (seen.has(fn) || seen.size > 25 || all.text.length > 60_000) return;
+  seen.add(fn);
+  const { info } = fn;
+  const sent = new Set(given ?? fn.params.filter((p) => comesWithRequest(fn, p)).map((p) => p.name));
+  const isSent = (part) => new RegExp(SENT.source).test(part) || [...sent].some((name) => new RegExp(`(?<![.\\w])${escaped(name)}(?!\\w)`).test(part));
+  const later = [];
+  const own = new Set();
+  if (info.lang !== 'php') follow(app, fn, (s, env) => {
+    const seq = valuesOf(s, info);
+    // id = Integer.parseInt(request.getParameter("id"))
+    const at = seq.findIndex((x) => x.op === '=' || x.op === ':=');
+    const left = at > 0 ? seq.slice(0, at).filter((x) => x.kind === 'name' && !x.steps.length) : [];
+    if (left.length) {
+      const right = info.text.slice(seq[at + 1]?.s ?? s.end, s.end);
+      if (isSent(right) && !LOOKS_UP.test(right)) for (const x of left) sent.add(x.name);
+    }
+    if (depth) each(seq, (v) => {
+      for (let n = 0; n <= v.steps.length; n++) {
+        const step = n === 0 ? v : v.steps[n - 1];
+        if (!step.args) continue;
+        for (const target of env.find(v, n)) {
+          own.add(step.name);
+          later.push([target, step.args.map((a) => a.some((x) => x.op === undefined && isSent(textOf(info, x))))]);
+        }
+      }
+    });
+  }, new Map());
+  const text = codeOf(fn).slice(fn.head && !fn.isBlock && !fn.list ? headLength(fn) : 0);
+  const names = (list) => new RegExp(`(?<![.\\w])@?(?:${[...list].map(escaped).join('|')})(?!\\w)`, 'g');
+  all.text += `\n${text}`;
+  all.rest += `\n${sent.size ? text.replace(SENT, ' ').replace(names(sent), ' ') : text.replace(SENT, ' ')}`;
+  all.work += `\n${own.size ? text.replace(new RegExp(`(?:\\.|->)(?:${[...own].map(escaped).join('|')})(?=\\s*\\()`, 'g'), '.own') : text}`;
+  for (const [target, args] of later) reach(app, target, depth - 1, target.params.filter((p, i) => args[i]).map((p) => p.name), seen, all);
+}
+
+// Notes and parameters are looked at on their own.
+function headLength(fn) {
+  const block = fn.head.items.find((w) => w.t === 'block');
+  return block && !fn.result ? Math.max(0, block.s - fn.head.items[0].s) : 0;
+}
+
+const escaped = (name) => name.replace(/[^\w]/g, '');
+
+// Whether the web framework fills this parameter in from the request.
+function comesWithRequest(fn, p) {
+  if (p.notes.some((n) => REQUEST_NOTE.test(n.name))) return true;
+  if (fn.info.lang === 'go' || fn.info.lang === 'ruby' || p.notes.some((n) => /^(FromServices|AuthenticationPrincipal|SessionAttribute|CurrentUser)/.test(n.name))) return false;
+  return isNumberType(p.type) || /^(?:String|string|Guid|UUID)\??$/.test(p.type) || (fn.info.lang === 'php' && !p.type);
+}

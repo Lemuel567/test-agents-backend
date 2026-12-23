@@ -9,6 +9,16 @@ export const CODE_WORD = /token|secret|passw|\botp|otp$|\bpin\b|pin_?code|sessio
 // Cookies and headers come from someone's own browser. A page that shows them is hard to use against other people.
 export const sureOfPage = (from) => (/\$_COOKIE|\bcookies\b|\bheaders\b|HTTP_(?!REFERER)|user_agent/i.test(from) ? 'potential' : 'likely');
 
+// Texts, and patterns such as /\/*$/, can hold signs that only look like a comment.
+const TEXT_OR_COMMENT = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/(?<=(?:[=(,:;!&|?{}[]|\breturn)\s*\/)(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\[\n]){1,500}\/|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+
+export function withoutComments(text, lang) {
+  const blank = (m) => m.replace(/[^\n]/g, ' ');
+  if (lang === 'ruby') return text.replace(/^=begin[\s\S]*?^=end/gm, blank).replace(/(^|\s)#(?!\{).*$/gm, blank);
+  if (lang === 'python') return text.replace(/(^|\s)#.*$/gm, blank);
+  return text.replace(TEXT_OR_COMMENT, (m) => (/^\/[/*]/.test(m) ? blank(m) : m));
+}
+
 // Position of the bracket that closes the one at `open`, or -1.
 export function closing(text, open) {
   const pairs = { '(': ')', '[': ']', '{': '}' };

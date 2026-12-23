@@ -1,7 +1,6 @@
 // Android: the manifest, the network rules, the build files, the screens, and risky calls in Java and Kotlin.
 import { looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
-import { withoutComments } from '../text/others.js';
-import { closing } from '../text/reading.js';
+import { closing, withoutComments } from '../text/reading.js';
 import { elementsOf } from './xml.js';
 
 // Since 31 August 2026, Google Play only accepts new apps and updates that target this version or a newer one.

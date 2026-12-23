@@ -1,5 +1,5 @@
 // Phone apps for Android and iPhone, also when they are made with Flutter or React Native.
-import { withoutComments } from '../text/others.js';
+import { withoutComments } from '../text/reading.js';
 import { checkAndroid } from './android.js';
 import { checkApple } from './apple.js';
 import { checkFlutter, pubspecPackages } from './flutter.js';

@@ -1,4 +1,5 @@
 // The API map: every address the server answers, which file answers it, and which checks stand in front of it.
+import { readApp } from '../code/index.js';
 import { GUARD_NAME, ROLE_NAME } from '../js/facts.js';
 
 const PUBLIC_PATH = /(^|[/_-])(log-?in|sign-?in|sign-?up|register|log-?out|sign-?out|auth|oauth2?|sso|callback|forgot\w*|reset\w*|recover\w*|verify\w*|confirm\w*|activat\w*|refresh|token|session|otp|mfa|webhooks?|hooks?|health\w*|ping|status|ready|live|metrics|contact\w*|newsletter|subscribe\w*|feedback|captcha|csrf|public|search|robots|sitemap|favicon|docs|swagger|openapi|graphql|config|version|locale|i18n)([/_.:-]|$)/i;
@@ -21,10 +22,10 @@ export default {
   surface: 'Server addresses (API)',
   fields: ['security', 'reliability'],
   notApplicable: 'No server addresses were found in the code.',
-  applies: (project) => (project.pythonRoutes?.length ?? 0) > 0 || [...(project.facts?.values() ?? [])].some((f) => f.routes.length),
+  applies: (project) => (project.pythonRoutes?.length ?? 0) > 0 || [...(project.facts?.values() ?? [])].some((f) => f.routes.length) || readApp(project).routes.length > 0,
 
   async run({ project, report }) {
-    const routes = [...javascriptRoutes(project), ...pythonRoutes(project)];
+    const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes)];
     const code = project.codeText;
     const hasLogin = routes.some((r) => r.guards.length || r.handler.auth) || /jsonwebtoken|jose['"]|passport|express-session|cookie-session|flask_login|flask_jwt|next-auth|lucia|@clerk|OAuth2PasswordBearer|login_required|iron-session|better-auth/.test(code);
     const limited = LIMITER.test(code) || LIMITER.test(project.packages.map((p) => Object.keys(project.dependenciesOf(p)).join(' ')).join(' '));
@@ -46,8 +47,10 @@ export default {
       const admin = r.guards.some((g) => ROLE_NAME.test(g) || /\(\s*\[?\s*['"`]\w/.test(g)) || r.handler.role;
       if (guarded && !admin && ADMIN_PATH.test(r.path) && !isPublic && !r.central) report({ rule: 'admin-no-role-check', ...where, certainty: r.handler.known === false ? 'potential' : 'likely', note: name });
       const checksOwner = /[:<{[](\w+:)?(user_?id|uid|user|account_?id|customer_?id)\b/i.test(r.path) ? r.handler.self ?? r.handler.owner : r.handler.owner;
-      if (guarded && !admin && !ADMIN_PATH.test(r.path) && r.handler.byId && !checksOwner && /[:<{[]/.test(r.path) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(r.path) && !PRIVATE_PATH.test(r.path))) {
-        report({ rule: 'no-owner-check', ...where, certainty: changes && r.handler.writes ? 'likely' : 'potential', note: name });
+      // The record's owner is read, but nothing looks at who is logged in.
+      const onlyReads = checksOwner && r.handler.self === false && r.isFollowed && !(r.method === 'POST' && OPEN_BY_DESIGN.test(r.path));
+      if (guarded && !admin && !ADMIN_PATH.test(r.path) && r.handler.byId && (!checksOwner || onlyReads) && /[:<{[]/.test(r.path) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(r.path) && !PRIVATE_PATH.test(r.path))) {
+        report({ rule: 'no-owner-check', ...where, certainty: changes && r.handler.writes && !onlyReads ? 'likely' : 'potential', note: name });
       }
     }
 

@@ -1,6 +1,5 @@
 // Flutter: the package list, the permission that its template leaves out, and common slips in Dart screens.
-import { withoutComments } from '../text/others.js';
-import { closing } from '../text/reading.js';
+import { closing, withoutComments } from '../text/reading.js';
 
 const USES_NET = /^(http|dio|chopper|retrofit|graphql|graphql_flutter|web_socket_channel|socket_io_client|cached_network_image)$/;
 // The Android part of these packages may already ask for internet access.

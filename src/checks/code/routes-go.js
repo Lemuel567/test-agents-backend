@@ -1,0 +1,194 @@
+// The addresses of Go servers: net/http, gorilla, chi, gin, echo, fiber and httprouter.
+import { blockFunction, GUARD, joined, pathsIn } from './paths.js';
+import { pathOf, valuesOf } from './trees.js';
+
+const VERB = /^(GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|Any|All|ANY|Handle|HandleFunc|Method|MethodFunc|HandlerFunc|Add)$/;
+const ROUTER_TYPE = /Router|Engine|Mux|RouterGroup|Echo|fiber\.(?:App|Router)|IRoutes|Group\b/;
+const NOT_A_GUARD = /logg(?:er|ing)|cors|json|recover|metric|gzip|compress|request_?id|timeout|trac|header|HandlerFunc|WrapH|WrapF/i;
+
+export function goRoutes(app, add) {
+  const infos = app.infos.filter((i) => i.lang === 'go');
+  const all = infos.flatMap((i) => [...i.functions, ...(i.rest ? [i.rest] : [])]).filter((fn) => /\.(?:GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|Any|All|Handle|HandleFunc|Method|MethodFunc|Group|Route|Mount|PathPrefix|Use)\(/.test(fn.info.text));
+  const given = new Map(); // Function → name of the router → { prefix, guards }
+  const seen = new Set();
+  // Functions that get a router from others come last, when it is known what they get.
+  for (let round = 0; round < 4; round++) for (const fn of all) walk(fn, null);
+  for (const fn of all) walk(fn, add);
+
+  function walk(fn, report) {
+    const { info } = fn;
+    const routers = new Map(given.get(fn) ?? []);
+    const start = routers.get('*') ?? { prefix: '', guards: [] };
+    const back = []; // What a name meant before the block of r.Route("/x", func(r chi.Router) { … })
+    const types = new Map(fn.params.map((p) => [p.name, p.type]));
+    const list = fn.list ?? info.statements.slice(fn.from, fn.to);
+    for (const s of list) {
+      while (back.length && s.index >= back.at(-1).until) {
+        const b = back.pop();
+        if (b.old) routers.set(b.name, b.old); else routers.delete(b.name);
+      }
+      const seq = valuesOf(s, info);
+      seq.forEach((v, k) => {
+        if (v.op !== undefined || v.kind !== 'name') return;
+        const at = chain(v, s, report);
+        if (at.isRouter && seq[k - 1] && /^(:=|=)$/.test(seq[k - 1].op ?? '')) {
+          const target = seq.slice(0, k - 1).find((x) => x.op === undefined);
+          if (target?.kind === 'name') routers.set(target.steps.length ? pathOf(target) : target.name, { prefix: at.prefix, guards: [...at.guards] });
+        }
+      });
+    }
+
+    function routerOf(name) {
+      return routers.get(name) ?? null;
+    }
+
+    function chain(v, s, out) {
+      // The router can also be a field: s.router.HandleFunc(…)
+      let from = 0;
+      let known = routerOf(v.name);
+      for (let n = 1; n <= v.steps.length && !v.steps[n - 1].args && !v.steps[n - 1].index; n++) {
+        from = n;
+        known = routerOf(pathOf(v, n)) ?? known;
+      }
+      if (v.args) for (const target of app.find(v, 0, fn, (n) => types.get(n) ?? '')) hand(target, v.args, s);
+      const at = { prefix: known?.prefix ?? start.prefix, guards: [...(known?.guards ?? start.guards)], isRouter: false };
+      for (let n = from; n < v.steps.length; n++) {
+        const step = v.steps[n];
+        const { args } = step;
+        if (!args) continue;
+        const text = args[0] ? pathsIn(app, args[0])[0] : undefined;
+        const isPath = text !== undefined && (text === '' || /^[/*]/.test(text));
+        const closure = args.find((a) => a[0]?.op === 'func' && a.some((x) => x.kind === 'group' || x.kind === 'block'));
+        if (/^(Group|Route|Party|Namespace|Version)$/.test(step.name) && (isPath || closure)) {
+          if (isPath) at.prefix = joined(at.prefix, text);
+          at.guards.push(...args.slice(isPath ? 1 : 0).filter((a) => a !== closure).flatMap(guardNames));
+          at.isRouter = true;
+          const block = closure?.find((x) => x.kind === 'block')?.block;
+          const name = closure?.find((x) => x.kind === 'group')?.args[0]?.[0]?.name;
+          if (block && name) {
+            back.push({ name, old: routers.get(name), until: block.to });
+            routers.set(name, { prefix: at.prefix, guards: [...at.guards] });
+          }
+        } else if (step.name === 'PathPrefix' && isPath) at.prefix = joined(at.prefix, text);
+        else if (step.name === 'Subrouter') at.isRouter = true;
+        else if (step.name === 'With') at.guards.push(...args.flatMap(guardNames));
+        else if (step.name === 'Use') {
+          const name = pathOf(v, n);
+          const own = routers.get(name) ?? { prefix: at.prefix, guards: [...at.guards] };
+          own.guards.push(...args.flatMap(guardNames));
+          routers.set(name, own);
+        } else if (step.name === 'Mount' && isPath && args[1]) {
+          for (const target of targetsOf(args[1])) give(target, '*', { prefix: joined(at.prefix, text), guards: at.guards });
+        } else if (VERB.test(step.name) && args.length > 1) register(step, v, n, at, s, out);
+        else for (const target of app.find(v, n + 1, fn, (x) => types.get(x) ?? '')) hand(target, args, s);
+      }
+      return at;
+    }
+
+    // users.Register(v1.Group("/users")): that function gets a router with a prefix.
+    function hand(target, args, s) {
+      target.params.forEach((p, i) => {
+        if (!ROUTER_TYPE.test(p.type) || !args[i]) return;
+        const v = args[i].find((x) => x.op === undefined);
+        if (v?.kind !== 'name') return;
+        const at = chain(v, s, null);
+        give(target, p.name, { prefix: at.prefix, guards: at.guards });
+      });
+    }
+
+    function register(step, v, n, at, s, out) {
+      let { args } = step;
+      let method = step.name.toUpperCase();
+      if (/^(Handle|Method|MethodFunc|Add)$/.test(step.name) && args.length > 2) { // r.Handle("GET", "/x", handler)
+        method = pathsIn(app, args[0])[0]?.toUpperCase() ?? 'ALL';
+        args = args.slice(1);
+      } else if (/^(Any|All|ANY|Handle|HandleFunc|HandlerFunc)$/.test(step.name)) method = 'ALL';
+      let text = pathsIn(app, args[0] ?? [])[0];
+      const own = /^(GET|POST|PUT|PATCH|DELETE)\s+(\S*)$/.exec(text ?? '');
+      if (own) [, method, text] = own;
+      if (text === undefined || (text !== '' && !/^[/*]/.test(text))) return;
+      const asked = v.steps.slice(n + 1).find((x) => x.name === 'Methods' && x.args);
+      const methods = asked ? asked.args.flatMap((a) => pathsIn(app, a)).filter((m) => /^(GET|POST|PUT|PATCH|DELETE)$/i.test(m)).map((m) => m.toUpperCase()) : [method];
+      if (!asked && method === 'ALL') { // The handler itself asks for the method.
+        const target = args.slice(1).flatMap(targetsOf)[0];
+        const code = target ? info.text && target.info.text.slice(target.head?.start ?? 0, target.info.statements[target.to - 1]?.end ?? 0) : '';
+        const m = [...code.matchAll(/Method\s*(?:!=|==)\s*(?:http\.Method|")(Get|Post|Put|Patch|Delete|GET|POST|PUT|PATCH|DELETE)/g)].map((x) => x[1].toUpperCase());
+        if (m.length === 1) methods.splice(0, 1, m[0]);
+      }
+      if (!out) return;
+      const rest = args.slice(1);
+      let handler = null;
+      const guards = [...at.guards];
+      for (const a of rest) {
+        const { target, wrappers } = unwrap(a, s);
+        const names = wrappers.filter((w) => GUARD.test(w) && !NOT_A_GUARD.test(w));
+        if (target && (!handler || !GUARD.test(target.name))) {
+          if (handler?.name && GUARD.test(handler.name)) guards.push(handler.name);
+          handler = target;
+        } else if (target?.name && GUARD.test(target.name) && !NOT_A_GUARD.test(target.name)) guards.push(target.name);
+        else if (!target) names.push(...guardNames(a));
+        guards.push(...names);
+      }
+      const line = info.file.lineAt(step.s);
+      for (const m of methods.length ? methods : ['ALL']) {
+        const path = joined(at.prefix, text).replace(/\/\{\$\}$/, '');
+        const key = `${m} ${path} ${info.file.path}:${line}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out(handler, { method: m, path, file: info.file.path, line, guards: [...new Set(guards)] });
+      }
+    }
+
+    // auth(logging(handler)) → handler, with the names around it
+    function unwrap(a, s) {
+      const wrappers = [];
+      let list = a;
+      for (let depth = 0; depth < 8; depth++) {
+        const closure = list[0]?.op === 'func' ? list.find((x) => x.kind === 'block') : null;
+        if (closure) {
+          const params = list.find((x) => x.kind === 'group')?.args.map((p) => ({ name: p[0]?.name ?? '', type: p.slice(1).map((x) => (x.kind === 'name' ? pathOf(x) : x.op ?? '')).join(''), notes: [] })) ?? [];
+          const own = blockFunction(info, s, closure.block, params);
+          return { target: own, wrappers };
+        }
+        const v = list.find((x) => x.op === undefined);
+        if (!v || v.kind !== 'name') return { target: null, wrappers };
+        const last = v.steps.at(-1) ?? v;
+        const found = targetsOf(list);
+        if (!last.args) return { target: found[0] ?? null, wrappers };
+        const inner = last.args.find((x) => x[0]?.op === 'func' || targetsOf(x).length || x.find((y) => y.op === undefined && (y.steps?.at(-1) ?? y).args));
+        // handler() returns the function that answers.
+        if (!inner && found.length) return { target: found[0], wrappers };
+        wrappers.push(last.name);
+        if (!inner) return { target: null, wrappers };
+        list = inner;
+      }
+      return { target: null, wrappers };
+    }
+
+    function targetsOf(a) {
+      const v = a.find((x) => x.op === undefined);
+      if (!v || v.kind !== 'name') return [];
+      const last = v.steps.at(-1) ?? v;
+      const on = v.steps.length ? v.steps.at(-2)?.name ?? v.name : null;
+      const list = (app.byName.get(last.name) ?? []).filter((f) => f.info.lang === 'go' && !f.inner);
+      if (!on) return list.filter((f) => !f.owner && f.info.package === info.package).slice(0, 1);
+      const direct = list.filter((f) => !f.owner && f.info.package === on);
+      if (direct.length) return direct.slice(0, 1);
+      const type = (types.get(on) ?? '').replace(/^\*/, '').split('.').at(-1);
+      const own = list.filter((f) => f.owner && (f.owner === type || (on === fn.head?.items?.[1]?.items?.[0]?.v && f.owner === fn.owner)));
+      return own.length ? own.slice(0, 1) : list.filter((f) => f.owner).length === 1 ? list.filter((f) => f.owner) : list.filter((f) => f.owner && f.info.package === info.package).slice(0, 1);
+    }
+
+    function guardNames(a) {
+      const v = a.find((x) => x.op === undefined);
+      if (!v) return [];
+      const name = v.kind === 'name' ? pathOf(v).replace(/\(\)$/, '').split('.').at(-1) : '';
+      return GUARD.test(name) && !NOT_A_GUARD.test(name) ? [name] : [];
+    }
+
+    function give(target, name, router) {
+      const own = given.get(target) ?? given.set(target, new Map()).get(target);
+      if (!own.has(name)) own.set(name, router);
+    }
+  }
+}

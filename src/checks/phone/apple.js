@@ -1,5 +1,5 @@
 // iPhone: the Info.plist and risky calls in Swift.
-import { withoutComments } from '../text/others.js';
+import { withoutComments } from '../text/reading.js';
 
 const LOCAL = /^(localhost|127\.|10\.|192\.168\.)|\.local$/;
 

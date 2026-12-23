@@ -1,8 +1,7 @@
 // Apps that use an AI model: who can read the key, what happens with the answers, and who can ask questions.
 import { sideOf } from '../js/side.js';
 import { isPhoneApp } from '../phone/index.js';
-import { withoutComments } from '../text/others.js';
-import { brief, closing, splitArguments } from '../text/reading.js';
+import { brief, closing, splitArguments, withoutComments } from '../text/reading.js';
 import { LIMITER } from './api.js';
 
 const SCRIPT = /^(javascript|typescript|vue|svelte|astro)$/;

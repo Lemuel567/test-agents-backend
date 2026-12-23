@@ -1,22 +1,11 @@
-// Java, Kotlin, C#, Go, Ruby, Dart, Swift and Rust: well-known risky patterns, with light tracking of request values.
+// Java, Kotlin, C#, Go, Ruby, Dart, Swift, Rust and Scala: well-known risky patterns. The first five are also followed value by value.
+import { checkFlow, FLOW_LANGS, readApp } from '../code/index.js';
 import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
-import { brief, SECRET_WORD, SQL, SQL_CASE, VALUE_SPOT } from './reading.js';
+import { brief, SECRET_WORD, SQL, SQL_CASE, VALUE_SPOT, withoutComments } from './reading.js';
 
 const NAMES = { java: 'Java', kotlin: 'Kotlin', csharp: 'C#', go: 'Go', ruby: 'Ruby', dart: 'Dart', swift: 'Swift', rust: 'Rust', scala: 'Scala' };
 const LANGS = Object.keys(NAMES);
 const JVM = ['java', 'kotlin', 'scala'];
-
-// Where a visitor's value enters, and the variable it lands in.
-const INPUT = {
-  java: [/\b(\w+)\s*=\s*[^;]*\b(?:req|request|httpRequest)\.get(?:Parameter|Header|QueryString|PathInfo|Cookies)\w*\(/, /@(?:RequestParam|PathVariable|RequestHeader|QueryParam|PathParam|FormParam|CookieValue)\b(?:\([^)]*\))?\s+(?:final\s+)?String\s+(\w+)/],
-  kotlin: [/\b(\w+)\s*=\s*[^\n]*\bcall\.(?:parameters|receiveParameters|request\.queryParameters)/, /@(?:RequestParam|PathVariable)\b(?:\([^)]*\))?\s+(\w+)\s*:\s*String/],
-  scala: [],
-  csharp: [/\b(\w+)\s*=\s*[^;]*\bRequest\.(?:Query|Form|QueryString|Params|Headers|Cookies)\b/, /\[From(?:Query|Body|Route|Form|Header)[^\]]*\]\s*string\??\s+(\w+)/],
-  go: [/\b(\w+)\s*(?:,\s*\w+\s*)?:?=\s*[^\n]*(?:\.URL\.Query\(\)\.Get\(|\.FormValue\(|\.PostFormValue\(|\.PathValue\(|mux\.Vars\(|chi\.URLParam\(|\bc\.(?:Query|Param|PostForm|FormValue|QueryParam|DefaultQuery)\()/],
-  ruby: [/\b(\w+)\s*=\s*[^\n]*\bparams\[/],
-  dart: [], swift: [], rust: [],
-};
-const DIRECT = /\bparams\[[^\]]*\]|\brequest\.getParameter\([^)]*\)|\bRequest\.(?:Query|Form|QueryString)\[[^\]]*\]|\br\.(?:URL\.Query\(\)\.Get|FormValue)\([^)]*\)|\bc\.(?:Query|Param|PostForm)\([^)]*\)/;
 
 // [languages, pattern, rule, certainty, note]
 const PATTERNS = [
@@ -61,16 +50,6 @@ const PATTERNS = [
   [['dart', 'swift', 'kotlin', 'java'], /["']https?:\/\/(?:localhost|10\.0\.2\.2|127\.0\.0\.1)[:/][^"']*["']/, 'hardcoded-localhost', 'potential', 'This address only works on your own computer'],
 ];
 
-// Texts, and patterns such as /\/*$/, can hold signs that only look like a comment.
-const TEXT_OR_COMMENT = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|\/(?<=(?:[=(,:;!&|?{}[]|\breturn)\s*\/)(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n]){0,200}\]|[^/\\[\n]){1,500}\/|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
-
-export function withoutComments(text, lang) {
-  const blank = (m) => m.replace(/[^\n]/g, ' ');
-  if (lang === 'ruby') return text.replace(/^=begin[\s\S]*?^=end/gm, blank).replace(/(^|\s)#(?!\{).*$/gm, blank);
-  if (lang === 'python') return text.replace(/(^|\s)#.*$/gm, blank);
-  return text.replace(TEXT_OR_COMMENT, (m) => (/^\/[/*]/.test(m) ? blank(m) : m));
-}
-
 export default {
   id: 'code-other',
   surface: 'Java, C#, Go, Ruby and other code',
@@ -79,19 +58,23 @@ export default {
   applies: (project) => project.files.some((f) => LANGS.includes(f.lang)),
 
   async run({ project, report, note }) {
-    const found = new Set();
-    for (const file of project.files) {
-      if (!LANGS.includes(file.lang)) continue;
-      found.add(NAMES[file.lang]);
-      if (!file.isTest) checkFile(file, project, report);
-    }
-    note(`${[...found].join(', ')} code gets fewer checks than JavaScript, Python and PHP. It is searched for well-known risky patterns.`);
+    const files = project.files.filter((f) => LANGS.includes(f.lang));
+    const seen = files.some((f) => FLOW_LANGS.includes(f.lang)) ? checkFlow(readApp(project), report) : new Set();
+    for (const file of files) if (!file.isTest) checkFile(file, seen, report);
+    const fewer = [...new Set(files.filter((f) => !FLOW_LANGS.includes(f.lang)).map((f) => NAMES[f.lang]))];
+    if (fewer.length) note(`${fewer.join(', ')} code gets fewer checks than the other languages. It is searched for well-known risky patterns.`);
   },
 };
 
-function checkFile(file, project, report) {
+// What the closer look already reported on a line, in other words.
+const SAME = { 'html-from-variable': 'xss-from-input', 'unsafe-deserialization': 'unsafe-deserialization' };
+
+function checkFile(file, seen, report) {
   const code = withoutComments(file.text, file.lang);
-  const hit = (rule, index, certainty, note, secrets) => report({ rule, file: file.path, line: file.lineAt(index), certainty, note, secrets });
+  const hit = (rule, index, certainty, note, secrets) => {
+    const line = file.lineAt(index);
+    if (!seen.has(`${rule}|${file.path}|${line}`) && !seen.has(`${SAME[rule]}|${file.path}|${line}`)) report({ rule, file: file.path, line, certainty, note, secrets });
+  };
 
   for (const [langs, pattern, rule, certainty, note] of PATTERNS) {
     if (!langs.includes(file.lang)) continue;
@@ -104,59 +87,7 @@ function checkFile(file, project, report) {
     }
   }
 
-  // Values that come from the request, by variable name.
-  const inputs = new Set();
-  for (const re of INPUT[file.lang] ?? []) for (const m of code.matchAll(new RegExp(re.source, 'g'))) inputs.add(m[1]);
-  const isInput = (expression) => {
-    if (/Integer\.(parse|value)|Long\.(parse|value)|int\.(Try)?Parse|strconv\.|\.to_i\b|UUID\.|Guid\./.test(expression)) return null;
-    if (DIRECT.test(expression)) return brief(DIRECT.exec(expression)[0]);
-    return [...inputs].find((name) => new RegExp(`\\b${name}\\b`).test(expression)) ?? null;
-  };
-
-  const strings = file.lang === 'ruby' || file.lang === 'dart' ? /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'/g : /"""[\s\S]*?"""|\$?@?"(?:\\.|[^"\\\n])*"|`[^`]*`/g;
-  for (const m of code.matchAll(strings)) {
-    const text = m[0].replace(/^\$?@?("""|["'`])([\s\S]*)\1$/, '$2');
-    if (!SQL.test(text) || !SQL_CASE.test(text)) continue;
-    const after = code.slice(m.index + m[0].length, m.index + m[0].length + 200);
-    const holes = [];
-    const inside = file.lang === 'ruby' ? /#\{([^}]+)\}/g : file.lang === 'kotlin' || file.lang === 'dart' ? /\$\{?([\w.]+)\}?/g : m[0].startsWith('$') ? /\{([^{}]+)\}/g : null;
-    if (inside && !(file.lang === 'ruby' && m[0][0] === "'")) for (const h of text.matchAll(inside)) holes.push({ expression: h[1], before: text.slice(0, h.index) });
-    const joined = /^\s*\+\s*([\w.()[\]":]+)/.exec(after);
-    if (joined) holes.push({ expression: joined[1], before: text });
-    const lead = code.slice(Math.max(0, m.index - 40), m.index);
-    if (/(Sprintf|String\.format|string\.Format)\(\s*$/.test(lead)) {
-      const args = /^\s*,\s*([^;\n]+)/.exec(after)?.[1];
-      if (args) for (const a of args.split(',')) holes.push({ expression: a.replace(/\)+\s*$/, ''), before: text.split(/%[svq]|\{0\}/)[0] });
-    }
-    if (/FromSqlInterpolated\(\s*$|ExecuteSqlInterpolated\w*\(\s*$/.test(lead)) continue;
-    const bad = holes.map((h) => isInput(h.expression)).find(Boolean);
-    if (bad) hit('sql-injection', m.index, 'likely', `${bad} goes into the query`);
-    else {
-      const weak = holes.find((h) => VALUE_SPOT.test(h.before) && !/^[A-Z][A-Z0-9_.]+$/.test(h.expression));
-      if (weak) hit('sql-string-building', m.index, /['"]%?\s*$/.test(weak.before) ? 'likely' : 'potential', `${brief(weak.expression)} is joined into the query`);
-    }
-  }
-
-  const commands = {
-    java: /\.exec\(\s*("[^"]*"\s*\+\s*[^)]+|\w+\s*\+[^)]+|[a-z]\w*)\s*\)/g, kotlin: /\.exec\(\s*("[^"]*\$[^"]*"|"[^"]*"\s*\+[^)]+)\s*\)/g,
-    csharp: /Process\.Start\(([^)]*\+[^)]*|[^)]*\$"[^)]*)\)/g, go: /exec\.Command(?:Context)?\((?:\w+,\s*)?"(?:sh|bash|cmd)"\s*,\s*"(?:-c|\/c)"\s*,\s*([^)]+)\)/g,
-    ruby: /(?:\bsystem|\bexec|%x|`)\s*\(?\s*("[^"]*#\{[^"]*"|[^`\n]*#\{[^`\n]*`)/g,
-  }[file.lang];
-  if (commands && (file.lang !== 'java' || /Runtime/.test(code))) {
-    for (const m of code.matchAll(commands)) {
-      const from = isInput(m[1]);
-      if (from) hit('command-injection', m.index, 'likely', `${from} goes into the command`);
-      else if (/\+|\$|#\{/.test(m[1])) hit('command-string-building', m.index, 'potential', `${brief(m[1])} is run as a command`);
-    }
-  }
-
-  const files = { java: /new\s+File(?:InputStream|Reader|OutputStream)?\(([^)]+)\)|Paths\.get\(([^)]+)\)/g, csharp: /File\.(?:ReadAll\w+|Open\w*|Delete)\(([^)]+)\)|PhysicalFile\(([^)]+)\)/g, go: /(?:os\.(?:Open|ReadFile|Remove)|ioutil\.ReadFile|http\.ServeFile)\(([^)]+)\)/g, ruby: /(?:File\.(?:open|read|delete)|send_file)\s*\(?\s*([^)\n]+)/g }[file.lang];
-  if (files && !/getCanonicalPath|normalize\(\)|GetFullPath|GetFileName\(|filepath\.(?:Base|Clean)|File\.basename|startsWith\(/.test(code)) {
-    for (const m of code.matchAll(files)) {
-      const from = isInput(m[1] ?? m[2] ?? '');
-      if (from) hit('path-traversal', m.index, 'likely', `${from} is part of the file path`);
-    }
-  }
+  if (!FLOW_LANGS.includes(file.lang)) checkQueries(file, code, hit);
 
   if (/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/.test(code) && !/disallow-doctype-decl|SUPPORT_DTD|ACCESS_EXTERNAL_DTD|FEATURE_SECURE_PROCESSING/.test(code)) hit('xxe', code.search(/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/), 'likely', 'External entities are not switched off');
   if (file.lang === 'csharp' && /UseDeveloperExceptionPage\(\)/.test(code) && !/IsDevelopment\(\)/.test(code)) hit('error-details-leak', code.search(/UseDeveloperExceptionPage/), 'confirmed', 'The developer error page is always on');
@@ -174,13 +105,21 @@ function checkFile(file, project, report) {
   if (random && !(file.lang === 'go' && /"crypto\/rand"/.test(code)) && !(file.lang === 'swift')) {
     for (const m of code.matchAll(/\b(\w*(?:[tT]oken|[oO]tp|OTP|[sS]ecret|[pP]assword|[rR]esetCode|[vV]erificationCode|[sS]essionId))\b[^=\n]{0,20}=\s*([^;\n]+)/g)) if (random.test(m[2])) hit('predictable-token', m.index, 'likely', `"${m[1]}" comes from an ordinary random generator`);
   }
-  if (file.lang === 'ruby') {
-    for (const m of code.matchAll(/\b(?:where|find_by_sql|order|having|joins|group|pluck|exists\?)\s*\(?\s*("[^"]*#\{([^}]+)\}[^"]*")/g)) {
-      if (SQL.test(m[1].slice(1))) continue;
-      const from = isInput(m[2]);
-      hit(from ? 'sql-injection' : 'sql-string-building', m.index, from ? 'likely' : 'potential', `${from ?? brief(m[2])} goes into the query`);
-    }
-  }
   for (const m of code.matchAll(/^\s*(?:TODO|unimplemented!|throw new NotImplementedException)\(/gm)) hit('todo-notes', m.index, 'confirmed', 'Not written yet');
-  void project;
+}
+
+// Queries that are put together from text, such as "SELECT … WHERE id = $id" in Dart.
+function checkQueries(file, code, hit) {
+  const strings = file.lang === 'dart' ? /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\\n])*'/g : /"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"/g;
+  for (const m of code.matchAll(strings)) {
+    const text = m[0].replace(/^("""|["'])([\s\S]*)\1$/, '$2');
+    if (!SQL.test(text) || !SQL_CASE.test(text)) continue;
+    const holes = [];
+    const inside = { dart: /\$\{?([\w.]+)\}?/g, scala: /\$\{?([\w.]+)\}?/g, swift: /\\\(([^()]+)\)/g }[file.lang];
+    if (inside) for (const h of text.matchAll(inside)) holes.push({ expression: h[1], before: text.slice(0, h.index) });
+    const joined = /^\s*\+\s*([\w.()[\]":]+)/.exec(code.slice(m.index + m[0].length, m.index + m[0].length + 200));
+    if (joined) holes.push({ expression: joined[1], before: text });
+    const weak = holes.find((h) => VALUE_SPOT.test(h.before) && !/^[A-Z][A-Z0-9_.]+$/.test(h.expression));
+    if (weak) hit('sql-string-building', m.index, /['"]%?\s*$/.test(weak.before) ? 'likely' : 'potential', `${brief(weak.expression)} is joined into the query`);
+  }
 }

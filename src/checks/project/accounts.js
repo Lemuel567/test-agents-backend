@@ -1,6 +1,6 @@
 // Links to set a new password, and signing in through another company. In every language.
 import { sideOf } from '../js/side.js';
-import { withoutComments } from '../text/others.js';
+import { withoutComments } from '../text/reading.js';
 
 const CODE = /^(javascript|typescript|python|php|java|kotlin|csharp|go|ruby)$/;
 const RESET = /reset|forgot|recover/i;
