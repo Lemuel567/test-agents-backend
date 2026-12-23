@@ -407,7 +407,10 @@ function javaHead(items, lang, { cls, inClass, outer }) {
   const equals = items.findIndex((w) => w.t === 'op' && w.v === '=');
   if (open > 0 && (arrow < 0 || open < arrow) && !(equals >= 0 && equals < open)) {
     let k = open - 1;
-    if (items[k]?.v === '>') while (k > 0 && items[k]?.v !== '<') k--, items[k]?.v === '<' && items[k - 1]?.t === 'id' && k--;
+    if (items[k]?.v === '>') { // Find<T>(…)
+      while (k > 0 && items[k]?.v !== '<') k--;
+      if (items[k - 1]?.t === 'id') k--;
+    }
     const name = items[k];
     const before = items.slice(at, k);
     const last = before.at(-1);

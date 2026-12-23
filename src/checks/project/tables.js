@@ -273,7 +273,7 @@ function readGorm(file, add) {
 // --- What the tables get wrong ---
 const EMPTIES = [
   [/^(javascript|typescript)$/, /\.sync\(\s*\{[^{}]*\bforce\s*:\s*true/g, 'sync({ force: true }) throws all tables away first'],
-  [/^(javascript|typescript|json)$/, /["']?\bdropSchema["']?\s*:\s*true\b/g, 'dropSchema: true throws all tables away first'],
+  [/^(javascript|typescript|json)$/, /(?:(["'])dropSchema\1|(?<![\w"'])dropSchema)\s*:\s*true\b/g, 'dropSchema: true throws all tables away first'],
   [/^python$/, /^[ \t]*(?:\w+\.)*(?:metadata\.)?drop_all\(/gm, 'drop_all() throws all tables away'],
   [/^csharp$/, /\.EnsureDeleted(?:Async)?\(/g, 'EnsureDeleted() throws the database away'],
   [/^go$/, /\.Migrator\(\)\.DropTable\(|\.DropTableIfExists\(/g, 'All rows of these tables are thrown away'],

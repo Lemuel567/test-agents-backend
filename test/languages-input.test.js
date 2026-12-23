@@ -82,6 +82,16 @@ const CASES = {
   ],
 };
 
+test('input is followed into a C# method with a type in its name', async () => {
+  const app = (value) => makeProject({
+    'Data/Store.cs': 'public class Store {\n  private readonly IDbConnection _db;\n  public IEnumerable<T> Find<T>(string name) {\n    return _db.Query<T>("SELECT * FROM Items WHERE Name = \'" + name + "\'");\n  }\n}',
+    'Controllers/ItemsController.cs': `[ApiController]\n[Route("items")]\npublic class ItemsController : ControllerBase {\n  private readonly Store _store;\n  [HttpGet]\n  public IActionResult Search(string q) {\n    return Ok(_store.Find<Item>(${value}));\n  }\n}`,
+  }, { pkg: null });
+  const hit = (await runCheck(check, app('q'))).find((h) => h.rule === 'sql-injection');
+  assert.equal(hit?.file, 'Data/Store.cs');
+  assert.ok(!rulesOf(await runCheck(check, app('"books"'))).includes('sql-injection'));
+});
+
 for (const [rule, list] of Object.entries(CASES)) {
   list.forEach(([lang, flawed, clean], i) => {
     test(`${rule} in ${lang} (${i + 1})`, async () => {

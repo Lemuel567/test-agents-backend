@@ -205,6 +205,8 @@ export default {
           const name = /['"`]([^'"`]+)['"`]/.exec(m.message)?.[1];
           if (m.ruleId === 'no-alert' && !/alert/.test(m.message)) continue;
           if (m.ruleId === 'no-unmodified-loop-condition' && /\b(while|for)\s*\(.*&&/.test(lines[m.line - 1] ?? '')) continue; // The other part ends the loop.
+          // Several steps on one line, such as: i--, ready && start();
+          if (m.ruleId === 'no-unused-expressions' && m.line === m.endLine && /,/.test(lines[m.line - 1]) && /\+\+|--|[^=!<>]=(?![=>])|\w\(/.test(lines[m.line - 1].slice(m.column - 1, m.endColumn))) continue;
           if (/-has-content$/.test(m.ruleId) && lines.slice(m.line - 1, m.line + 25).join('\n').split('>')[0].includes('{...')) continue;
           if (m.ruleId === 'no-unused-vars' && (current.declared.has(`${m.line}:${name}`) || current.declaredRanges.some(([a, b]) => m.line >= a && m.line <= b) || /\.d\.ts$/.test(file.path))) continue;
           const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? 'confirmed', note: noteFor(m.ruleId, m.message) ?? undefined };

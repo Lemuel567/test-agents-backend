@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import js from '../src/checks/js/index.js';
 import api from '../src/checks/project/api.js';
+import docs from '../src/checks/project/docs.js';
 import structure from '../src/checks/project/structure.js';
+import tables from '../src/checks/project/tables.js';
 import tests from '../src/checks/project/tests.js';
 import python from '../src/checks/text/python.js';
 import { isSampleData } from '../src/engine/files.js';
@@ -104,4 +106,25 @@ test('odd file names are looked at quickly', () => {
 test('values that are put in a list first are not input to a Python query', async () => {
   const code = "from flask import request\n\n@app.route('/x')\ndef x():\n    order = request.args.get('order')\n    if order not in ('name', 'age'):\n        order = 'name'\n    return db.execute(f'SELECT * FROM t ORDER BY {order}')\n";
   assert.ok(!rulesOf(await runCheck(python, makeProject({ 'a.py': code }, { pkg: null }))).includes('sql-injection'));
+});
+
+test('several steps on one line are not a line that does nothing', async () => {
+  const loop = (step) => `export function last(list) {\n  let i = list.length;\n  while (i > 0 && !list[i]) ${step};\n  return i;\n}\n`;
+  assert.ok(!rulesOf(await run({ 'a.js': loop('i--, list[i] === 0 && i--') })).includes('broken-logic'));
+  assert.ok(rulesOf(await run({ 'a.js': 'export function add(a) {\n  a == 5;\n  return a;\n}\n' })).includes('broken-logic'));
+});
+
+test('the name of a column is not a password, and a setting in a comment is not used', async () => {
+  assert.ok(!rulesOf(await run({ 'a.js': "export const hidden = { password: 'password_digest' };\n" })).includes('hardcoded-secret'));
+  assert.ok(rulesOf(await run({ 'a.js': "export const login = { password: 'corner-shop-9-secret' };\n" })).includes('hardcoded-secret'));
+  const settings = async (text) => rulesOf(await runCheck(docs, makeProject({ 'a.js': text }))).includes('settings-not-documented');
+  assert.equal(await settings('// Before: process.env.SHOP_KEY\nexport const a = 1;\n'), false);
+  assert.equal(await settings('export const a = process.env.SHOP_KEY;\n'), true);
+});
+
+test('dropSchema inside a sentence empties nothing', async () => {
+  const empties = async (text) => rulesOf(await runCheck(tables, makeProject({ 'db.ts': text }))).includes('database-emptied');
+  assert.equal(await empties("export const help = 'dropSchema: true throws all tables away';\n"), false);
+  assert.equal(await empties('export const db = new DataSource({ dropSchema: true });\n'), true);
+  assert.equal(await empties('export const db = { "dropSchema": true };\n'), true);
 });

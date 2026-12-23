@@ -10,6 +10,7 @@ export function looksLikeSecret(value, name = '') {
   if (/^(https?:|\/|\.\/|#|\.|--|data:|@|env\(|var\.|local\.)/.test(v)) return false; // Addresses, paths and selectors.
   if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(v)) return false; // Name of a setting.
   if (/^[a-z]+([A-Z][a-z]+)+$/.test(v) && !/\d/.test(v)) return false; // Name of a variable.
+  if (/^[a-z]+(_[a-z]+)*_(hash|digest|salt|field|name|id|column|confirmation|hint)$/i.test(v)) return false; // Name of a column, such as password_digest.
   if (/^[a-z]+([-_.:][a-z]+)+$/i.test(v) && !/\d/.test(v) && !/secret|key|pass/i.test(v)) return false; // Name of a file, event or class.
   if (/^(password|passwd|pwd|pass)$/i.test(name.replace(/^.*[_.-]/, ''))) return !/^(text|string|current-password|new-password|required|invalid|hashed?|strong|weak)$/i.test(v);
   if (/^[a-z]+[-_:.]?\d{1,4}$/i.test(v)) return false; // Such as "user:2" or "step3".

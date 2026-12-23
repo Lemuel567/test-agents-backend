@@ -17,8 +17,8 @@ export function unreadIn(project) {
 
 export default {
   id: 'code-unread',
-  surface: 'Code that SENTINEL cannot read',
-  notApplicable: 'SENTINEL can read every language in this app.',
+  surface: 'Languages that are not fully read',
+  notApplicable: 'Every language in this app is read.',
   applies: (project) => {
     const { none, few, isEmpty } = unreadIn(project);
     return isEmpty || none.length + few.length > 0;

@@ -74,7 +74,16 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 | Automated tests | Would you find out quickly if something broke? |
 | Docs and setup | Could another developer run it from scratch? |
 
-**Languages.** JavaScript, TypeScript, Python and PHP get the deepest checks: what a visitor sends is followed through functions and files to the place where it does harm. HTML, CSS, Vue, Svelte and the common template languages are read too. Java, Kotlin, C#, Go, Ruby, Dart and Swift are searched for well-known risky patterns. The packages of all of these are looked up.
+**Languages.** How deep it looks depends on the language:
+
+| Languages | What is done |
+|---|---|
+| JavaScript, TypeScript, Python, PHP, Java, Kotlin, C#, Go, Ruby | What a visitor sends is followed through functions and files to the place where it does harm |
+| HTML, CSS, Vue, Svelte, Astro, and pages made with templates such as Blade, Jinja, ERB, JSP, Razor and EJS | Read completely |
+| SQL files and the tables that the code describes | Read completely |
+| Dart and Swift | Phone app checks, and a search for risky patterns |
+| C, C++, Rust and Scala | A search for a few well-known mistakes |
+| Anything else | Not read. The report says so, and gives no score when that is most of the app |
 
 **Kinds of apps.** Besides websites and servers, it knows these:
 
@@ -108,6 +117,7 @@ No tool finds every flaw. A good score means that nothing was found in what coul
 
 - It cannot know your business rules, such as who is allowed to see what. It does point out addresses without a login check, records without an owner check and prices that come from the browser. The rest is in the list of things to try yourself.
 - It reads the current files, not the history of the project.
+- It does not know every language. Look at "What was checked" in the report to see what it left out.
 - It does not try out attacks, it does not start phone apps, and it does not test how an app copes with many visitors.
 - For an app that handles money, health or other sensitive data, also have a person test it.
 
@@ -176,7 +186,7 @@ The tests need no internet. The browser tests are skipped when no browser is ins
 
 | Folder | What is in it |
 |---|---|
-| `src/checks` | The checks, one file for each subject. Every check runs in a process of its own |
+| `src/checks` | The checks, one file for each subject. When one gets stuck on an app, it is left out and the report says so |
 | `src/rules` | What the report says about each kind of flaw: severity, reason, fix and example |
 | `src/engine` | Reading apps, visiting sites, scoring and building the report |
 | `src/routes`, `src/app.js` | The server and its addresses |
