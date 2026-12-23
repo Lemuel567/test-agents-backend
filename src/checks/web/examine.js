@@ -69,15 +69,19 @@ function hasName(el) {
 export function examinePage(page, hit, { isLive = false, isTemplate = false, isSpa = false, hasIconFile = false } = {}) {
   const { elements } = page;
   const byTag = (tag) => elements.filter((e) => e.tag === tag);
-  const labels = new Set(byTag('label').flatMap((l) => [l.attrs.for, l.attrs[':for'], l.attrs['v-bind:for'], l.attrs['[for]']]).filter(Boolean));
+  const labels = new Set(byTag('label').flatMap((l) => [l.attrs.for, l.attrs[':for'], l.attrs['v-bind:for'], l.attrs['[for]'], l.attrs['th:for']]).filter(Boolean));
+  // Thymeleaf gives a field its name as id: th:field="*{city}". With th:replace, another file takes the place of the element.
+  const idOf = ({ attrs }) => attrs.id ?? attrs[':id'] ?? attrs['v-bind:id'] ?? attrs['[id]'] ?? attrs['th:id'] ?? /^\*\{([\w.]+)\}$/.exec(attrs['th:field'] ?? '')?.[1];
+  const isReplaced = ({ attrs }) => ['th:replace', 'th:insert', 'th:include', 'data-th-replace', 'data-th-insert'].some((a) => a in attrs);
 
   for (const el of elements) {
     const { tag, attrs } = el;
+    if (isReplaced(el)) continue;
     const isHidden = attrs['aria-hidden'] === 'true' || 'hidden' in attrs;
     if (tag === 'img' && !has(el, 'alt') && !isHidden && !spreads(el) && !/^(presentation|none)$/.test(attrs.role ?? '') && !named(el)) hit('image-no-alt', el, 'confirmed');
     if (/^(input|select|textarea)$/.test(tag) && !/^(hidden|submit|button|reset|image)$/i.test(attrs.type ?? '') && !isHidden && !spreads(el)) {
-      const id = attrs.id ?? attrs[':id'] ?? attrs['v-bind:id'] ?? attrs['[id]'];
-      const labelled = named(el) || (id && labels.has(id)) || inside(el, (p) => p.tag === 'label' || /label|field|form-?item|input-group/.test(p.tag.includes('-') ? p.tag : '')) || isDynamic(id);
+      const id = idOf(el);
+      const labelled = named(el) || (id && labels.has(id)) || inside(el, (p) => p.tag === 'label' || /label|field|form-?item|input-group/.test(p.tag.includes('-') ? p.tag : '')) || isDynamic(id) || (/__\$\{/.test(attrs['th:field'] ?? '') && byTag('label').some((l) => l.attrs['th:for']));
       if (!labelled) hit('input-no-label', el, 'confirmed', attrs.placeholder ? `Only has the hint "${attrs.placeholder.slice(0, 40)}"` : undefined);
     }
     if ((tag === 'button' || (tag === 'a' && has(el, 'href'))) && !isHidden && !hasName(el)) hit('control-no-name', el, isTemplate ? 'likely' : 'confirmed');

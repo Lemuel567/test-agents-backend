@@ -1,11 +1,14 @@
 // Java, Kotlin, C#, Go and Ruby: reads them as functions, and follows what visitors send.
+import { keepHandOver } from '../hand-over.js';
+import { named } from '../text/reading.js';
 import { checkAnswers } from './answers.js';
 import { checkBusiness } from './business.js';
-import { createApp, follow, passOn } from './follow.js';
+import { codeOf, createApp, follow, handOver, passOn } from './follow.js';
 import { checkHabits, checkMoneyTypes, checkShared } from './habits.js';
 import { checkPasswords } from './passwords.js';
 import { FLOW_LANGS, readCode } from './read.js';
 import { routesOf } from './routes.js';
+import { codeOfPage, isServerPage } from './server-pages.js';
 import { checkShape, checkUnused } from './shape.js';
 import { checkSinks } from './sinks.js';
 
@@ -20,7 +23,9 @@ const known = new WeakMap(); // Project → its code, read once for all checks
 
 export function readApp(project) {
   if (!known.has(project)) {
-    const app = createApp(project.files.filter((f) => FLOW_LANGS.includes(f.lang) && !f.isTest).map((f) => readCode(f)), project);
+    const files = project.files.filter((f) => !f.isTest);
+    const pages = files.filter(isServerPage).map((f) => codeOfPage(f, project)).filter(Boolean);
+    const app = createApp([...files.filter((f) => FLOW_LANGS.includes(f.lang)), ...pages].map((f) => readCode(f)), project);
     app.routes = routesOf(app, project);
     app.serverLangs = new Set(app.routes.map((r) => project.byPath.get(r.file)?.lang)); // Languages in which the app answers visitors
     known.set(project, app);
@@ -36,8 +41,19 @@ export function checkFlow(app, report) {
   let waiting = new Set(all);
   for (let round = 0; round < ROUNDS && waiting.size && Date.now() < until; round++) {
     const next = new Set();
-    for (const fn of waiting) follow(app, fn, (s, env) => { for (const changed of passOn(app, s, env)) next.add(changed); });
+    for (const fn of waiting) {
+      follow(app, fn, (s, env) => {
+        for (const changed of passOn(app, s, env)) next.add(changed);
+        if (!fn.info.file.isPage) handOver(app, s, env);
+      });
+    }
     waiting = next;
+  }
+  // The same values can be shown by a template in another language: Thymeleaf, Razor.
+  for (const h of app.handed) {
+    const { fn } = h;
+    const names = [...codeOf(fn).matchAll(/["']([\w./-]{2,80})["']/g)].map((m) => m[1]).filter((x) => x !== h.name);
+    keepHandOver(app.project, { views: [...names, fn.name], name: h.name, from: named(h.input, ''), file: h.file, line: h.line });
   }
   const seen = new Set();
   const hitIn = (info) => (rule, line, certainty, note, secrets, path = info.file.path) => {

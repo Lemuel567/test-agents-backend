@@ -1,4 +1,5 @@
 // Flaws in PHP code. php-input.js works out which values a visitor can choose.
+import { keepHandOver } from '../hand-over.js';
 import { isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { readPhp } from './php-code.js';
 import { assignmentIn, createPhpApp, followPhp, passOn } from './php-input.js';
@@ -54,6 +55,16 @@ function checkFile(info, app, project, changed) {
     };
     const echo = /^\s*(?:echo|print|=)\s*\(?([\s\S]+)$/.exec(bare);
     if (echo && !/header\(\s*['"]content-type:\s*(application\/json|text\/plain)/i.test(whole)) html(echo[1], code);
+
+    // return view('search', ['q' => $q])->with('page', $page), or view('search', compact('q'))
+    for (const c of callsIn(bare, /^(?:view|View::make|Inertia::render)$/)) {
+      const views = [/\b(?:view|make|render)\(\s*["']([\w./-]+)["']/.exec(code)?.[1].replace(/\./g, '/')].filter(Boolean); // 'shop.search' is shop/search.blade.php
+      const pairs = [...[...code.matchAll(/["'](\w+)["']\s*=>\s*([^,\]]+)/g), ...code.matchAll(/->with\(\s*["'](\w+)["']\s*,\s*([^;]+)\)/g)].map((m) => [m[1], m[2]]), ...[...code.matchAll(/\bcompact\(([^)]*)\)/g)].flatMap((m) => [...m[1].matchAll(/["'](\w+)["']/g)].map((x) => [x[1], `$${x[1]}`]))];
+      for (const [name, value] of pairs) {
+        const from = taintOf(value.replace(/(["'])[^"'$]*\1/g, '""'), 'html');
+        if (from && !checked(value)) keepHandOver(project, { views, name, from, file: file.path, line });
+      }
+    }
 
     const include = /^\s*(?:include|require)(?:_once)?\b\s*\(?([\s\S]+)$/.exec(bare);
     if (include) {

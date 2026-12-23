@@ -1,4 +1,5 @@
 // Flaws in code that runs on a server.
+import { keepHandOver } from '../hand-over.js';
 import { ancestor, calleeName, enclosingFunction, getProp, hasSpread, isFalse, isFunction, isTrue, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
 
 const SQL = /^\s*\(?\s*(?:select\b[\s\S]*?\bfrom\b|insert\s+(?:ignore\s+)?into\b|update\b[\s\S]*?\bset\b|delete\s+from\b|replace\s+into\b|(?:create|drop|alter|truncate)\s+(?:table|database|user|index|view)\b|with\s+\w+\s+as\s*\()/i;
@@ -23,6 +24,18 @@ export function serverRules({ src, taint, hit, file, project, text }) {
   const cleansMongo = project.hasPackage('express-mongo-sanitize', 'mongo-sanitize');
 
   // The object behind a node, following one variable and either side of a ? : choice.
+  // output = { … }, for a variable that was never declared
+  function assignedObject(node) {
+    if (node.type !== 'Identifier' || findVariable(node)?.defs.length) return null;
+    let found = null;
+    const fn = enclosingFunction(node);
+    if (fn) walk(fn.body, (n) => {
+      if (n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === node.name && n.right.type === 'ObjectExpression' && n.range[0] < node.range[0]) found = n.right;
+      return true;
+    });
+    return found;
+  }
+
   function objectOf(node, depth = 0) {
     const n = unwrap(node);
     if (!n || depth > 3) return null;
@@ -515,6 +528,16 @@ export function serverRules({ src, taint, hit, file, project, text }) {
         const values = unwrap(node.arguments[1]);
         const whole = [values, ...(values?.type === 'ObjectExpression' ? values.properties.filter((p) => p.type === 'SpreadElement').map((p) => p.argument) : [])].map(isWholeRequest).find(Boolean);
         if (whole) hit('template-settings-from-input', node, 'likely', `${whole} is passed to the template as a whole`);
+        const view = staticString(node.arguments[0]);
+        for (const p of (view && values?.type === 'ObjectExpression' && values.properties) || []) {
+          if (p.type !== 'Property' || !keyName(p)) continue;
+          // const output = { products, term: req.query.q }: only "term" comes from the visitor.
+          const parts = (objectOf(p.value) ?? assignedObject(p.value))?.properties.filter((x) => x.type === 'Property') ?? [];
+          for (const x of parts.length ? parts : [p]) {
+            const t = taintOf(x.value);
+            if (t && !isChecked(x.value)) keepHandOver(project, { views: [view], name: keyName(p), part: x === p ? null : keyName(x), from: named(t), file: file.path, line: x.loc.start.line });
+          }
+        }
       }
       if (/^libxmljs2?$/.test(module ?? '') && isTrue(getProp(objectOf(node.arguments[1]), 'noent')?.value)) hit('xxe', node, 'likely', 'noent: true makes the reader follow links inside the file');
       if (module === 'node-serialize' && name === 'unserialize') hit('unsafe-deserialization', node, 'confirmed', 'node-serialize runs functions hidden in the data');

@@ -1,7 +1,7 @@
 // The API map: every address the server answers, which file answers it, and which checks stand in front of it.
 import { readApp } from '../code/index.js';
 import { GUARD_NAME, ROLE_NAME } from '../js/facts.js';
-import { checkLogins, hasLogin, loads, OPEN_TO_READ, PUBLIC_PATH, SIGN_UP, spacedPath } from './logins.js';
+import { checkLogins, hasLogin, loads, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SIGN_UP, spacedPath } from './logins.js';
 
 const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?)(\/|$)/i;
 const OPEN_BY_DESIGN = /(^|\/)(products?|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?)(\/|$)/i;
@@ -24,7 +24,7 @@ export default {
   async run({ project, report }) {
     const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes)];
     const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || hasLogin(project);
-    const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || (r.method === 'GET' && OPEN_TO_READ.test(spacedPath(r.path)));
+    const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || (r.method === 'GET' && (OPEN_TO_READ.test(spacedPath(r.path)) || r.isOpen || PUBLIC_PERSON.test(r.path)));
 
     for (const r of routes) {
       const where = { file: r.file, line: r.line };
@@ -44,7 +44,7 @@ export default {
       const checksOwner = /[:<{[](\w+:)?(user_?id|uid|user|account_?id|customer_?id)\b/i.test(r.path) ? r.handler.self ?? r.handler.owner : r.handler.owner;
       // The record's owner is read, but nothing looks at who is logged in.
       const onlyReads = checksOwner && r.handler.self === false && r.isFollowed && !(r.method === 'POST' && OPEN_BY_DESIGN.test(r.path));
-      if (guarded && !admin && !ADMIN_PATH.test(r.path) && r.handler.byId && (!checksOwner || onlyReads) && /[:<{[]/.test(r.path) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(r.path) && !PRIVATE_PATH.test(r.path))) {
+      if (guarded && !admin && !ADMIN_PATH.test(r.path) && r.handler.byId && (!checksOwner || onlyReads) && /[:<{[]/.test(r.path) && !(r.method === 'GET' && PUBLIC_PERSON.test(r.path)) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(r.path) && !PRIVATE_PATH.test(r.path))) {
         report({ rule: 'no-owner-check', ...where, certainty: changes && r.handler.writes && !onlyReads ? 'likely' : 'potential', note: name });
       }
     }
@@ -180,7 +180,7 @@ function pythonRoutes(project) {
   const text = project.codeText;
   const everywhere = /@\w+\.before_(app_)?request|LoginRequiredMiddleware|app\.middleware\(|add_middleware\([^)]*auth/i.test(text) && /before_(app_)?request[\s\S]{0,400}(login|session|token|auth)|LoginRequired|middleware[\s\S]{0,400}auth/i.test(text);
   for (const r of project.pythonRoutes ?? []) {
-    for (const method of r.methods) out.push({ method, path: joinPath('', r.path.replace(/\/?\?$/, '')), file: r.file, line: r.line, guards: r.guards, handler: r.handler, reached: true, central: everywhere || Boolean(r.open), crash: false });
+    for (const method of r.methods) out.push({ method, path: joinPath('', r.path.replace(/\/?\?$/, '')), file: r.file, line: r.line, guards: r.guards, handler: r.handler, reached: true, central: everywhere || Boolean(r.open), isOpen: Boolean(r.open), crash: false });
   }
   return dedupe(out);
 }

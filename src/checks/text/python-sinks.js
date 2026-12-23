@@ -1,4 +1,5 @@
 // Where input does harm in Python code: queries, commands, files, addresses and pages. And what an answer gives away.
+import { keepHandOver } from '../hand-over.js';
 import { brief, callsIn, named, splitArguments, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
 
 const PASSWORD = /^(user_?|raw_?|plain_?|form_?|new_?)?(password|passwd|pwd|passw|pass)$/i;
@@ -60,6 +61,23 @@ export function checkSinks(l, taintOf, isChecked, env) {
   for (const c of callsIn(code, /^(render_template_string|Template|jinja2\.Template|env\.from_string)$/)) {
     const from = taintOf(at(c));
     if (from) hit('template-injection', line, 'likely', `${label(from)} becomes part of the template`);
+  }
+  // return render_template("search.html", q=q), return render(request, "search.html", {"q": q})
+  for (const c of callsIn(code, /^(?:render_template|render|render_to_response|(?:\w+\.)?TemplateResponse)$/)) {
+    const view = c.args.map((a) => /^\s*(?:name\s*=\s*)?["']([\w./ -]+\.\w+)["']\s*$/.exec(a)?.[1]).find(Boolean);
+    if (!view) continue;
+    const isBlank = (text) => text.replace(/(["'])(?:[^"'\\\n]|\\.)*\1/g, '""');
+    const pairs = c.args.flatMap((a) => {
+      const label = /^\s*(\w+)\s*=\s*([\s\S]+)$/.exec(a);
+      if (label && !/^(context|name|request|status_code|media_type)$/.test(label[1])) return [[label[1], label[2]]];
+      const value = (label?.[2] ?? a).trim();
+      const inside = value.startsWith('{') ? value : /^\w+$/.test(value) ? new RegExp(`\\b${value}\\s*=\\s*(\\{[^{}]*\\})`).exec(around)?.[1] : null;
+      return inside ? splitArguments(inside.trim().slice(1, -1)).map((p) => /^\s*["'](\w+)["']\s*:\s*([\s\S]+)$/.exec(p)?.slice(1)).filter(Boolean) : [];
+    });
+    for (const [name, value] of pairs) {
+      const from = taintOf(isBlank(value));
+      if (from && !isChecked(from)) keepHandOver(project, { views: [view], name, from: label(from), file: file.path, line });
+    }
   }
   const pathChecked = /secure_filename|basename|safe_join|realpath|commonpath|abspath|is_relative_to|\.\.["'/]/.test(around);
   for (const c of callsIn(code, /^(open|send_file|FileResponse|os\.(remove|unlink|listdir|rename)|shutil\.\w+|io\.open|FileSystemStorage)$/)) {

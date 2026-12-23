@@ -148,7 +148,7 @@ export function checkShared(app, info, hit) {
   for (const cls of info.classes) {
     const names = cls.notes.map((n) => n.name);
     const isShared = lang === 'csharp' ? new RegExp(`AddSingleton<[^>]*\\b${cls.name}\\b`).test(project.codeText)
-      : (names.some((n) => ONE_FOR_ALL.test(n)) || cls.bases.some((b) => /HttpServlet$/.test(b)) || (lang === 'kotlin' && cls.kind === 'object' && app.routes.length > 0)) && !names.some((n) => OWN_COPY.test(n));
+      : (names.some((n) => ONE_FOR_ALL.test(n)) || cls.bases.some((b) => /HttpServlet$|HttpJspBase$/.test(b)) || (lang === 'kotlin' && cls.kind === 'object' && app.routes.length > 0)) && !names.some((n) => OWN_COPY.test(n));
     for (const [name, field] of cls.fields) {
       if (!isShared && !(field.isStatic && app.serverLangs.has(lang))) continue;
       if (field.notes.length || /^(?:final|const|readonly)/.test(field.type) || TOOL.test(name) || TOOL.test(innerType(field.type)) || !(PERSON_NAME.test(name) || /^(?:User|Account|Customer|Member|Cart|Session|Principal)$/.test(innerType(field.type)))) continue;

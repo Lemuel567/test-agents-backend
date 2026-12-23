@@ -41,7 +41,7 @@ function javaRoutes(app, project, add) {
     const rule = rules.find((r) => (!r.method || r.method === method) && (r.any || r.paths.some((p) => p.test(path))));
     if (!rule) return { guards: [], central: hasFilter && !rules.length };
     if (rule.unknown) return { guards: [], central: true };
-    return rule.open ? { guards: [], central: true } : { guards: [rule.role ? `role check (${rule.role})` : 'login check'], central: false };
+    return rule.open ? { guards: [], central: true, isOpen: true } : { guards: [rule.role ? `role check (${rule.role})` : 'login check'], central: false };
   };
 
   for (const info of app.infos) {
@@ -66,7 +66,7 @@ function javaRoutes(app, project, add) {
           for (const a of top.length ? top : ['']) for (const b of own.length ? own : ['']) for (const method of methods) {
             const path = joined(a, b);
             const more = guardsFor(method, path);
-            add(fn, { method, path, file: info.file.path, line: fn.line, guards: open ? [] : [...guards, ...more.guards], central: open || more.central || everywhere, answersText: isRest || names.includes('ResponseBody') || fn.notes.some((n) => n.name === 'ResponseBody') });
+            add(fn, { method, path, file: info.file.path, line: fn.line, guards: open ? [] : [...guards, ...more.guards], central: open || more.central || everywhere, isOpen: open || Boolean(more.isOpen), answersText: isRest || names.includes('ResponseBody') || fn.notes.some((n) => n.name === 'ResponseBody') });
           }
         } else if (/^do(Get|Post|Put|Delete)$/.test(fn.name) && cls.bases.some((b) => /Servlet$/.test(b))) {
           const note = cls.notes.find((n) => n.name === 'WebServlet');
@@ -185,7 +185,7 @@ function dotnetRoutes(app, project, add) {
         const base = templates[0] ?? (own.length ? '' : `${short}/${/^Index$/.test(fn.name) ? '' : '[action]'}${fn.params.some((p) => p.name === 'id') ? '/{id}' : ''}`);
         for (const path of own.length ? own : ['']) for (const method of new Set(methods)) {
           const full = (/^[~/]/.test(path) ? path.replace(/^~/, '') : joined(base, path)).replace(/\[controller\]/gi, short).replace(/\[action\]/gi, fn.name.replace(/Async$/, ''));
-          add(fn, { method, path: full, file: info.file.path, line: fn.line, guards, central: open || everywhere });
+          add(fn, { method, path: full, file: info.file.path, line: fn.line, guards, central: open || everywhere, isOpen: open });
         }
       }
     }
@@ -222,7 +222,7 @@ function minimalRoutes(app, info, everywhere, add) {
         const fn = named ?? blockFunction(info, s, block, params);
         if (!named) (info.blocks ??= []).push(fn);
         const open = v.steps.some((x) => x.name === 'AllowAnonymous');
-        add(fn, { method: verb.toUpperCase(), path: joined(prefix, path), file: info.file.path, line: info.file.lineAt(step.s), guards: open ? [] : guards, central: everywhere || open });
+        add(fn, { method: verb.toUpperCase(), path: joined(prefix, path), file: info.file.path, line: info.file.lineAt(step.s), guards: open ? [] : guards, central: everywhere || open, isOpen: open });
       }
       const equals = seq.findIndex((x) => x.op === '=');
       if (equals > 0 && seq.indexOf(v) > equals && v.steps.some((x) => /^Map(Group)$/.test(x.name))) groups.set(seq.slice(0, equals).findLast((x) => x.kind === 'name').name, { prefix, guards });

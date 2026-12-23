@@ -1,5 +1,6 @@
 // Java, Kotlin, C#, Go, Ruby, Dart, Swift, Rust and Scala: well-known risky patterns. The first five are also followed value by value.
 import { checkFlow, FLOW_LANGS, readApp } from '../code/index.js';
+import { isServerPage } from '../code/server-pages.js';
 import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { brief, SECRET_WORD, SQL, SQL_CASE, VALUE_SPOT, withoutComments } from './reading.js';
 
@@ -36,11 +37,11 @@ const PATTERNS = [
   [['go'], /Access-Control-Allow-Origin"\s*,\s*"\*"|AllowAllOrigins\s*[:=]+\s*true|AllowOrigins\s*:\s*\[\]string\{\s*"\*"/, 'cors-any-site', 'confirmed'],
   [['go'], /if\s+err\s*!=\s*nil\s*\{\s*\}|^\s*_\s*=\s*err\s*$/m, 'swallowed-error', 'confirmed'],
   [['go'], /\bhttp\.(?:Get|Post)\(/, 'request-no-timeout', 'likely', 'The default Go client never gives up. Use http.Client{Timeout: …}'],
-  [['ruby'], /skip_before_action\s+:verify_authenticity_token|protect_from_forgery\s+with:\s*:null_session/, 'csrf-off', 'likely'],
+  [['ruby'], /skip_before_action\s+:verify_authenticity_token/, 'csrf-off', 'likely'], // with: :null_session is fine: a request without the code counts as logged out.
   [['ruby'], /\b(?:YAML|Psych)\.(?:load|unsafe_load)\(|Marshal\.(?:load|restore)\(/, 'unsafe-deserialization', 'potential', 'Use YAML.safe_load or JSON'],
   [['ruby'], /\bparams(?:\.require\([^)]*\))?\.permit!/, 'mass-assignment', 'confirmed', 'permit! accepts every field'],
   [['ruby'], /\.(?:create|update|new|update_attributes)!?\(\s*params(?:\[[^\]]*\])?\s*\)/, 'mass-assignment', 'likely', 'All parameters are passed on'],
-  [['ruby'], /\.html_safe\b|\braw\(\s*(?!["'])/, 'html-from-variable', 'potential', 'html_safe switches off cleaning'],
+  [['ruby'], /(?<!["']|\.to_json|\.inspect)\.html_safe\b|\braw\(\s*(?!["'])/, 'html-from-variable', 'potential', 'html_safe switches off cleaning'],
   [['ruby'], /redirect_to\s*\(?\s*params\[/, 'open-redirect', 'likely', 'params decide where visitors are sent'],
   [['ruby'], /\beval\s*\(?\s*params|\.(?:constantize|send)\s*\(?\s*params|params\[[^\]]*\]\.constantize/, 'code-from-input', 'likely', 'params decide which code runs'],
   [['ruby'], /verify_mode\s*=\s*OpenSSL::SSL::VERIFY_NONE/, 'tls-check-off', 'confirmed'],
@@ -55,12 +56,13 @@ export default {
   surface: 'Java, C#, Go, Ruby and other code',
   fields: ['security', 'reliability', 'quality'],
   notApplicable: 'The app has no code in these languages.',
-  applies: (project) => project.files.some((f) => LANGS.includes(f.lang)),
+  applies: (project) => project.files.some((f) => LANGS.includes(f.lang) || isServerPage(f)),
 
   async run({ project, report, note }) {
     const files = project.files.filter((f) => LANGS.includes(f.lang));
-    const seen = files.some((f) => FLOW_LANGS.includes(f.lang)) ? checkFlow(readApp(project), report) : new Set();
-    for (const file of files) if (!file.isTest) checkFile(file, seen, report);
+    const app = readApp(project);
+    const seen = app.infos.length ? checkFlow(app, report) : new Set();
+    for (const file of [...files, ...app.infos.map((i) => i.file).filter((f) => f.isPage)]) if (!file.isTest) checkFile(file, seen, report);
     const fewer = [...new Set(files.filter((f) => !FLOW_LANGS.includes(f.lang)).map((f) => NAMES[f.lang]))];
     if (fewer.length) note(`${fewer.join(', ')} code gets fewer checks than the other languages. It is searched for well-known risky patterns.`);
   },

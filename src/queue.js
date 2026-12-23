@@ -50,17 +50,26 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
     const run = { entry, child, percent: 0, step: 'Starting', isDone: false };
     running.set(entry.id, run);
     db.setRunning(entry.id);
+    // The upload is gone before the result is there. Windows keeps a file that is still being read until the check has stopped.
+    const removeUpload = () => {
+      if (!entry.job.zip) return;
+      try {
+        rmSync(entry.job.zip, { force: true });
+      } catch {
+        child.once('exit', () => rm(entry.job.zip, { force: true }).catch((err) => console.error('An upload could not be deleted:', err)));
+      }
+    };
     const finish = (write) => {
       if (run.isDone) return;
       run.isDone = true;
       clearTimeout(timer);
+      removeUpload();
       try {
         write();
       } catch (err) {
         console.error('A result could not be saved:', err);
       }
       letGo(child);
-      if (entry.job.zip) rm(entry.job.zip, { force: true }).catch((err) => console.error('An upload could not be deleted:', err));
       running.delete(entry.id);
       next();
     };

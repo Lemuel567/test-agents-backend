@@ -6,7 +6,7 @@ const LANGUAGES = {
   svelte: 'svelte',
   astro: 'astro',
   html: 'html htm xhtml',
-  template: 'ejs hbs handlebars mustache pug jade njk twig jinja jinja2 j2 erb cshtml jsp liquid',
+  template: 'ejs hbs handlebars mustache pug jade njk twig jinja jinja2 j2 erb rhtml cshtml razor jsp jspx jspf aspx ascx master ftl ftlh gohtml liquid',
   php: 'php phtml php5',
   python: 'py pyw',
   ruby: 'rb rake',

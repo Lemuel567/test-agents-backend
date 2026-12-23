@@ -14,11 +14,11 @@ export function checkShape(app, fn, hit) {
   const own = statementsOf(fn).filter((s) => s && !inner.some((f) => s.index >= f.from && s.index < f.to));
   const name = `${fn.name}()`;
   const names = fn.notes.map((n) => n.name);
-  const isMigration = /(^|\/)(migrations?|db\/migrate)\//i.test(info.file.path);
+  const isMigration = /(^|\/)(migrations?|db\/migrate)\//i.test(info.file.path) || info.file.isPage; // The length of a page says little.
 
   const paths = 1 + own.reduce((n, s) => n + pathsIn(s, lang), 0);
   if (paths > 20 && !isMigration) hit('complex-function', fn.line, 'confirmed', `${name} has ${paths} paths. Aim for 10 or fewer`);
-  const length = fn.endLine - fn.line;
+  const length = info.file.isPage ? 0 : fn.endLine - fn.line;
   if (length > 150 && !isMigration) hit('long-function', fn.line, 'confirmed', `${name} is about ${length} lines long`);
   const isMaker = fn.name === fn.cls?.name || /^(constructor|initialize)$/.test(fn.name);
   if (fn.params.length > 7 && !isMaker && !fn.route && !names.some((n) => /^(Bean|Composable|DllImport|Override|Query|Insert|Update|ParameterizedTest)$/.test(n)) && !fn.head.items.some((w) => /^(override|extern|native)$/.test(w.v))) hit('too-many-parameters', fn.line, 'confirmed', `${name} takes ${fn.params.length} values`);

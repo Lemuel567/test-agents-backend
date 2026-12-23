@@ -5,6 +5,7 @@ import { each, isNumberType, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
 
 const NONE = new Set();
+const JVM_LANG = /^(java|kotlin)$/;
 // java.net.URLDecoder.decode() → URLDecoder.decode()
 export const shortPath = (path, lang) => (lang === 'java' || lang === 'kotlin' ? path.replace(/^(new )?(?:[a-z]\w*\.)+(?=[A-Z]\w*(?:\.|\())/, '$1') : path);
 const COMPARES = /^(==|!=|<|>|<=|>=|===|=~|!~|is|in|instanceof|<=>|!|not)$/;
@@ -121,7 +122,7 @@ export function createApp(infos, project) {
     return answer;
   }
 
-  const app = { project, infos, classes, classOf, find, give, answerOf, given: (fn) => given.get(fn) ?? new Map(), byName };
+  const app = { project, infos, classes, classOf, find, give, answerOf, given: (fn) => given.get(fn) ?? new Map(), byName, handed: [] };
   return app;
 }
 
@@ -154,11 +155,22 @@ export function follow(app, fn, visit, start = null) {
     for (let n = 0; n <= v.steps.length; n++) if (pathOf(v, n).length >= best) return n;
     return -1;
   };
+  // In a page: request.getAttribute("name"), or @name
+  const keptIn = (v) => {
+    if (lang === 'ruby') {
+      const input = v.name.startsWith('@') && !v.args ? handedTo(app, fn, v.name) : null;
+      return input && { input, steps: 0 };
+    }
+    const k = v.steps.findIndex((x) => x.name === 'getAttribute' && x.args?.length === 1);
+    const name = k >= 0 && JVM_LANG.test(lang) ? textIn(v.steps[k].args[0]) : null;
+    const input = name && handedTo(app, fn, name);
+    return input ? { input, steps: k + 1 } : null;
+  };
   // Text boxes on a WebForms page: txtName.Text
   const control = (v) => {
     if (!/^(Text|Value|SelectedValue|FileName)$/.test(v.steps[0]?.name ?? '') || v.steps[0].args) return -1;
     const type = typeOf(v.name);
-    return /(TextBox|HiddenField|DropDownList|ListBox|HtmlInput\w*|FileUpload)$/.test(type) || (!type && /\.as[cp]x\.cs$/i.test(info.file.path) && /^(txt|tb|text|input|hdn|hid|ddl|upload)/i.test(v.name)) ? 1 : -1;
+    return /(TextBox|HiddenField|DropDownList|ListBox|HtmlInput\w*|FileUpload)$/.test(type) || (!type && /\.as[cp]x(\.cs)?$/i.test(info.file.path) && /^(txt|tb|text|input|hdn|hid|ddl|upload)/i.test(v.name)) ? 1 : -1;
   };
 
   // Every input inside a list of values. Each says for which uses it was made safe.
@@ -193,7 +205,11 @@ export function follow(app, fn, visit, start = null) {
     let from = 0;
     let list = [];
     const source = sourceIn(v);
-    if (source >= 0) {
+    const kept = info.file.isPage && source < 0 && v.kind === 'name' ? keptIn(v) : null;
+    if (kept) {
+      from = kept.steps;
+      list = [kept.input];
+    } else if (source >= 0) {
       from = source;
       const last = v.steps[source - 1] ?? v;
       const end = last.args || last.index ? lastEnd(info, last) : last.s + last.name.length;
@@ -205,10 +221,16 @@ export function follow(app, fn, visit, start = null) {
     else if (v.kind === 'group') list = v.args.flatMap(inputsIn);
     else if (v.kind === 'name' && !v.args) {
       const own = inputs.get(v.name) ?? (/^(this|self)$/.test(v.name) && v.steps[0] && !v.steps[0].args ? inputs.get(`this.${v.steps[0].name}`) : undefined);
-      if (own) list = [{ ...own, name: v.name }];
+      if (own && !isOtherKey(own, v.steps[0])) list = [{ ...own, name: v.name }];
     } else if (v.args) list = callOf(v, 0, []);
     for (let n = from + 1; n <= v.steps.length && (list.length || v.steps.slice(n - 1).some((x) => x.args)); n++) list = stepOf(v, n, list);
     return list;
+  };
+
+  // session.setAttribute("lang", x) says nothing about session.getAttribute("role").
+  const isOtherKey = (input, step) => {
+    const key = input.keys && step && (step.index ? textIn(step.index[0]) : /^(?:get\w*|Get\w*|remove|fetch)$/.test(step.name) ? textIn(step.args?.[0]) : null);
+    return Boolean(key) && !input.keys.has(key);
   };
 
   // The result of a call: helper(x), new File(x), Paths.get(x)
@@ -312,9 +334,11 @@ export function follow(app, fn, visit, start = null) {
         if (!step.args) return;
         if (FILLED_BY.test(step.name)) fill(v, step.args, k === 0 && v.kind === 'name' ? [] : inputsOf({ ...v, steps: v.steps.slice(0, k), paths: null }), step.name);
         // list.add(x), text.append(x), user.setName(x)
-        if (k === 0 && v.kind === 'name' && !v.args && FILLS.test(step.name) && !inputs.has(v.name)) {
+        const before = inputs.get(v.name);
+        if (k === 0 && v.kind === 'name' && !v.args && FILLS.test(step.name) && (!before || before.keys)) {
           const got = step.args.flatMap(inputsIn)[0];
-          if (got && !checked(got)) inputs.set(v.name, { ...got, name: undefined });
+          const key = step.args.length > 1 ? textIn(step.args[0]) : null;
+          if (got && !checked(got)) inputs.set(v.name, before ? { ...before, keys: key ? new Set([...before.keys, key]) : undefined } : { ...got, name: undefined, keys: key ? new Set([key]) : undefined });
         }
         if (step.block?.params?.length) { // items.each do |item|
           const many = inputsOf({ ...v, steps: v.steps.slice(0, k), paths: null })[0];
@@ -509,5 +533,45 @@ export function passOn(app, s, env) {
     }
   });
   return changed;
+}
+
+// What a function puts aside for its page: model.addAttribute("name", x), request.setAttribute("name", x), ViewBag.Name = x, @name = x.
+export function handOver(app, s, env) {
+  const { fn, info, lang } = env;
+  const keep = (name, input) => {
+    if (!input || input.safeFor.has('html') || env.checked(input) || app.handed.some((h) => h.name === name && h.fn === fn)) return;
+    app.handed.push({ name, input, fn, file: info.file.path, line: s.line });
+  };
+  const seq = valuesOf(s, info);
+  if (lang === 'ruby' || lang === 'csharp') {
+    const at = seq.findIndex((x) => x.op === '=');
+    const target = at === 1 ? seq[0] : null;
+    if (target?.kind !== 'name') return;
+    const name = lang === 'ruby' ? /^@\w+$/.exec(target.name)?.[0] : target.name === 'ViewBag' ? target.steps[0]?.name : target.name === 'ViewData' && target.steps[0]?.index ? textIn(target.steps[0].index[0]) : null;
+    if (name && target.steps.length <= 1) keep(name, env.inputsIn(seq.slice(2))[0]);
+    return;
+  }
+  if (lang === 'go') return;
+  each(seq, (v) => {
+    for (const step of v.steps) if (/^(addAttribute|setAttribute|addObject|put)$/.test(step.name ?? '') && step.args?.length === 2) {
+      const name = textIn(step.args[0]);
+      if (name) keep(name, env.inputsIn(step.args[1])[0]);
+    }
+  });
+}
+const textIn = (arg) => (arg?.[0]?.kind === 'text' && arg[0].word ? plainOf(arg[0].word) : null);
+
+// The input that a page gets from the function that shows it.
+function handedTo(app, fn, name) {
+  const page = fn.info.file;
+  const own = page.name.replace(/\..*$/, '').replace(/^_/, '').toLowerCase();
+  const folder = page.dir.split('/').at(-1).toLowerCase();
+  const fits = (h) => {
+    if (h.name !== name) return false;
+    if (fn.info.lang === 'ruby') return (h.fn.owner ?? '').replace(/^.*::/, '').replace(/Controller$/, '').replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase() === folder;
+    return new RegExp(`["'](?:[^"'\\s]*[/:])?${own}(?:\\.jsp[xf]?)?["']`, 'i').test(codeOf(h.fn));
+  };
+  const found = app.handed.find(fits);
+  return found ? { ...found.input, name: undefined, via: found.input.via ?? { file: found.file, line: found.line } } : null;
 }
 export { textOf };

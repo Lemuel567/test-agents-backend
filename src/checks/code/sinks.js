@@ -314,7 +314,7 @@ export function checkSinks(s, env, hit) {
       }
       if (/^(Arguments|FileName)$/.test(field) && /ProcessStartInfo|Process\b/.test(info.text) && (field === 'Arguments' || /StartInfo/.test(pathOf(target)))) command(target, [Object.assign([...right], { label: null })], field);
       const type = env.typeOf(target.name);
-      if (field === 'InnerHtml' || (field === 'Text' && (/(?:Label|Literal|LinkButton|HyperLink)$/.test(type) || (!type && /^(lbl|lit|label)/i.test(target.name))) && /\.as[cp]x\.cs$/i.test(info.file.path))) page(target, [{ seq: right }]);
+      if (field === 'InnerHtml' || (field === 'Text' && (/(?:Label|Literal|LinkButton|HyperLink)$/.test(type) || (!type && /^(lbl|lit|label)/i.test(target.name))) && /\.as[cp]x(\.cs)?$/i.test(info.file.path))) page(target, [{ seq: right }]);
     }
     if (lang === 'go' && field === 'Path' && /exec\.Cmd/.test(text)) command(target, [Object.assign([...right], { label: null })], field);
   }

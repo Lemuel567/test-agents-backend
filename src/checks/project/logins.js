@@ -4,6 +4,8 @@
 export const PUBLIC_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|sign-?up|register|registration|log-?out|log-?off|sign-?out|auth|oauth2?|sso|callback|forgot\w*|reset\w*|recover\w*|verify\w*|confirm\w*|activat\w*|refresh|token|session|otp|mfa|webhooks?|hooks?|contact\w*|newsletter|subscribe\w*|feedback|captcha|csrf|public|graphql)([/_.:-]|$)/i;
 // These are only harmless to read.
 export const OPEN_TO_READ = /(^|[/_-])(health\w*|ping|status|ready|live|metrics|search|robots|sitemap|favicon|docs|swagger|openapi|version|locale|i18n|error)([/_.:-]|$)/i;
+// The page of a person, found by the name that everyone knows them by: /profiles/{username}
+export const PUBLIC_PERSON = /(^|\/)(profiles?|users?|people|members?|authors?|u)\/[^\w/]*(\w+:)?(user_?name|handle|nick_?name|login|slug)\b/i;
 export const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
 const SIGN_UP_NAME = /(^|[/_-])(register|registration|sign-?up)([/_-]|$)/i;
 const LOGIN_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|auth|authenticate|token|session)s?\/?$/i;

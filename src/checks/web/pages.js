@@ -1,4 +1,5 @@
 // HTML pages, templates and stylesheets inside the app.
+import { handedOver } from '../hand-over.js';
 import { examinePage, parsePage, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
@@ -25,10 +26,18 @@ const RAW = [
   [/\.vue$/, /\bv-html\s*=\s*"([^"]+)"/g, 'v-html'],
   [/\.svelte$/, /\{@html\s+([^}]+)\}/g, '{@html}'],
   [/\.(pug|jade)$/, /(?:!\{([^}]+)\}|^\s*[\w.#-]*!=\s*(.+)$)/gm, '!='],
-  [/\.cshtml$/, /@Html\.Raw\(\s*([^)]+)\)/g, 'Html.Raw'],
-  [/\.(erb)$/, /<%==\s*([^%]+)%>|<%=\s*raw\s+([^%]+)%>/g, 'raw'],
-  [/\.html$/, /\bth:utext\s*=\s*"([^"]+)"|\bng-bind-html\s*=\s*"([^"]+)"/g, 'unescaped text'],
+  [/\.(cshtml|razor)$/, /@\(?Html\.Raw\(\s*((?:[^()]|\([^()]*\))+)\)|\(MarkupString\)\s*\(?([\w.@?[\]"]+)/g, 'Html.Raw'],
+  [/\.(erb|rhtml)$/, /<%==\s*([^%]+)%>|<%=\s*raw[\s(]+([^%]+)%>|<%=\s*([^%"']+?)(?<!\.(?:to_json|inspect))\.html_safe\s*-?%>/g, 'raw'],
+  [/\.html$/, /\bth:utext\s*=\s*"([^"]+)"/g, 'th:utext'],
+  [/\.html$/, /\bng-bind-html\s*=\s*"([^"]+)"/g, 'ng-bind-html'],
+  [/\.jsp[xf]?$/, /<%=\s*([^%"]*?\b\w+\.get\w+\(\)[^%"]*?)\s*;?\s*%>/g, '<%= %>'],
+  [/\.(?:aspx|ascx|master)$/, /<%=\s*([\w.[\]]+\.\w+)\s*;?\s*%>|<%#\s*((?:Eval|Bind|DataBinder\.Eval)\([^%]*?\))\s*%>/g, '<%= %>'],
 ];
+// What JSP and ASPX pages show is never cleaned. Only words that people typed matter there: names, comments, messages.
+const TYPED = /(?:name|title|content|comment|message|description|text|body|bio|about|address|subject|note|review|caption|answer|question|email|phone|city)s?["']?\s*(?:\(\)|\))*$/i;
+const NOT_CLEANED = /\.(?:jsp[xf]?|aspx|ascx|master)$/;
+// Input that a template reads by itself: {{ request.args.q|safe }}, {!! request('q') !!}
+const OWN_INPUT = /\brequest\.(?:args|form|values|GET|POST|cookies|query|params|get\(|query_params)|\breq\.(?:query|body|params)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b|\brequest\(\s*["']|\bRequest(?:::(?:input|get|query)|\.(?:Query|Form|QueryString|Params)\b)|\bapp\.request\b|\$\{\s*param\b|\bparams\[/;
 
 // Flutter adds these files, and the setting for small screens, when it builds the web version.
 const MADE_BY_FLUTTER = /(^|\/)(flutter|flutter_bootstrap|flutter_service_worker|main\.dart)\.js$/;
@@ -47,7 +56,7 @@ export default {
     for (const file of pages) {
       const hit = (rule, where, certainty, note) => report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note });
       findRawHtml(file, project, report);
-      if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|liquid)$/.test(file.path)) continue;
+      if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|razor|liquid)$/.test(file.path)) continue;
       const isTemplate = file.lang !== 'html' || /\{\{|\{%|<%/.test(file.text);
       let source = isTemplate ? withoutTemplateCode(file.text) : file.text;
       if (file.lang === 'vue') source = onlyMarkup(source);
@@ -82,12 +91,17 @@ function findRawHtml(file, project, report) {
   for (const [name, pattern, how] of RAW) {
     if (!name.test(file.path)) continue;
     for (const m of file.text.matchAll(pattern)) {
-      const value = (m[1] ?? m[2] ?? '').trim();
+      const value = (m[1] ?? m[2] ?? m[3] ?? '').trim();
       if (!value || /sanitize|purify|escape|JSON|csrf|asset|url\(|icon|svg|i18n|translate|\bt\(|csp|nonce|messages?\.\w*html/i.test(value)) continue;
-      report({ rule: 'html-from-variable', file: file.path, line: file.lineAt(m.index), certainty: 'potential', note: `${value.replace(/\s+/g, ' ').slice(0, 60)} is shown with ${how}` });
+      if (NOT_CLEANED.test(file.path) && !TYPED.test(value)) continue;
+      const shown = value.replace(/\s+/g, ' ').slice(0, 60);
+      const line = file.lineAt(m.index);
+      const given = handedOver(project, file, value);
+      if (OWN_INPUT.test(value)) report({ rule: 'xss-from-input', file: file.path, line, certainty: 'likely', note: `${shown} is shown with ${how}` });
+      else if (given) report({ rule: 'xss-from-input', file: file.path, line, certainty: 'likely', note: `${given.from} (sent by ${given.file}, line ${given.line}) is shown with ${how}` });
+      else report({ rule: 'html-from-variable', file: file.path, line, certainty: 'potential', note: `${shown} is shown with ${how}` });
     }
   }
-  void project;
 }
 
 function findBrokenLinks(page, file, project, hit) {
