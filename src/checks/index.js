@@ -4,6 +4,7 @@ import python from './text/python.js';
 import php from './text/php.js';
 import others from './text/others.js';
 import lookups from './text/lookups.js';
+import unread from './text/unread.js';
 import phone from './phone/index.js';
 import structure from './project/structure.js';
 import api from './project/api.js';
@@ -34,6 +35,7 @@ export const CODE_CHECKS = [
   { check: python, step: 'Reading the Python', share: 4 },
   { check: php, step: 'Reading the PHP', share: 4 },
   { check: others, step: 'Reading the other program code', share: 3 },
+  { check: unread, step: 'Counting the code', share: 1 },
   { check: lookups, step: 'Reading the lookups in directories and XML files', share: 1 },
   { check: phone, step: 'Reading the phone app', share: 2 },
   { check: structure, step: 'Following how the files fit together', share: 3 },

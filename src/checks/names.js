@@ -14,7 +14,7 @@ export const MONEY_NAME = /^_?(?:(?:account|user|wallet|current|available|openin
 export const PERSON_NAME = /^_?(?:(?:current|logged_?in|active|my|the|login|auth|session)_?)*(?:user|account|customer|member|cart|basket|session|token|password|e?_?mail|order|profile|person|visitor|principal)s?(?:_?(?:id|name|email|e?mail|role|data|info|token))?$|^(?:is_?)?(?:logged_?in|is_?admin|authenticated)$/i;
 
 // --- Logging in ---
-export const LOGIN_PART = /log-?in|sign-?in|authenticate|forgot|reset|recover|passport|LocalStrategy|session/i;
+export const LOGIN_PART = /log-?in|sign-?in|authenticate|forg[eo]t|reset|recover|passport|LocalStrategy|session/i;
 export const NAME_PARAM = /\b(e-?mail\w*|user_?name|login|identifier|phone\w*)\b/i;
 // Answers that tell whether an account exists: "User not found".
-export const REVEALS = /^\W*(?:(?:no such|unknown|invalid|incorrect|wrong)\s+(?:login\s+)?(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b(?!.*(?:\bor\b|\band\b|\/|password|credential))|(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b[^.]{0,30}?\b(?:not (?:found|registered|exist)|does(?:n.?t| not) exist|is not registered)|no (?:user|account) (?:found|with|exists|registered)|(?:invalid|incorrect|wrong) password\W*$|password (?:is )?(?:incorrect|wrong|invalid)\W*$)/i;
+export const REVEALS = /^\W*(?:(?:the|this|that|your|given|provided|entered|sorry)\W+){0,2}(?:(?:no such|unknown|invalid|incorrect|wrong)\s+(?:login\s+)?(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b(?!.*(?:\bor\b|\band\b|\/|password|credential))|(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b[^.]{0,30}?\b(?:not (?:found|registered|exist)|does(?:n.?t| not) exist|is not registered)|no (?:user|account) (?:found|with|exists|registered)|(?:invalid|incorrect|wrong) password\W*$|password (?:is )?(?:incorrect|wrong|invalid)\W*$)/i;

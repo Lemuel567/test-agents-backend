@@ -139,6 +139,20 @@ export default {
     fix: 'Use a slow hash made for passwords: bcrypt, argon2 or scrypt. In PHP use password_hash().',
     example: 'const hash = await bcrypt.hash(password, 12)',
   },
+  'unlimited-copy': {
+    field, severity: 'high', cwe: 'CWE-120', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H'),
+    title: 'Text is copied without checking that it fits',
+    why: 'A text that is longer than expected overwrites what lies next to it in memory. The program crashes, and someone who chooses the text well can take it over.',
+    fix: 'Use functions that take the size of the target, such as fgets() and snprintf(), and check whether the text was cut. In C++, use std::string.',
+    example: 'snprintf(name, sizeof name, "%s", input);',
+  },
+  'format-from-variable': {
+    field, severity: 'high', cwe: 'CWE-134', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H'),
+    title: 'A value decides how text is printed',
+    why: 'printf() follows the % signs in its first text. When that text comes from someone else, they can read the memory of the program or crash it.',
+    fix: 'Always write the pattern in the code, and pass the value after it.',
+    example: 'printf("%s", message);',
+  },
   'weak-hash': {
     field, severity: 'low', cwe: 'CWE-328', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N'),
     title: 'An outdated hash (MD5 or SHA-1) is used',

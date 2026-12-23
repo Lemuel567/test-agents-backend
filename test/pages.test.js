@@ -109,3 +109,12 @@ test('elements inside elements without end', async () => {
   const hits = await run({ 'index.html': page(`<img src="data:,">${'<b>'.repeat(50_000)}`) });
   assert.ok(rulesOf(hits).includes('image-no-alt'));
 });
+
+test('a page inside a phone app needs no description or icon, but still has to be easy to use', async () => {
+  const bare = '<!doctype html><html><head><title>About this app</title><meta name="viewport" content="width=device-width"></head><body><img src="a.png"></body></html>';
+  const project = '/* Begin */ about.html in Resources; /* End */';
+  const inside = rulesOf(await run({ 'Shop/Shop/Resources/about.html': bare, 'Shop/Shop.xcodeproj/project.pbxproj': project }));
+  assert.ok(!inside.includes('no-description') && !inside.includes('no-icon') && inside.includes('image-no-alt') && inside.includes('no-page-language'));
+  assert.ok(!rulesOf(await run({ 'app/src/main/assets/help.html': bare })).includes('no-description'));
+  assert.ok(rulesOf(await run({ 'site/about.html': bare, 'Shop/Shop.xcodeproj/project.pbxproj': project })).includes('no-description'));
+});

@@ -134,6 +134,7 @@ const drawsPages = (project) => project.hasPackage('react', 'preact') || project
 
 export default {
   id: 'code-js',
+  isEssential: true,
   surface: 'JavaScript and TypeScript code',
   // Accessibility is only looked at in elements that are written in the code, as React does.
   fields: (project) => ['security', 'privacy', 'reliability', 'performance', 'quality', ...(drawsPages(project) ? ['accessibility'] : [])],

@@ -79,6 +79,9 @@ function verdictOf(findings, fields) {
   const unsure = findings.length - sure.length;
   const byHand = unsure ? ` ${unsure} more ${unsure === 1 ? 'needs' : 'need'} a check by hand.` : '';
   if (score === null) return { level: 'unknown', score: null, title: 'Nothing could be checked', text: 'See the notes for the reason.' };
+  // Finding little is no good sign when most of the app was not read.
+  const security = fields.find((f) => f.id === 'security');
+  if (security?.score === null && !critical && !high) return { level: 'unknown', score: null, title: 'Too little could be checked', text: `${security.why ?? 'See the notes for the reason.'}${findings.length ? ` ${findings.length} ${findings.length === 1 ? 'thing was' : 'things were'} found in the rest.` : ''}` };
   if (critical) return { level: 'stop', score: Math.min(score, 39), title: 'Not safe to use yet', text: `${say(critical, 'critical')}${high ? ` and ${say(high, 'high-risk')}` : ''} found. Fix ${critical === 1 ? 'the critical one' : 'the critical ones'} before anyone uses this app.${byHand}` };
   if (high) return { level: 'fix', score: Math.min(score, 69), title: 'Fix the high-risk flaws first', text: `${say(high, 'high-risk')}${medium ? ` and ${say(medium, 'medium')}` : ''} found. Start at the top of the list.${byHand}` };
   if (medium) return { level: 'improve', score: Math.min(score, 89), title: 'In fair shape, with things to improve', text: `No high-risk flaws were confirmed. ${say(medium, 'medium')} ${medium === 1 ? 'is' : 'are'} worth fixing.${byHand}` };

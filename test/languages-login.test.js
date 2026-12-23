@@ -134,10 +134,15 @@ const TWO_FILES = [
   }, '-', 'role'],
   ['hardcoded-secret', 'Go', { 'main.go': 'package main\n\nHIDDEN\n\nfunc main() {}\n' }, 'var jwtSecret = os.Getenv("JWT_SECRET")', 'const jwtSecret = "corner-shop-secret"'],
   ['predictable-token', 'Java', { 'src/main/java/shop/Reset.java': 'class Reset {\n  String make() {\n    String resetToken = HIDDEN;\n    return resetToken;\n  }\n}\n' }, 'Base64.getUrlEncoder().encodeToString(bytesFrom(new SecureRandom()))', 'String.valueOf(new Random().nextInt(999999))'],
+  ['default-secret', 'Java', { 'src/main/java/shop/Tokens.java': 'class Tokens {\n  @Value("HIDDEN")\n  private String secret;\n}\n' }, '${app.jwt-secret}', '${app.jwt-secret:corner-shop-secret-9}'],
+  ['login-reveals-users', 'Java', {
+    'src/main/java/shop/Messages.java': 'public class Messages {\n  public static final String NOBODY = "HIDDEN";\n}',
+    'src/main/java/shop/Codes.java': '@Service\npublic class Codes {\n  public Answer send(ForgotPasswordRequest form) {\n    User user = users.findByEmail(form.getEmail());\n    if (user == null) return new Answer(Messages.NOBODY, 404);\n    return new Answer("ok", 200);\n  }\n}',
+  }, 'If there is an account, an email is on its way', 'This email is not registered'],
 ];
 for (const [rule, lang, files, hidden, open = ''] of TWO_FILES) {
   test(`${rule} in ${lang}, over the whole app`, async () => {
-    const app = (word) => makeProject(Object.fromEntries(Object.entries(files).map(([path, text]) => [path, text.replace('HIDDEN', word)])), { pkg: null });
+    const app = (word) => makeProject(Object.fromEntries(Object.entries(files).map(([path, text]) => [path, text.replace('HIDDEN', () => word)])), { pkg: null });
     const bad = await runCheck(check, app(open));
     assert.ok(rulesOf(bad).includes(rule), `missed in flawed code. Found: ${rulesOf(bad)}`);
     const good = await runCheck(check, app(hidden));

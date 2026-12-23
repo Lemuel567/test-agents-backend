@@ -55,6 +55,7 @@ export default {
   async run({ project, report }) {
     const pages = project.files.filter((f) => PAGE_LANGS.test(f.lang) && !f.isTest);
     const hasIconFile = [...project.paths].some((p) => /(^|\/)(favicon|icon|apple-icon|apple-touch-icon)[\w.-]*\.(ico|png|svg|tsx?|jsx?)$/i.test(p));
+    const inApp = pagesInApps(project);
     let hasTop = false;
     for (const file of pages) {
       const hit = (rule, where, certainty, note) => report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note });
@@ -66,7 +67,7 @@ export default {
       if (file.lang === 'svelte' || file.lang === 'astro') source = onlyMarkup(source.replace(/^---[\s\S]*?\n---/, (m) => m.replace(/[^\n]/g, ' ')), true);
       const page = parsePage(source, file.text);
       const isSpa = /<(div|main)\s+id=["'](root|app|__next|___gatsby|q-app|svelte)["']|<app-root|<div id="?mount/i.test(source);
-      examinePage(page, hit, { isTemplate, isSpa, hasIconFile });
+      examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file) });
       if (page.isFull && page.hasHead) hasTop = true;
       if (isSpa && !/<h1[\s>]|(component|as|variant)=["']h1["']|level=\{1\}|createElement\(\s*['"]h1/.test(project.codeText)) hit('no-main-heading', 1, 'likely', 'No h1 was found in the whole app');
       if (file.lang === 'html' && !isTemplate) findBrokenLinks(page, file, project, hit);
@@ -77,6 +78,13 @@ export default {
     findPrivacyPage(project, report);
   },
 };
+
+// Pages that a phone app brings along and shows itself. No search engine ever sees them.
+function pagesInApps(project) {
+  const xcode = project.all.filter((f) => f.name === 'project.pbxproj').map((f) => ({ top: f.path.replace(/(^|\/)[^/]+\.xcodeproj\/project\.pbxproj$/, '$1'), text: f.text }));
+  const isCordova = project.hasPackage('cordova-android', 'cordova-ios', '@capacitor/core') || project.all.some((f) => f.name === 'config.xml' && /cordova\.apache\.org/.test(f.text));
+  return (file) => /(^|\/)src\/main\/assets\//.test(file.path) || (isCordova && /(^|\/)www\//.test(file.path)) || xcode.some((x) => file.path.startsWith(x.top) && x.text.includes(file.name));
+}
 
 // Keeps the markup of a component file. Scripts and styles become spaces.
 function onlyMarkup(text, whole = false) {

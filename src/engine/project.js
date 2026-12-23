@@ -1,7 +1,7 @@
 // The app being checked, held in memory. Nothing from it is ever run or written to disk.
 import semver from 'semver';
 import { cutEndless } from './endless.js';
-import { languageOf, isTestPath, isExamplePath, CODE_LANGUAGES, LANGUAGE_NAMES, notHandWritten } from './files.js';
+import { CODE_LANGUAGES, isExamplePath, isTestPath, LANGUAGE_NAMES, languageOf, languageOfFirstLine, notHandWritten, unreadLanguage } from './files.js';
 import { createIgnore } from './gitignore.js';
 import { createResolver } from './resolve.js';
 
@@ -14,6 +14,7 @@ export class SourceFile {
     this.path = path;
     Object.assign(this, isMade ? { text, data: [], gaps: [] } : cutEndless(text));
     this.lang = languageOf(path);
+    if (this.lang === 'other' && text.startsWith('#!') && !/\.\w+$/.test(path)) this.lang = languageOfFirstLine(text);
     this.isTest = isTestPath(path);
     this.isExample = isExamplePath(path);
     this.isCode = CODE_LANGUAGES.has(this.lang);
@@ -65,11 +66,32 @@ function parseJson(text) {
   }
 }
 
+// Every language with its lines, the most used one first. A shell script is not read, but is no program either.
+function countLanguages(files) {
+  const languages = new Map();
+  for (const f of files) {
+    const known = LANGUAGE_NAMES[f.lang];
+    const name = known ?? (f.lang === 'other' ? unreadLanguage(f.path, f.text) : null);
+    if (!name) continue;
+    const entry = languages.get(name) ?? { name, lines: 0, isRead: Boolean(known) && f.lang !== 'shell' };
+    entry.lines += f.path.endsWith('.ipynb') ? linesInNotebook(f.text) : f.lines.filter((l) => l.trim()).length;
+    languages.set(name, entry);
+  }
+  return [...languages.values()].filter((l) => l.lines > 0).sort((a, b) => b.lines - a.lines);
+}
+
+// Only the code that somebody typed. The rest of the file is what it printed.
+function linesInNotebook(text) {
+  const cells = parseJson(text)?.cells;
+  return Array.isArray(cells) ? cells.filter((c) => c?.cell_type === 'code').flatMap((c) => [c.source].flat().join('').split('\n')).filter((l) => l.trim()).length : 0;
+}
+
 export class Project {
   #code = null;
   #lists = null;
   #answers = new Map();
   #resolve = null;
+  #languages = null;
 
   constructor({ name, origin, texts, assets = [], skippedFolders = [], notes = [], incomplete = false }) {
     this.name = name;
@@ -183,14 +205,7 @@ export class Project {
   }
 
   languageStats() {
-    const lines = {};
-    for (const f of this.files) {
-      if (!LANGUAGE_NAMES[f.lang]) continue;
-      lines[f.lang] = (lines[f.lang] ?? 0) + f.lines.filter((l) => l.trim()).length;
-    }
-    return Object.entries(lines)
-      .map(([lang, count]) => ({ name: LANGUAGE_NAMES[lang], lines: count }))
-      .filter((l) => l.lines > 0)
-      .sort((a, b) => b.lines - a.lines);
+    this.#languages ??= countLanguages(this.files);
+    return this.#languages;
   }
 }

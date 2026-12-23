@@ -71,7 +71,7 @@ function hasName(el) {
 }
 
 // `hit(rule, element or line, certainty, note)`
-export function examinePage(page, hit, { isLive = false, isTemplate = false, isSpa = false, hasIconFile = false } = {}) {
+export function examinePage(page, hit, { isLive = false, isTemplate = false, isSpa = false, hasIconFile = false, isInApp = false } = {}) {
   const { elements } = page;
   const byTag = (tag) => elements.filter((e) => e.tag === tag);
   const labels = new Set(byTag('label').flatMap((l) => [l.attrs.for, l.attrs[':for'], l.attrs['v-bind:for'], l.attrs['[for]'], l.attrs['th:for']]).filter(Boolean));
@@ -112,7 +112,7 @@ export function examinePage(page, hit, { isLive = false, isTemplate = false, isS
   }
 
   if (!page.isFull || !page.hasHead) return;
-  examineHead(page, hit, { isLive, isSpa, hasIconFile });
+  examineHead(page, hit, { isLive, isSpa, hasIconFile, isInApp });
 }
 
 function examineForm(form, hit) {
@@ -130,7 +130,7 @@ function examineForm(form, hit) {
   else if (method === undefined && action && !/^(#|javascript:)/i.test(action) && !byScript && !isDynamic(action)) hit('password-in-address', form, 'likely', 'The form has no method, so the browser puts everything in the address');
 }
 
-function examineHead({ elements, text }, hit, { isLive, isSpa, hasIconFile }) {
+function examineHead({ elements, text }, hit, { isLive, isSpa, hasIconFile, isInApp }) {
   const find = (tag, test = () => true) => elements.find((e) => e.tag === tag && test(e.attrs));
   const meta = (name) => find('meta', (a) => (a.name ?? a.property ?? '').toLowerCase() === name);
   const html = find('html');
@@ -156,7 +156,7 @@ function examineHead({ elements, text }, hit, { isLive, isSpa, hasIconFile }) {
   const robots = meta('robots') ?? meta('googlebot');
   const isHidden = /noindex|none/i.test(robots?.attrs.content ?? '');
   if (isHidden) hit('hidden-from-search', robots, isLive ? 'confirmed' : 'potential');
-  if (!isPartial && !isHidden) {
+  if (!isPartial && !isHidden && !isInApp) {
     if (!meta('description')?.attrs.content?.trim()) hit('no-description', top, 'confirmed');
     if (!meta('og:title') && !meta('og:image') && !meta('twitter:card')) hit('no-link-preview', top, 'confirmed');
     if (!find('link', (a) => /icon/i.test(a.rel ?? '')) && !hasIconFile) hit('no-icon', top, 'confirmed');

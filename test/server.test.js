@@ -304,6 +304,35 @@ test('a check that hangs or crashes is ended with a clear message', { timeout: 3
   }
 });
 
+test('a check that gets stuck or crashes is left out, and the rest of the report is still made', { timeout: 60_000 }, async () => {
+  const code = (end) => `import { runJob } from ${JSON.stringify(new URL('../src/job.js', import.meta.url).href)};
+    process.once('message', async ({ job, options }) => {
+      if (!options.skip.length) return process.send({ type: 'progress', percent: 40, step: 'Reading', check: 'code-js' }, () => { ${end} });
+      process.send({ type: 'done', report: await runJob(job, { ...options, online: false }) }, () => process.exit(0));
+    });`;
+  const stuck = await startServer({ workerFile: await worker('one-stuck', code('for (;;);')), maxSilence: 1 });
+  const crash = await startServer({ workerFile: await worker('one-crashes', code('process.abort();')) });
+  try {
+    for (const [server, why] of [[stuck, /took too long on this app/], [crash, /crashed on this app/]]) {
+      const p = server.person();
+      await p.signUp();
+      const { id } = (await p.upload(APP)).body.scan;
+      const scan = await p.finished(id);
+      assert.equal(scan.error ?? null, null);
+      const { report } = (await p.get(`/scans/${id}/report`)).body;
+      const missing = report.coverage.filter((c) => c.status === 'failed');
+      assert.deepEqual(missing.map((c) => c.id), ['code-js']);
+      assert.match(missing[0].why, why);
+      assert.ok(report.notes.some((n) => why.test(n)));
+      assert.ok(report.coverage.some((c) => c.status === 'checked'));
+      assert.deepEqual(await readdir(server.queue.uploads), []);
+    }
+  } finally {
+    await stuck.stop();
+    await crash.stop();
+  }
+});
+
 test('one person cannot fill the queue, and stopping frees it', { timeout: 30_000 }, async () => {
   const s = await startServer({ workerFile: await worker('waits', "process.on('message', () => process.send({ type: 'progress', percent: 7, step: 'Reading' })); setInterval(() => {}, 1000);") });
   try {

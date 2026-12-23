@@ -71,7 +71,7 @@ export function toMarkdown(report) {
   }
 
   out.push('## The 11 fields', '', '| Field | Score | Critical | High | Medium | Low | Info |', '|---|---|---|---|---|---|---|');
-  for (const f of fields) out.push(`| ${cell(f.name)} | ${f.score === null ? 'Not checked' : `${f.score}${f.status === 'partial' ? ' (partly checked)' : ''}`} | ${Object.values(f.counts).join(' | ')} |`);
+  for (const f of fields) out.push(`| ${cell(f.name)} | ${f.score === null ? (f.status === 'partial' ? 'No score' : 'Not checked') : `${f.score}${f.status === 'partial' ? ' (partly checked)' : ''}`} | ${Object.values(f.counts).join(' | ')} |`);
   out.push('');
 
   if (report.together.length) {

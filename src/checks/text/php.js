@@ -11,6 +11,7 @@ const TIME_LIMIT = 60_000;
 
 export default {
   id: 'code-php',
+  isEssential: true,
   surface: 'PHP code',
   fields: ['security', 'privacy', 'reliability', 'quality'],
   notApplicable: 'The app has no PHP code.',

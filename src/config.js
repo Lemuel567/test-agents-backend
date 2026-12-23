@@ -36,6 +36,7 @@ export function readConfig(env = process.env, flags = process.argv.slice(2)) {
     maxRunning: wholeNumber(env, 'MAX_RUNNING', 2, 1, 16),
     maxUpload: 100 * MB,
     maxMinutes: 6,
+    maxSilence: 90, // Seconds without a sign of life from a check
   };
 }
 

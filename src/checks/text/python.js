@@ -10,6 +10,7 @@ import { brief, callsIn, CODE_WORD, SECRET_WORD } from './reading.js';
 
 export default {
   id: 'code-python',
+  isEssential: true,
   surface: 'Python code',
   fields: ['security', 'privacy', 'reliability', 'performance', 'quality'],
   notApplicable: 'The app has no Python code.',

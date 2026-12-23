@@ -1,10 +1,11 @@
 // Java, Kotlin, C#, Go, Ruby, Dart, Swift, Rust and Scala: well-known risky patterns. The first five are also followed value by value.
 import { checkFlow, FLOW_LANGS, readApp } from '../code/index.js';
 import { isServerPage } from '../code/server-pages.js';
+import { fixedDefault } from '../project/framework-settings.js';
 import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { brief, SECRET_WORD, SQL, SQL_CASE, textsIn, VALUE_SPOT, withoutComments } from './reading.js';
 
-const NAMES = { java: 'Java', kotlin: 'Kotlin', csharp: 'C#', go: 'Go', ruby: 'Ruby', dart: 'Dart', swift: 'Swift', rust: 'Rust', scala: 'Scala' };
+const NAMES = { java: 'Java', kotlin: 'Kotlin', csharp: 'C#', go: 'Go', ruby: 'Ruby', dart: 'Dart', swift: 'Swift', rust: 'Rust', scala: 'Scala', c: 'C/C++' };
 const LANGS = Object.keys(NAMES);
 const JVM = ['java', 'kotlin', 'scala'];
 
@@ -48,11 +49,32 @@ const PATTERNS = [
   [['ruby'], /\brescue\s*(?:=>\s*\w+)?\s*\n\s*(?:nil\s*\n\s*)?end/, 'swallowed-error', 'confirmed'],
   [['dart'], /badCertificateCallback\s*=\s*\([^)]*\)\s*(?:=>\s*true|\{\s*return\s+true)/, 'tls-check-off', 'confirmed'],
   [['swift'], /\btry!\s/, 'will-crash', 'potential', 'try! stops the app when something goes wrong'],
+  [['scala'], /\b(?:sql|sqlu|fr)"(?:""|[^"\n])*#\$/, 'sql-string-building', 'likely', '#$ puts the value into the query as it is. $ alone is safe'],
+  [['scala'], /\b(?:Process|Seq)\s*\(\s*s"[^"\n]*\$|\bs"[^"\n]*\$[^"\n]*"\s*\.?!!?(?!=)/, 'command-string-building', 'potential', 'A value is part of the command'],
+  [['rust'], /\bdanger_accept_invalid_(?:certs|hostnames)\s*\(\s*true|\bSslVerifyMode::NONE\b/, 'tls-check-off', 'confirmed'],
+  [['rust'], /\bmd5::compute\s*\(|\b(?:Md5|Sha1)::(?:new|digest)\s*\(/, 'weak-hash', 'potential', 'Uses MD5 or SHA-1'],
+  [['rust'], /\bCorsLayer::very_permissive\s*\(/, 'cors-any-site-login', 'confirmed'],
+  [['rust'], /\bCors(?:Layer)?::permissive\s*\(|\.allow_origin\s*\(\s*Any\s*\)|\.allow_any_origin\s*\(/, 'cors-any-site', 'confirmed'],
+  [['rust'], /\bHtml\s*\(\s*format!\s*\(|\bPreEscaped\s*\(\s*(?!\s*["r])|\.content_type\(\s*"text\/html[^"]*"\s*\)\s*\.body\s*\(\s*format!/, 'html-from-variable', 'potential', 'The values are not cleaned before they go into the page'],
+  [['rust'], /\bCommand::new\s*\(\s*"(?:\/bin\/)?(?:sh|bash|cmd)"\s*\)[^;]{0,200}\bformat!/, 'command-string-building', 'potential', 'A value is part of the command'],
+  [['rust'], /^[ \t]*todo!\s*\(/m, 'todo-notes', 'confirmed', 'Not written yet. The program stops here'],
+  [['c'], /(?<![\w.>:])gets\s*\(/, 'unlimited-copy', 'confirmed', 'gets() never checks how much it reads. Use fgets()'],
+  [['c'], /(?<![\w.>:])(?:f|s)?scanf\s*\([^;"\n]*"(?:[^"\n%]|%(?!s|\[)[^"\n]?)*%(?:s|\[)/, 'unlimited-copy', 'likely', 'Put the size in, such as %15s'],
+  [['c'], /(?<![\w.>:])str(?:cpy|cat)\s*\([^;,"]{1,200},\s*(?!\s*["'])[^;")]/, 'unlimited-copy', 'potential', 'Check that the text fits first, or use a function that takes the size'],
+  [['c'], /(?<![\w.>:])v?sprintf\s*\([^;,"]{1,200},\s*"[^"\n]*%s/, 'unlimited-copy', 'potential', 'Use snprintf(), which takes the size'],
+  [['c'], /(?<![\w.>:])strn(?:cpy|cat)\s*\([^;,]{1,200},\s*([^;,\s][^;,]{0,200}?)\s*,\s*strlen\s*\(\s*\1\s*\)/, 'unlimited-copy', 'likely', 'The limit has to be the size of the target, not of the source'],
+  [['c'], /(?<![\w.>:])(?:printf\s*\(|(?:fprintf|syslog)\s*\([^;,"()]{1,60},|sprintf\s*\([^;,"()]{1,60},|snprintf\s*\([^;,"()]{1,60},[^;,"]{1,60},)\s*(?=[a-z_]\w*(?:\[\w*\])?\s*\))(?!\s*(?:fmt|format)\b)/, 'format-from-variable', 'likely', 'Write printf("%s", value) instead'],
+  [['c'], /(?<![\w.>:])(?:system|popen)\s*\(\s*(?=[a-z_]\w*(?:\.c_str\(\))?\s*[,)])/, 'command-string-building', 'potential', 'The command is not a fixed text'],
+  [['c'], /\bCURLOPT_SSL_VERIFY(?:PEER|HOST)\s*,\s*(?:0L?|false|FALSE)\b|\bSSL_(?:CTX_)?set_verify\s*\([^;,]{1,60},\s*SSL_VERIFY_NONE\b/, 'tls-check-off', 'confirmed'],
+  [['c'], /\b(?:MD5|SHA1)(?:_Init)?\s*\(|\bEVP_(?:md5|sha1)\s*\(|\bQCryptographicHash::(?:Md5|Sha1)\b/, 'weak-hash', 'potential', 'Uses MD5 or SHA-1'],
+  [['c'], /\bEVP_(?:des|rc2|rc4|bf)\w*\s*\(|\bEVP_\w+_ecb\s*\(|\bDES_(?:ecb|ncbc|cbc)_encrypt\s*\(/, 'weak-encryption', 'confirmed', 'Uses an old cipher or ECB mode'],
+  [['c'], /\bcatch\s*\([^)]{0,200}\)\s*\{\s*\}/, 'swallowed-error', 'confirmed'],
   [['dart', 'swift', 'kotlin', 'java'], /["']https?:\/\/(?:localhost|10\.0\.2\.2|127\.0\.0\.1)[:/][^"']*["']/, 'hardcoded-localhost', 'potential', 'This address only works on your own computer'],
 ];
 
 export default {
   id: 'code-other',
+  isEssential: true,
   surface: 'Java, C#, Go, Ruby and other code',
   fields: ['security', 'reliability', 'quality'],
   notApplicable: 'The app has no code in these languages.',
@@ -65,8 +87,8 @@ export default {
     if (!isWhole) note('The app has a lot of Java, Kotlin, C#, Go or Ruby code. There was no time to follow what visitors send through all of it, so something may have been missed there.', { incomplete: true });
     for (const file of [...files, ...app.infos.map((i) => i.file).filter((f) => f.isPage)]) if (!file.isTest) app.guard.run(file.path, () => checkFile(file, seen, report));
     app.guard.tell(note);
-    const fewer = [...new Set(files.filter((f) => !FLOW_LANGS.includes(f.lang)).map((f) => NAMES[f.lang]))];
-    if (fewer.length) note(`${fewer.join(', ')} code gets fewer checks than the other languages. It is searched for well-known risky patterns.`);
+    const fewer = [...new Set(files.filter((f) => /^(dart|swift)$/.test(f.lang)).map((f) => NAMES[f.lang]))];
+    if (fewer.length) note(`${fewer.join(' and ')} code gets fewer checks than the other languages. Input from users is not followed through it.`, { incomplete: true });
   },
 };
 
@@ -102,26 +124,32 @@ function checkFile(file, seen, report) {
     if (value && !/^(""|''|null\b|nil\b)/.test(value.trim()) && unsignedCookie(name, value)) hit('login-cookie-not-signed', m.index, 'potential', `The "${name}" cookie can be changed in the browser`);
   }
 
+  if (/^(java|kotlin)$/.test(file.lang)) for (const m of code.matchAll(/@Value\s*\(\s*(?:value\s*=\s*)?"(\\?\$\{[^"\n]{3,200}\})"/g)) {
+    const fixed = fixedDefault(m[1].replace(/^\\/, ''));
+    if (fixed) hit('default-secret', m.index, 'confirmed', `Used when ${fixed.name} is missing`, [fixed.value]);
+  }
+
   // Secrets and codes in assignments.
   const assign = /\b(\w+)\s*(?::\s*[\w?<>]+\s*)?(?:=|:=|:)\s*@?(["'])([^"'\n]{4,200})\2/g;
   for (const m of code.matchAll(assign)) if (SECRET_FIELD.test(m[1]) && !SECRET_WORD.test(m[3]) && looksLikeSecret(m[3], m[1])) hit('hardcoded-secret', m.index, 'likely', `The value of "${m[1]}" is written out`, [m[3]]);
-  const random = { java: /new\s+Random\(|Math\.random\(/, kotlin: /Random\.next|Math\.random\(/, csharp: /new\s+Random\(/, go: /\brand\.(?:Int|Read|Seed|Intn)/, ruby: /\brand\(|Random\.rand/, dart: /Random\(\)/, swift: /arc4random_uniform/ }[file.lang];
+  const random = { java: /new\s+Random\(|Math\.random\(/, kotlin: /Random\.next|Math\.random\(/, csharp: /new\s+Random\(/, go: /\brand\.(?:Int|Read|Seed|Intn)/, ruby: /\brand\(|Random\.rand/, c: /\brand\(\)/, dart: /Random\(\)/, swift: /arc4random_uniform/ }[file.lang];
   if (random && !(file.lang === 'go' && /"crypto\/rand"/.test(code)) && !(file.lang === 'swift')) {
     for (const m of code.matchAll(/\b(\w*(?:[tT]oken|[oO]tp|OTP|[sS]ecret|[pP]assword|[rR]esetCode|[vV]erificationCode|[sS]essionId))\b[^=\n]{0,20}=\s*([^;\n]+)/g)) if (random.test(m[2])) hit('predictable-token', m.index, 'likely', `"${m[1]}" comes from an ordinary random generator`);
   }
-  for (const m of code.matchAll(/^[ \t]*(?:TODO|unimplemented!|throw new NotImplementedException)\(/gm)) hit('todo-notes', m.index, 'confirmed', 'Not written yet');
+  for (const m of code.matchAll(/^[ \t]*(?:TODO|unimplemented!|throw new NotImplementedException|throw UnimplementedError)\(/gm)) hit('todo-notes', m.index, 'confirmed', 'Not written yet');
 }
 
 // Queries that are put together from text, such as "SELECT … WHERE id = $id" in Dart.
 function checkQueries(file, code, hit) {
   for (const { index, end, value: text } of textsIn(code, file.lang === 'dart' ? ['"""', "'''", '"', "'"] : ['"""', '"'])) {
     if (!SQL.test(text) || !SQL_CASE.test(text)) continue;
+    if (file.lang === 'scala' && /\b(?:t?sqlu?|SQL|fr0?)$/.test(code.slice(Math.max(0, index - 6), index))) continue; // sql"… $id" sends the value separately.
     const holes = [];
-    const inside = { dart: /\$\{?([\w.]+)\}?/g, scala: /\$\{?([\w.]+)\}?/g, swift: /\\\(([^()]+)\)/g }[file.lang];
+    const inside = { dart: /\$\{?([\w.]+)\}?/g, scala: /\$\{?([\w.]+)\}?/g, swift: /\\\(([^()]+)\)/g, rust: /\{(\w*)\}/g, c: /(%s)/g }[file.lang];
     if (inside) for (const h of text.matchAll(inside)) holes.push({ expression: h[1], before: text.slice(0, h.index) });
     const joined = /^\s*\+\s*([\w.()[\]":]+)/.exec(code.slice(end, end + 200));
     if (joined) holes.push({ expression: joined[1], before: text });
     const weak = holes.find((h) => VALUE_SPOT.test(h.before) && !/^[A-Z][A-Z0-9_.]+$/.test(h.expression));
-    if (weak) hit('sql-string-building', index, /['"]%?\s*$/.test(weak.before) ? 'likely' : 'potential', `${brief(weak.expression)} is joined into the query`);
+    if (weak) hit('sql-string-building', index, /['"]%?\s*$/.test(weak.before) ? 'likely' : 'potential', `${/^(?:%s)?$/.test(weak.expression) ? 'A value' : brief(weak.expression)} is joined into the query`);
   }
 }

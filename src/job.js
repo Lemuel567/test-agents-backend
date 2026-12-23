@@ -7,7 +7,7 @@ import { openSite, unreachableSite } from './engine/site.js';
 import { projectFromFolder, projectFromGithub, projectFromZip, UserError } from './engine/source.js';
 
 // job: { zip | folder | github, site, name, previous }
-export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false } = {}) {
+export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false, skip } = {}) {
   const startedAt = new Date().toISOString();
   let project = null;
   let site = null;
@@ -29,7 +29,7 @@ export async function runJob(job, { onProgress = async () => {}, signal, online 
         return unreachableSite(job.site, err.message);
       });
     }
-    const result = await scanApp({ project, site }, { online, allowLocal, signal, onProgress: (percent, step) => onProgress(Math.round(6 + percent * 0.92), step) });
+    const result = await scanApp({ project, site }, { online, allowLocal, skip, signal, onProgress: (percent, step, check) => onProgress(Math.round(6 + percent * 0.92), step, check) });
     await onProgress(99, 'Writing the report');
     return buildReport({ name: job.name ?? project?.name ?? site.host, project, site, ...result, startedAt, previous: job.previous ?? null });
   } finally {

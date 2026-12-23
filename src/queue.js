@@ -43,11 +43,9 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
   }
 
   function start(entry) {
-    const child = fork(workerFile, [], {
-      stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'advanced', execArgv: ['--max-old-space-size=2048', '--disable-warning=ExperimentalWarning'],
-      env: Object.fromEntries(Object.entries(process.env).filter(([name]) => PASS_ON.test(name))),
-    });
-    const run = { entry, child, percent: 0, step: 'Starting', isDone: false };
+    const run = { entry, child: null, check: null, percent: 0, step: 'Starting', isDone: false };
+    const skip = []; // Checks that got stuck on this app or crashed, as { id, why }
+    let silence = null;
     running.set(entry.id, run);
     db.setRunning(entry.id);
     // The upload is gone before the result is there. Windows keeps a file that is still being read until the check has stopped.
@@ -56,36 +54,68 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
       try {
         rmSync(entry.job.zip, { force: true });
       } catch {
-        child.once('exit', () => rm(entry.job.zip, { force: true }).catch((err) => console.error('An upload could not be deleted:', err)));
+        run.child.once('exit', () => rm(entry.job.zip, { force: true }).catch((err) => console.error('An upload could not be deleted:', err)));
       }
     };
     const finish = (write) => {
       if (run.isDone) return;
       run.isDone = true;
       clearTimeout(timer);
+      clearTimeout(silence);
       removeUpload();
       try {
         write();
       } catch (err) {
         console.error('A result could not be saved:', err);
       }
-      letGo(child);
+      letGo(run.child);
       running.delete(entry.id);
       next();
     };
     const timer = setTimeout(() => finish(() => db.fail(entry.id, `This check took longer than ${config.maxMinutes} minutes and was stopped. Try sending only the part you want checked.`)), config.maxMinutes * 60_000);
-    child.on('message', (message) => {
-      if (message.type === 'progress') Object.assign(run, { percent: message.percent, step: message.step });
-      else if (message.type === 'done') finish(() => db.finish(entry.id, message.report.app.name, summaryOf(judge(message.report, db.hidden(entry.id))), message.report));
-      else finish(() => db.fail(entry.id, message.error));
-    });
-    child.on('error', (err) => {
-      console.error('A check could not be started:', err);
-      finish(() => db.fail(entry.id, 'The check could not be started. Please try again.'));
-    });
-    child.on('exit', () => finish(() => db.fail(entry.id, 'The check stopped because the app is too large for this server. Try sending a smaller part of it.')));
     run.stop = () => finish(() => {});
-    child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites } }, (err) => err && child.emit('error', err));
+
+    // One check that gets stuck or crashes should not cost the whole report: everything starts again without it.
+    const goOnWithout = (why) => {
+      if (run.isDone || !run.check || skip.length >= 3) return false;
+      console.error(`The check "${run.check}" was left out. ${why}`);
+      skip.push({ id: run.check, why });
+      const old = run.child;
+      launch();
+      old.kill('SIGKILL');
+      return true;
+    };
+    const listen = () => {
+      clearTimeout(silence);
+      silence = setTimeout(() => goOnWithout('It took too long on this app and was stopped, so what it looks for was not checked.'), config.maxSilence * 1000).unref();
+    };
+    function launch() {
+      const child = fork(workerFile, [], {
+        stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'advanced', execArgv: ['--max-old-space-size=2048', '--disable-warning=ExperimentalWarning'],
+        env: Object.fromEntries(Object.entries(process.env).filter(([name]) => PASS_ON.test(name))),
+      });
+      Object.assign(run, { child, check: null });
+      const isOver = () => run.isDone || run.child !== child;
+      listen();
+      child.on('message', (message) => {
+        if (isOver()) return;
+        listen();
+        if (message.type === 'progress') Object.assign(run, { percent: Math.max(run.percent, message.percent), step: message.step, check: message.check ?? null });
+        else if (message.type === 'done') finish(() => db.finish(entry.id, message.report.app.name, summaryOf(judge(message.report, db.hidden(entry.id))), message.report));
+        else if (message.type === 'failed') finish(() => db.fail(entry.id, message.error));
+      });
+      child.on('error', (err) => {
+        if (isOver()) return;
+        console.error('A check could not be started:', err);
+        finish(() => db.fail(entry.id, 'The check could not be started. Please try again.'));
+      });
+      child.on('exit', () => {
+        if (isOver() || goOnWithout('It crashed on this app, so what it looks for was not checked.')) return;
+        finish(() => db.fail(entry.id, 'The check stopped because the app is too large for this server. Try sending a smaller part of it.'));
+      });
+      child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites, skip } }, (err) => err && child.emit('error', err));
+    }
+    launch();
   }
 
   return {

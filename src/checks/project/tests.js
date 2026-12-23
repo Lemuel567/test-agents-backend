@@ -1,14 +1,24 @@
 // Whether the app has tests, and whether they really check something.
 import { closing } from '../text/reading.js';
+import { unreadIn } from '../text/unread.js';
 
 // Only at the start of a line. A test inside a text, such as sample code, does not count.
 const JS_TEST = /^[ \t]*(?:for[ \t]*\([^\n]*\)[ \t]*\{?[ \t]*)?(?:(?:void|await|return)[ \t]+)?(it|test|specify)(\.(?:only|skip|todo|concurrent|each\([^)]*\)))*\s*\(\s*(["'`])/gm;
 const CHECKS = /\b(expect|assert\w*|should|chai|sinon\.assert|t\.(is|true|false|ok|equal|deepEqual|same|throws|pass|snapshot)|toBe|toEqual|toHave|toMatch|cy\.|page\.|browser\.|snapshot|verify|expectTypeOf|supertest|request\([^)]*\)[\s\S]*\.expect|findBy\w*|getBy\w*|waitFor\w*|done|rejects|resolves|fail)\b/;
 const CI = /(^|\/)(\.github\/workflows\/.+\.ya?ml|\.gitlab-ci\.ya?ml|\.circleci\/config\.yml|azure-pipelines\.ya?ml|bitbucket-pipelines\.yml|jenkinsfile|\.travis\.yml|\.drone\.yml|appveyor\.yml|\.woodpecker\.ya?ml|cloudbuild\.ya?ml)$/i;
 
+// Rust keeps small tests in the same file as the code.
+const OWN_WAY = {
+  rust: /#\[(?:\w+::)*test\b[^\]\n]*\]/,
+  scala: /\b(?:Any)?(?:Flat|Word|Free|Fun|Feature|Prop)(?:Spec|Suite)\b|\b(?:PlaySpec|Specification|ZIOSpecDefault|TestSuite)\b|@Test\b|\btest\s*\(\s*"/,
+  swift: /\bXCTestCase\b|@Test\b|\bQuickSpec\b/,
+  c: /\bTEST(?:_[A-Z]+)?\s*\(|\bBOOST_\w*TEST|\bQTEST_|\b(?:ck|cu|g|cr)_assert|\bassert\w*\s*\(/i,
+};
+
 function isRealTest(file) {
-  if (!file.isTest || !file.isCode) return false;
-  return /\b(it|test|describe|suite)(\.\w+)*\s*\(|def test_|@Test\b|\[(Fact|Test|TestMethod|Theory)\]|func Test\w+\(|function test\w+\(|RSpec\.describe|\bit ['"]|unittest|pytest|testWidgets\(|Deno\.test/.test(file.text);
+  if (!(file.isTest || file.lang === 'rust') || !file.isCode) return false;
+  if (OWN_WAY[file.lang]) return OWN_WAY[file.lang].test(file.text);
+  return /\b(it|test|describe|suite)(\.\w+)*\s*\(|\btest ['"]|def test_|@[tT]est\b|#\[Test\b|\[(Fact|Test|TestMethod|TestCase|Theory)\b[\]\(,]|\bTestCase\b|func (?:Test|Example|Benchmark)\w*\(|function test\w+\(|RSpec\.describe|\bit ['"]|unittest|pytest|testWidgets\(|Deno\.test/.test(file.text);
 }
 
 export default {
@@ -23,7 +33,7 @@ export default {
     const tests = project.files.filter(isRealTest);
     const lines = code.reduce((n, f) => n + f.lines.filter((l) => l.trim()).length, 0);
     if (!tests.length) {
-      if (lines > 100) report({ rule: 'no-tests', certainty: 'confirmed' });
+      if (lines > 100 && unreadIn(project).noneShare < 0.1) report({ rule: 'no-tests', certainty: 'confirmed' });
     } else if (code.length >= 12) {
       const tested = tests.reduce((n, f) => n + f.lines.filter((l) => l.trim()).length, 0);
       if (tests.length < code.length * 0.08 && tested < lines * 0.1) report({ rule: 'few-tests', certainty: 'confirmed', note: `${tests.length} test ${tests.length === 1 ? 'file' : 'files'} for ${code.length} code files` });
@@ -38,7 +48,7 @@ export default {
     for (const file of tests) {
       if (/^(javascript|typescript|vue|svelte)$/.test(file.lang)) readJsTests(file, report);
       else if (file.lang === 'python') readPythonTests(file, report);
-      else for (const m of file.text.matchAll(/@(Ignore|Disabled)\b|\bt\.Skip\(|\[Ignore|Skip\s*=\s*"|\bxit\s|\bxdescribe\b/g)) report({ rule: 'skipped-test', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed' });
+      else for (const m of file.text.matchAll(/@(Ignore|Disabled)\b|\bt\.Skip\(|\[Ignore|Skip\s*=\s*"|\bxit\s|\bxdescribe\b|#\[ignore\b|\bXCTSkip\b/g)) report({ rule: 'skipped-test', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed' });
     }
   },
 };

@@ -17,7 +17,7 @@ const LANGUAGES = {
   csharp: 'cs',
   swift: 'swift',
   dart: 'dart',
-  c: 'c h cc cpp cxx hpp',
+  c: 'c h cc cpp cxx hpp ino',
   scala: 'scala',
   css: 'css scss sass less styl',
   sql: 'sql',
@@ -46,13 +46,36 @@ export const CODE_LANGUAGES = new Set([
   'csharp', 'swift', 'dart', 'c', 'scala',
 ]);
 
+// Languages SENTINEL cannot read. Their lines are counted, so that a report can say what was not checked.
+const UNREAD = new Map(Object.entries({
+  Perl: 'pl pm cgi', Elixir: 'ex exs', Erlang: 'erl hrl', Haskell: 'hs lhs', Clojure: 'clj cljs cljc', Lua: 'lua', R: 'r', Julia: 'jl', 'Objective-C': 'mm', 'F#': 'fs fsx',
+  'Visual Basic': 'vb bas frm vbs', Groovy: 'groovy', Pascal: 'pas dpr lpr', COBOL: 'cbl cob cpy', Fortran: 'f f77 f90 f95 f03', Ada: 'adb ads', OCaml: 'ml mli', Nim: 'nim', Zig: 'zig',
+  Crystal: 'cr', CoffeeScript: 'coffee', ColdFusion: 'cfm cfc', 'Classic ASP': 'asp', Solidity: 'sol', Assembly: 'asm s', Elm: 'elm', Haxe: 'hx', Tcl: 'tcl', GDScript: 'gd', Vala: 'vala',
+  Lisp: 'lisp lsp', Scheme: 'scm rkt', ABAP: 'abap', FoxPro: 'prg', 'Jupyter notebooks': 'ipynb',
+}).flatMap(([name, exts]) => exts.split(' ').map((e) => [e, name])));
+
+// The name of a language that is not read, or null.
+export function unreadLanguage(path, text) {
+  const ext = /\.(\w+)$/.exec(path)?.[1].toLowerCase();
+  if (ext === 'm') return /^[ \t]*(#import|@interface|@implementation|@import|@protocol)\b/m.test(text) ? 'Objective-C' : 'MATLAB';
+  if (ext === 'cls' || ext === 'trigger') return /\b(public|private|global)\s+[\w\s]*\bclass\s+\w+|\btrigger\s+\w+\s+on\b/i.test(text) ? 'Apex' : null;
+  if (!ext) return /^#!.*\bperl\b/.test(text) ? 'Perl' : /^#!.*\blua\b/.test(text) ? 'Lua' : null;
+  return UNREAD.get(ext) ?? null;
+}
+
+// Programs without an ending in their name say in their first line what runs them, such as #!/usr/bin/env node.
+export function languageOfFirstLine(text) {
+  const by = /^#![^\n]*?\b(node|bun|deno|tsx|ts-node|python|ruby|php|bash|zsh|sh)(?:[\d.]*)\b/.exec(text)?.[1];
+  return { node: 'javascript', bun: 'javascript', deno: 'typescript', tsx: 'typescript', 'ts-node': 'typescript', python: 'python', ruby: 'ruby', php: 'php', bash: 'shell', zsh: 'shell', sh: 'shell' }[by] ?? 'other';
+}
+
 const IMAGE = /\.(png|jpe?g|gif|webp|avif|bmp|tiff?|ico|svg|heic)$/i;
 const MEDIA = /\.(mp4|webm|mov|avi|mkv|mp3|wav|ogg|flac|m4a)$/i;
 const OTHER_BINARY = /\.(woff2?|ttf|otf|eot|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|war|class|exe|dll|so|dylib|o|a|pyc|pyo|wasm|sqlite3?|db|mdb|psd|ai|sketch|fig|docx?|xlsx?|pptx?|bin|dat|iso|apk|aab|ipa)$/i;
 
 export function languageOf(path) {
   const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-  if (/^(dockerfile|containerfile)(\.|$)|\.dockerfile$/.test(name)) return 'docker';
+  if (/^(dockerfile|containerfile)(\.|$)|\.dockerfile$/.test(name) && !/\.(pm|py|js|ts|go|rb|php|java|rs|md|txt|tmpl|json|ya?ml)$/.test(name)) return 'docker';
   if (/^\.env(\.|$)|\.env$/.test(name)) return 'env';
   if (/^(gemfile|rakefile)$/.test(name)) return 'ruby';
   if (/^(pipfile|procfile|makefile|\.htaccess|\.gitignore|\.dockerignore|\.npmrc|\.babelrc|\.eslintrc|\.prettierrc|go\.mod|go\.sum)$/.test(name)) return 'config';
@@ -92,9 +115,9 @@ export function isSampleData(path) {
 
 export const LOCK_FILES = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|composer\.lock|poetry\.lock|pipfile\.lock|uv\.lock|pdm\.lock|gemfile\.lock|cargo\.lock|go\.sum|packages\.lock\.json|pubspec\.lock|podfile\.lock|gradle\.lockfile|mix\.lock|flake\.lock|deno\.lock)$/i;
 
-const INSTALLED = new Set(['node_modules', 'bower_components', 'jspm_packages', 'site-packages', 'pods', '.gradle', '.m2', '.bundle', '.yarn', '.pnpm-store', 'vendor', 'third_party']);
+const INSTALLED = new Set(['node_modules', 'bower_components', 'jspm_packages', 'site-packages', 'pods', '.gradle', '.m2', '.bundle', '.yarn', '.pnpm-store', 'vendor', 'third_party', 'third-party', 'thirdparty', '3rdparty', 'carthage']);
 const TOOL_FOLDERS = new Set(['.git', '.svn', '.hg', '.idea', '.vs', '__macosx']);
-const OUTPUT = new Set(['.next', '.nuxt', '.output', '.svelte-kit', '.angular', '.turbo', '.cache', '.parcel-cache', '.vercel', '.netlify', '.serverless', '.expo', '.dart_tool', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.nyc_output', 'coverage', 'htmlcov', 'storybook-static', 'deriveddata', '.cxx', '.externalnativebuild', 'xcuserdata']);
+const OUTPUT = new Set(['.next', '.nuxt', '.output', '.svelte-kit', '.angular', '.turbo', '.cache', '.parcel-cache', '.cxx', '.vercel', '.netlify', '.serverless', '.expo', '.dart_tool', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.nyc_output', 'coverage', 'htmlcov', 'storybook-static', 'deriveddata', '.cxx', '.externalnativebuild', 'xcuserdata']);
 // These names are only build output when they sit next to a file that produces them.
 const OUTPUT_NEXT_TO = {
   dist: /^(package\.json|setup\.py|pyproject\.toml|angular\.json)$/,
@@ -127,7 +150,7 @@ export function foldersToSkip(paths) {
     let result = above;
     if (!above && dir) {
       if (TOOL_FOLDERS.has(name)) result = { dir, kind: 'tool' };
-      else if (INSTALLED.has(name) || venvs.has(dir)) result = { dir, kind: 'installed' };
+      else if (INSTALLED.has(name) || /\.(?:xc)?framework$/.test(name) || venvs.has(dir)) result = { dir, kind: 'installed' };
       else if (OUTPUT.has(name)) result = { dir, kind: 'output' };
       else if (OUTPUT_NEXT_TO[name] && (siblings.get(parent) ?? []).some((s) => OUTPUT_NEXT_TO[name].test(s))) result = { dir, kind: 'output' };
     }
@@ -156,7 +179,8 @@ const MADE_BY_TOOL = [
 // Says why a file is not somebody's own work, or null when it is.
 export function notHandWritten(path, text) {
   if (/[.-]min\.(js|css|mjs)$/i.test(path) || /\.(bundle|chunk)\.(js|css)$/i.test(path) || /\.map$/i.test(path)) return 'compressed file';
-  if (!/\.(js|mjs|cjs|css|ts|jsx|tsx|py|php|java|go|cs|rb|kt|dart)$/i.test(path)) return null;
+  if (/(^|\/)(windows|linux)\/(runner|flutter)\/[^/]+\.(cc|cpp|h)$/.test(path)) return 'made by Flutter';
+  if (!/\.(js|mjs|cjs|css|ts|jsx|tsx|py|php|java|go|cs|rb|kt|dart|rs|c|h|cc|cpp|cxx|hpp|swift|scala)$/i.test(path)) return null;
   const head = text.slice(0, 1500);
   if (MADE_BY_TOOL.some((pattern) => pattern.test(head)) && !/create[- ]react[- ]app|bootstrapped/i.test(head)) return 'generated file';
   if (LIBRARY_NAME.test(path) && (text.length > 30000 || /@license|\(c\)|copyright|licensed under|^\s*\/\*!/i.test(head))) return 'copy of a library';

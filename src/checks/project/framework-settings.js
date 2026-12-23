@@ -9,8 +9,21 @@ const FOR_WORK = /[-_.](dev(elopment)?|test(ing)?|local|ci|docker|h2|debug)\b/i;
 
 export const isFrameworkSetting = (f) => !f.isTest && (isSpring(f) || isDotnet(f) || isRails(f) || OPEN_TO_ALL.some(([lang, pattern]) => lang === f.lang && pattern.test(f.text)));
 
+// The part after the colon in ${JWT_SECRET:abc} is used when the setting is missing.
+const NEEDS_VALUE = /SECRET|JWT_?KEY|TOKEN|PASSWORD|PRIVATE|API_?KEY|SIGNING/i;
+const NOT_SECRET = /_?URL$|EXPIR|TTL|ISSUER|AUDIENCE|HEADER|PREFIX|ALGO|ENABLED|VALIDITY/i;
+export function fixedDefault(value, key = '') {
+  const m = /^\$\{([\w.-]+):([^{}]{3,})\}$/.exec(value);
+  const name = `${key}_${m?.[1] ?? ''}`.replace(/[^A-Za-z\d]+/g, '_');
+  return m && NEEDS_VALUE.test(name) && !NOT_SECRET.test(name) ? { name: m[1], value: m[2] } : null;
+}
+
 const OPEN_TO_ALL = [
   ['go', /^[ \t]*(?:import\s+)?_\s+"net\/http\/pprof"/m, 'inside-page-open', 'potential', 'net/http/pprof adds pages that show what the program is doing'],
+  ['go', /\bhttp\.FileServer(?:FS)?\s*\(\s*(?:http\.Dir\s*\(\s*"(?:\.{0,2}\/?)"\s*\)|os\.DirFS\s*\(\s*"(?:\.{0,2}\/?)"\s*\))/, 'whole-folder-served', 'confirmed', 'http.FileServer shows every file in this folder'],
+  ['go', /\bhttp\.FileServer\s*\(\s*http\.Dir\s*\(\s*"[^"]*(?:upload|file|media|storage|data|document)[^"]*"\s*\)/i, 'directory-listing', 'likely', 'http.FileServer lists the names of all files in a folder'],
+  ['template', /<%@\s*(?:Page|Master)\b[^%]{0,600}?\bvalidateRequest\s*=\s*"false"/i, 'input-check-off', 'likely', 'validateRequest="false"'],
+  ['csharp', /\[ValidateInput\(\s*false\s*\)\]/, 'input-check-off', 'likely', '[ValidateInput(false)]'],
   ['csharp', /\.UseDirectoryBrowser\(/, 'directory-listing', 'confirmed', 'UseDirectoryBrowser() shows every file name'],
   ['php', /\bphpinfo\s*\(/, 'inside-page-open', 'likely', 'phpinfo() shows all settings of the server'],
 ];
@@ -49,6 +62,10 @@ function readSpring(file, project, hit) {
   const plain = (key) => key.toLowerCase().replace(/[-_]/g, '');
   const get = (name) => all.find((s) => plain(s.key) === plain(name));
   const hasGuard = project.packageText.includes('spring-boot-starter-security');
+  for (const s of all) {
+    const fixed = fixedDefault(s.value, s.key);
+    if (fixed) hit('default-secret', s.index, 'confirmed', `Used when ${fixed.name} is missing`, [fixed.value]);
+  }
   const pages = get('management.endpoints.web.exposure.include');
   if (pages && /\*|\b(env|heapdump|beans|configprops|threaddump)\b/.test(pages.value)) hit('inside-page-open', pages.index, hasGuard ? 'potential' : 'likely', `/actuator shows ${/\*/.test(pages.value) ? 'everything' : pages.value}: settings, addresses and a copy of the memory`);
   const console = get('spring.h2.console.enabled');

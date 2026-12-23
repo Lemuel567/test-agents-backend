@@ -5,14 +5,16 @@ import { runJob } from './job.js';
 const send = (message) => new Promise((resolve) => process.send(message, resolve));
 
 process.once('message', async ({ job, options }) => {
-  let shown = -1;
+  let shown = null;
+  // As long as these arrive, the check that is running is not stuck.
+  setInterval(() => process.send({ type: 'alive' }, () => {}), 5000).unref();
   try {
     const report = await runJob(job, {
       ...options,
-      onProgress: async (percent, step) => {
-        if (percent === shown) return;
-        shown = percent;
-        await send({ type: 'progress', percent, step });
+      onProgress: async (percent, step, check = null) => {
+        if (shown === `${percent} ${check}`) return;
+        shown = `${percent} ${check}`;
+        await send({ type: 'progress', percent, step, check });
       },
     });
     await send({ type: 'done', report });

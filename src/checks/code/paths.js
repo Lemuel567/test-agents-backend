@@ -28,7 +28,8 @@ export function pathsIn(app, seq, cls = null) {
   return values.length ? [out] : [];
 }
 
-function constantOf(app, name, cls) {
+// The text behind a name that never changes, or null.
+export function constantOf(app, name, cls) {
   app.constants ??= new Map();
   if (!app.constants.size) {
     app.constants.set('', '');

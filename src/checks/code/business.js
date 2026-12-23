@@ -1,10 +1,14 @@
 // The rules of the app itself in Java, Kotlin, C#, Go and Ruby: who sets the price, which amounts are allowed, and what the login page gives away.
 import { FREE_AMOUNT, IN_ONE_STEP, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, REVEALS, STOCK } from '../names.js';
 import { brief } from '../text/reading.js';
+import { constantOf } from './paths.js';
 import { lastName } from './passwords.js';
 import { cleanText, codeOf, holds, statementsOf } from './text.js';
 import { each, isNumberType, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
+
+// What a visitor fills in to log in or to get a new password: LoginRequest, ForgotPasswordDto.
+const LOGIN_FORM = /(?:Log-?[iI]n|Sign[iI]n|Forg[eo]t|Reset)\w*(?:Request|Req|Form|Dto|DTO|Input|Model|Body|Command|Payload|Password)\b/;
 
 // A price that comes from the shop's own list, or that is compared with it.
 const LOOKED_UP = /product|item|plan|catalog|price_?list|package|menu|service|ticket|room|flight|course|book/i;
@@ -71,7 +75,7 @@ export function checkBusiness(app, fn, hit) {
       }
     });
   }
-  if (LOGIN_PART.test(inside) || LOGIN_PART.test(fn.route?.path ?? '')) loggingIn();
+  if (LOGIN_PART.test(inside) || LOGIN_PART.test(fn.route?.path ?? '') || fn.params.some((p) => LOGIN_FORM.test(p.type ?? ''))) loggingIn();
 
   // account.Balance -= amount, account.setBalance(account.getBalance() - amount)
   function money(seq) {
@@ -151,7 +155,13 @@ export function checkBusiness(app, fn, hit) {
         const code = info.text.slice(s.items[0]?.s ?? s.start, s.end);
         if (/^\s*(?:this\.)?_?\w*log(?:ger)?\w*\.|^\s*(?:Console|System\.out|fmt)\./i.test(code)) continue;
         let shown = null;
-        each(valuesOf(s, info), (v) => { if (v.kind === 'text' && !shown) { const value = plainOf(v.word).trim(); if (value.length < 120 && REVEALS.test(value)) shown = { v, value }; } });
+        each(valuesOf(s, info), (v) => {
+          if (shown) return;
+          const last = v.steps?.at(-1)?.name ?? v.name;
+          const known = v.kind === 'text' ? plainOf(v.word) : /^[A-Z][A-Z\d_]+$/.test(last ?? '') ? constantOf(app, last, fn.cls) : null;
+          const value = typeof known === 'string' ? known.trim() : '';
+          if (value.length < 120 && REVEALS.test(value)) shown = { v, value };
+        });
         if (shown) { hit('login-reveals-users', line(shown.v), 'likely', `One of the answers is "${shown.value}"`); break; }
       }
     }

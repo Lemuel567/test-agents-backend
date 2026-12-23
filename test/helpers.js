@@ -9,7 +9,7 @@ export function makeProject(files, { origin = 'zip', assets = [], pkg = { depend
 
 export async function runCheck(check, project, extra = {}) {
   const hits = [];
-  await check.run({ project, report: (h) => hits.push(h), note() {}, progress: async () => {}, fact() {}, ...extra });
+  await check.run({ project, report: (h) => hits.push(h), note() {}, cannot() {}, progress: async () => {}, fact() {}, ...extra });
   return hits;
 }
 

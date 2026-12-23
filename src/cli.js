@@ -53,7 +53,7 @@ async function main() {
   if (process.stderr.isTTY) process.stderr.write('\r\u001b[K');
 
   console.log(`\n${report.app.name}: ${report.verdict.title}${report.verdict.score === null ? '' : ` (${report.verdict.score} out of 100)`}\n${report.verdict.text}\n`);
-  for (const f of report.fields) console.log(`  ${f.name.padEnd(26)} ${f.score === null ? 'not checked' : String(f.score).padStart(3)}${f.status === 'partial' ? '  (partly checked)' : ''}`);
+  for (const f of report.fields) console.log(`  ${f.name.padEnd(26)} ${f.score === null ? (f.status === 'partial' ? 'no score' : 'not checked') : String(f.score).padStart(3)}${f.status === 'partial' && f.score !== null ? '  (partly checked)' : ''}`);
   console.log('');
   for (const f of report.findings) {
     const place = f.places[0];
