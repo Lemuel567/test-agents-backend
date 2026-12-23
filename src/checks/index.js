@@ -10,6 +10,7 @@ import structure from './project/structure.js';
 import api from './project/api.js';
 import graphql from './project/graphql.js';
 import accounts from './project/accounts.js';
+import decisions from './decisions/index.js';
 import ai from './project/ai.js';
 import secrets from './project/secrets.js';
 import containers from './project/containers.js';
@@ -42,6 +43,7 @@ export const CODE_CHECKS = [
   { check: api, step: 'Mapping the server addresses', share: 3 },
   { check: graphql, step: 'Looking at the GraphQL server', share: 1 },
   { check: accounts, step: 'Looking at password reset and sign-in', share: 1 },
+  { check: decisions, step: 'Looking at who decides what', share: 3 },
   { check: ai, step: 'Looking at how the app uses AI', share: 1 },
   { check: secrets, step: 'Looking for passwords and keys', share: 5 },
   { check: privateData, step: 'Looking at what personal data is stored', share: 1 },

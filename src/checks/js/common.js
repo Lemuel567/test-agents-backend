@@ -1,6 +1,6 @@
 // Flaws that matter wherever the code runs: secrets, logins written into code, predictable codes, fixed addresses.
 import { ancestor, calleeName, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
-import { looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { COLUMN_NAME, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { slowPart } from '../slow-pattern.js';
 
 const PASSWORD = /^(user_?|new_?|plain_?|raw_?|stored_?|saved_?|entered_?|input_?|admin_?)?(password|passwd|pwd|pass)$/i;
@@ -15,7 +15,7 @@ export function commonRules({ src, taint, hit, side, file, text }) {
 
   function reportSecret(name, value, node) {
     // A signing key is unsafe in code even when it reads like a placeholder, because it is the one in use.
-    const signing = /^(jwt|cookie|session|token|auth|app|access|refresh)?_?(token)?_?secret(_?key)?$/i.test(name) && value.length > 2 && !/^[A-Z][A-Z0-9_]+$|^\$|\{\{/.test(value) && !file.isExample;
+    const signing = /^(jwt|cookie|session|token|auth|app|access|refresh)?_?(token)?_?secret(_?key)?$/i.test(name) && value.length > 2 && !/^[A-Z][A-Z0-9_]+$|^\$|\{\{/.test(value) && !COLUMN_NAME.test(value) && !file.isExample;
     if (!signing && (!SECRET_FIELD.test(name) || !looksLikeSecret(value, name))) return;
     hit('hardcoded-secret', node, 'likely', `The value of "${name}" is written out`, [value]);
   }

@@ -1,6 +1,6 @@
 // Flaws that are worse together than each of them alone. Attackers look for such chains first.
 const RUNS_CODE = ['command-injection', 'code-from-input', 'template-injection', 'file-include-input', 'unsafe-deserialization', 'ai-can-run-code', 'ai-answer-run'];
-const READS_DATA = ['sql-injection', 'nosql-injection', 'ldap-injection', 'path-traversal', 'xxe', 'whole-folder-served', 'firebase-open-rules', 'database-password-in-url', 'database-copy-included'];
+const READS_DATA = ['sql-injection', 'nosql-injection', 'ldap-injection', 'path-traversal', 'xxe', 'whole-folder-served', 'firebase-open-rules', 'table-open-to-all', 'database-password-in-url', 'database-copy-included'];
 const SCRIPT_GETS_IN = ['xss-from-input', 'html-from-variable'];
 
 // parts: one flaw of every list has to be there. They are shown in this order.
@@ -31,6 +31,16 @@ export const COMBINATIONS = [
     why: 'Someone can try as many passwords as they like. The second flaw makes it easy: short passwords are allowed, or the login tells which accounts exist.',
   },
   {
+    id: 'guessed-codes', parts: [['code-no-limit'], ['short-code']],
+    title: 'A login code can be guessed',
+    why: 'Someone can try as many codes as they like, and there are only a few thousand different ones. A computer is through all of them in minutes.',
+  },
+  {
+    id: 'kept-account', parts: [[...SCRIPT_GETS_IN, 'csrf-off', 'token-in-redirect', 'token-in-browser-storage', 'weak-login-cookie', 'site-weak-cookie'], ['password-change-no-check']],
+    title: 'A borrowed login becomes a stolen account',
+    why: 'The first flaw can let someone use the login of another person. The second one lets them choose a new password without knowing the old one, and then the owner cannot get in anymore.',
+  },
+  {
     id: 'reset-takeover', parts: [['reset-link-host'], ['reset-token-no-end', 'predictable-token']],
     title: 'A reset link can cost someone their account',
     why: 'A reset link can be made to point to another website, which then learns the secret part of it. Because that part stays valid too long or can be guessed, there is enough time to use it.',
@@ -41,7 +51,7 @@ export const COMBINATIONS = [
     why: 'The database can be reached from outside, and its password is missing or can be read in the code. Nothing else stands in between.',
   },
   {
-    id: 'free-orders', parts: [['price-from-browser', 'negative-amount'], ['webhook-not-verified']],
+    id: 'free-orders', parts: [['price-from-browser', 'negative-amount'], ['webhook-not-verified', 'paid-from-browser']],
     title: 'Things can be ordered without paying for them',
     why: 'The app believes the amount that the browser sends, and it believes every message that says an order was paid. Neither is checked.',
   },
@@ -56,9 +66,9 @@ export const COMBINATIONS = [
     why: 'Every kind of file is accepted, and the second flaw makes uploaded files easy to find, to open or even to run on the server.',
   },
   {
-    id: 'lasting-login', parts: [['jwt-no-expiry'], ['token-in-browser-storage', 'phone-token-stored', 'personal-data-in-logs']],
-    title: 'A stolen login keeps working forever',
-    why: 'The login is kept where others may be able to read it, and it never ends. Even a new password does not stop someone who has a copy.',
+    id: 'lasting-login', parts: [['jwt-no-expiry', 'login-lasts-years'], ['token-in-browser-storage', 'phone-token-stored', 'personal-data-in-logs', 'token-in-redirect']],
+    title: 'A stolen login keeps working for years',
+    why: 'The login can be read by others, and it works for years or forever. Even a new password does not stop someone who has a copy.',
   },
   {
     id: 'no-second-lock', parts: [SCRIPT_GETS_IN, ['site-no-csp', 'site-weak-csp']],

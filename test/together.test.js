@@ -39,6 +39,23 @@ shop.endpoints = [
   { method: 'POST', path: '/login', file: 'server.js', line: 1, login: 'public' },
 ];
 
+test('codes, roles and payments join the chains', () => {
+  const ids = (...rules) => report(...rules.map((r) => hit(r))).together.map((c) => c.id);
+  assert.deepEqual(ids('code-no-limit', 'short-code'), ['guessed-codes']);
+  assert.deepEqual(ids('password-change-no-check', 'csrf-off'), ['kept-account']);
+  assert.deepEqual(ids('price-from-browser', 'paid-from-browser'), ['free-orders']);
+  assert.deepEqual(ids('login-lasts-years', 'token-in-redirect'), ['lasting-login']);
+  assert.deepEqual(ids('table-open-to-all', 'plain-text-password'), ['all-passwords']);
+  assert.deepEqual(ids('short-code'), []);
+});
+
+test('an app that sends codes gets a test for wrong codes', () => {
+  const ids = (code) => tryoutsFor(makeProject({ 'server.js': code })).map((t) => t.id);
+  assert.ok(ids('app.post("/verify", (req, res) => check(user.loginOtp, req.body.code));').includes('wrong-codes'));
+  assert.ok(ids('const verificationCode = makeCode();').includes('wrong-codes'));
+  assert.ok(!ids('const statusCode = 200;\nconst zipCode = req.body.zip;').includes('wrong-codes'));
+});
+
 test('the things to try fit the app', () => {
   const found = tryoutsFor(shop);
   const ids = found.map((t) => t.id);

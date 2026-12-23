@@ -122,6 +122,20 @@ test('strange text in any language neither crashes a check nor takes long', asyn
   }
 });
 
+test('the checks on who decides what take no long time for functions made of one repeated piece', async () => {
+  const pieces = ['(', '?', '/* ', '[', ' ', 'role=', 'user.role = role;\n', 'if (user.otp !== otp) x();\n', 'otp = otp ? otp : role;\n', 'try { jwt.verify(a) } catch (e) { x(); }\n', "'use server' /* ", 'return '];
+  const apps = {
+    js: (b) => ({ 'server.js': `const app = require('express')();\nfunction requireAuth(req, res, next) {\n${b}\n}\napp.post('/reset-password', requireAuth, (req, res) => {\nconst { otp, role } = req.body;\n${b}\n});\n` }),
+    java: (b) => ({ 'AuthController.java': `@RestController\npublic class AuthController {\n@PostMapping("/register")\npublic Object register(@RequestBody Form form) {\n${b}\n}\npublic boolean isValidToken(String token) {\n${b}\n}\n}\n` }),
+    cs: (b) => ({ 'AuthController.cs': `public class AuthController : Controller {\n[HttpPost("/register")]\npublic IActionResult Register(Form form) {\n${b}\n}\n}\n` }),
+    rb: (b) => ({ 'app/controllers/users_controller.rb': `class UsersController < ApplicationController\ndef reset_password\n${b}\nend\nend\n` }),
+  };
+  for (const [lang, app] of Object.entries(apps)) for (const piece of pieces) {
+    const { slowest } = await runAll(app(piece.repeat(Math.ceil((piece === '?' ? 24_000 : 8000) / piece.length))), { pkg: null });
+    assert.ok(slowest < 3000, `${lang} ${JSON.stringify(piece)} took ${Math.round(slowest)} ms`);
+  }
+});
+
 test('no pattern looks for the start of a line in a way that skips empty lines', () => {
   const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(`${dir}/${n}`).isDirectory() ? walk(`${dir}/${n}`) : [`${dir}/${n}`]));
   const src = new URL('../src', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');

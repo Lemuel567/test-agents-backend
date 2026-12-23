@@ -29,6 +29,7 @@ export default {
     }
     const app = createPythonApp(project, files);
     project.pythonRoutes = pythonRoutes(app, project);
+    project.pythonFiles = files;
     const trace = traceInput(app);
     for (const info of files.values()) guard.run(info.file.path, () => checkFile(info, trace, project, usesMongo, report));
     guard.tell(note);

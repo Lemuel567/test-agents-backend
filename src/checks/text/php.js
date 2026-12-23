@@ -21,6 +21,7 @@ export default {
     const guard = createGuard();
     const infos = project.files.filter((f) => f.lang === 'php' && !f.isTest).map((f) => guard.run(f.path, () => readPhp(f))).filter(Boolean);
     const app = createPhpApp(infos);
+    project.phpFiles = infos;
     const results = new Map();
     const until = Date.now() + TIME_LIMIT;
     // A file whose functions turn out to receive input is read again, knowing where it came from.

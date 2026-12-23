@@ -132,9 +132,12 @@ function checkFile(file, seen, report) {
   // Secrets and codes in assignments.
   const assign = /\b(\w+)\s*(?::\s*[\w?<>]+\s*)?(?:=|:=|:)\s*@?(["'])([^"'\n]{4,200})\2/g;
   for (const m of code.matchAll(assign)) if (SECRET_FIELD.test(m[1]) && !SECRET_WORD.test(m[3]) && looksLikeSecret(m[3], m[1])) hit('hardcoded-secret', m.index, 'likely', `The value of "${m[1]}" is written out`, [m[3]]);
-  const random = { java: /new\s+Random\(|Math\.random\(/, kotlin: /Random\.next|Math\.random\(/, csharp: /new\s+Random\(/, go: /\brand\.(?:Int|Read|Seed|Intn)/, ruby: /\brand\(|Random\.rand/, c: /\brand\(\)/, dart: /Random\(\)/, swift: /arc4random_uniform/ }[file.lang];
-  if (random && !(file.lang === 'go' && /"crypto\/rand"/.test(code)) && !(file.lang === 'swift')) {
-    for (const m of code.matchAll(/\b(\w*(?:[tT]oken|[oO]tp|OTP|[sS]ecret|[pP]assword|[rR]esetCode|[vV]erificationCode|[sS]essionId))\b[^=\n]{0,20}=\s*([^;\n]+)/g)) if (random.test(m[2])) hit('predictable-token', m.index, 'likely', `"${m[1]}" comes from an ordinary random generator`);
+  const random = { java: /new\s+Random\(|Math\.random\(/, kotlin: /\bRandom\.next|Math\.random\(/, csharp: /new\s+Random\(|\bRandom\.Shared\b/, go: /\brand\.(?:Int|Read|Seed|Intn)/, ruby: /(?<!SecureRandom\.)\brand\(|\bRandom\.rand/, c: /\brand\(\)/, dart: /\bRandom\(\)/ }[file.lang];
+  if (random && !(file.lang === 'go' && /"crypto\/rand"/.test(code))) {
+    // Random random = new Random();  …  int otp = random.nextInt(900000)
+    const made = /^(?:java|kotlin|csharp|dart)$/.test(file.lang) ? [...code.matchAll(/(?<![\w.])(\w+)\s*(?::\s*Random\s*)?=\s*(?:new\s+)?Random\(\s*\)/g)].map((m) => m[1]) : [];
+    const isRandom = (value) => random.test(value) || made.some((name) => new RegExp(`(?<![\\w.])${name}\\.[nN]ext`).test(value));
+    for (const m of code.matchAll(/\b(\w*(?:[tT]oken|[oO]tp|OTP|[sS]ecret|[pP]assword|[rR]esetCode|[vV]erificationCode|[sS]essionId))\b[^=\n]{0,20}=\s*([^;\n]+)/g)) if (isRandom(m[2])) hit('predictable-token', m.index, 'likely', `"${m[1]}" comes from an ordinary random generator`);
   }
   for (const m of code.matchAll(/^[ \t]*(?:TODO|unimplemented!|throw new NotImplementedException|throw UnimplementedError)\(/gm)) hit('todo-notes', m.index, 'confirmed', 'Not written yet');
 }

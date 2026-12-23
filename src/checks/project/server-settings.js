@@ -1,8 +1,9 @@
-// Settings of web servers (nginx, Apache), clusters (Kubernetes) and cloud accounts (Terraform, CloudFormation), and old encryption in any code.
+// Settings of web servers (nginx, Apache), clusters (Kubernetes) and cloud accounts (Terraform, CloudFormation), and weak settings in any program.
 import { looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { closing } from '../text/reading.js';
 import { DATABASE_PORTS } from './containers.js';
 import { isFrameworkSetting, readFramework } from './framework-settings.js';
+import { weakSettingsIn } from './weak-settings.js';
 
 const blank = (m) => m.replace(/[^\n]/g, ' ');
 const DOORS = { 22: 'SSH, the remote control of the server,', 3389: 'Remote Desktop', 2375: 'Docker', ...DATABASE_PORTS };
@@ -14,25 +15,12 @@ const isCluster = (f) => f.lang === 'yaml' && /^apiVersion:/m.test(f.text) && /^
 const isCloudYaml = (f) => /^(yaml|json)$/.test(f.lang) && /AWSTemplateFormatVersion|\bAWS::\w+::\w+|^provider:\s*\n\s+name:\s*aws/m.test(f.text);
 const isCloud = (f) => f.lang === 'terraform' || isCloudYaml(f);
 
-// Protocols that no longer keep data safe, in the settings of programs themselves.
-const OLD_TLS = [
-  [/^(javascript|typescript)$/, /\bminVersion\s*:\s*['"]TLSv1(?:\.1)?['"]|\bsecureProtocol\s*:\s*['"](?:SSLv\w+?|TLSv1(?:_1)?)_(?:client_|server_)?method['"]/g],
-  [/^python$/, /\bssl\.PROTOCOL_(?:SSLv2|SSLv3|TLSv1(?:_1)?)\b|\bminimum_version\s*=\s*(?:ssl\.)?TLSVersion\.(?:SSLv3|TLSv1(?:_1)?)\b/g],
-  [/^go$/, /\bMinVersion\s*:\s*tls\.Version(?:SSL30|TLS10|TLS11)\b/g],
-  [/^csharp$/, /\bSecurityProtocolType\.(?:Ssl3|Tls|Tls11)\b|\bSslProtocols\.(?:Ssl2|Ssl3|Tls|Tls11)\b/g],
-  [/^(java|kotlin|scala)$/, /\bSSLContext\.getInstance\(\s*"(?:SSLv[23]|TLSv1(?:\.1)?)"/g],
-  [/^php$/, /\bCURL_SSLVERSION_(?:SSLv2|SSLv3|TLSv1_0|TLSv1_1)\b/g],
-  [/^ruby$/, /\bssl_version\s*=\s*:(?:SSLv\w+|TLSv1(?:_1)?)\b|\bmin_version\s*=\s*(?:OpenSSL::SSL::)?(?:SSL3|TLS1(?:_1)?)_VERSION\b/g],
-];
-
-const oldTlsIn = (f) => OLD_TLS.filter(([lang]) => lang.test(f.lang)).flatMap(([, pattern]) => [...f.text.matchAll(pattern)]);
-
 export default {
   id: 'server-settings',
   surface: 'Server and cloud settings',
   fields: ['security', 'reliability'],
   notApplicable: 'The app has no settings files for a web server, a framework, a cluster or a cloud account.',
-  applies: (project) => project.files.some((f) => !f.isTest && (isNginx(f) || isApache(f) || isCluster(f) || isCloud(f) || oldTlsIn(f).length || isFrameworkSetting(f))),
+  applies: (project) => project.files.some((f) => !f.isTest && (isNginx(f) || isApache(f) || isCluster(f) || isCloud(f) || weakSettingsIn(f).length || isFrameworkSetting(f))),
 
   async run({ project, report }) {
     for (const file of project.files) {
@@ -44,7 +32,7 @@ export default {
       if (file.lang === 'terraform') readTerraform(file, hit);
       else if (isCloudYaml(file)) readCloudYaml(file, hit);
       if (isFrameworkSetting(file)) readFramework(file, project, hit);
-      for (const m of oldTlsIn(file)) hit('old-tls', m.index, 'confirmed', m[0].replace(/\s+/g, ' '));
+      for (const w of weakSettingsIn(file)) hit(w.rule, w.index, 'confirmed', w.note);
     }
   },
 };

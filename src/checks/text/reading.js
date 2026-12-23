@@ -16,6 +16,7 @@ function blankComments(text, blank) {
   const single = { '"': 0, "'": 0, '`': 0 }; // Up to there, this sign has no partner.
   let from = 0;
   let i = 0;
+  let lastEnd = -2; // Where the last */ of the file is
   while (i < text.length) {
     const c = text[i];
     if (c === '"' || c === "'" || c === '`') {
@@ -24,7 +25,8 @@ function blankComments(text, blank) {
       i = end > 0 ? end : i + 1;
     } else if (c === '/') {
       const next = text[i + 1];
-      const close = next === '/' ? text.indexOf('\n', i) : next === '*' ? text.indexOf('*/', i + 2) : -1;
+      if (next === '*' && lastEnd === -2) lastEnd = text.lastIndexOf('*/');
+      const close = next === '/' ? text.indexOf('\n', i) : next === '*' && i + 2 <= lastEnd ? text.indexOf('*/', i + 2) : -1;
       if (close >= 0 || next === '/') {
         const end = close < 0 ? text.length : next === '/' ? close : close + 2;
         out.push(text.slice(from, i), blank(text.slice(i, end)));

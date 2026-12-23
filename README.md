@@ -115,7 +115,7 @@ It can be printed, saved as a PDF or downloaded as text.
 
 No tool finds every flaw. A good score means that nothing was found in what could be checked.
 
-- It cannot know your business rules, such as who is allowed to see what. It does point out addresses without a login check, records without an owner check and prices that come from the browser. The rest is in the list of things to try yourself.
+- It cannot know your business rules, such as who is allowed to see what. It does point out addresses without a login check, records without an owner check, and prices, payments and roles that the browser decides about. The rest is in the list of things to try yourself.
 - It reads the current files, not the history of the project.
 - It does not know every language. Look at "What was checked" in the report to see what it left out.
 - It does not try out attacks, it does not start phone apps, and it does not test how an app copes with many visitors.

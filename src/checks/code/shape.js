@@ -38,10 +38,13 @@ function pathsIn(s, lang) {
   const isErrorCheck = lang === 'go' && items[0]?.v === 'if' && items.some((w, i) => /^\w*[eE]rr$/.test(w.v) && items[i + 1]?.v === '!=' && items[i + 2]?.v === 'nil');
   if (isErrorCheck) n--;
   const words = PATHS[lang] ?? PATHS.other;
-  const count = (list) => list.forEach((w, i) => {
-    if (w.t === 'group') count(w.items);
-    else if (w.t === 'id' ? words.test(w.v) && list[i - 1]?.v !== '.' : w.t === 'op' && (/^(&&|\|\|)$/.test(w.v) || (w.v === '?' && lang !== 'kotlin' && list.slice(i + 2).some((x) => x.v === ':' && x.t === 'op')))) n++;
-  });
+  const count = (list) => {
+    const lastColon = lang === 'kotlin' ? -1 : list.findLastIndex((x) => x.v === ':' && x.t === 'op'); // a ? b : c
+    list.forEach((w, i) => {
+      if (w.t === 'group') count(w.items);
+      else if (w.t === 'id' ? words.test(w.v) && list[i - 1]?.v !== '.' : w.t === 'op' && (/^(&&|\|\|)$/.test(w.v) || (w.v === '?' && i + 2 <= lastColon))) n++;
+    });
+  };
   count(items);
   if (lang === 'kotlin' && items.some((w) => w.v === '->' && w.t === 'op') && s.inside?.owner.items.some((w) => w.v === 'when')) n++;
   return Math.max(0, n);

@@ -3,6 +3,9 @@ export const SECRET_FIELD = /(^|[_.-]|[a-z])(password|passwd|pwd|secret|secret_?
 
 const PLACEHOLDER = /^(your|my|the|some|enter|insert|replace|change|add|put|paste|example|sample|dummy|fake|test(ing)?|todo|tbd|none|null|undefined|true|false|xxx|abc|foo|bar|n\/a|secret|password|token|string|key|value|default|placeholder|redacted|hidden)([\W_].*|here|key|secret|token|password|\d*)?$|x{4,}|\*{3,}|\.{3}|…|<[^>]*>|\$\{|\{\{|%\(|^\$|change[_-]?(me|this)|your[_-]|_here$|-here$|goes[_-]?here|example\.|placeholder/i;
 
+// Such as password_digest
+export const COLUMN_NAME = /^[a-z]+(_[a-z]+)*_(hash|digest|salt|field|name|id|column|confirmation|hint)$/i;
+
 export function looksLikeSecret(value, name = '') {
   const v = String(value).trim();
   if (v.length < 6 || v.length > 500 || /\s/.test(v)) return false;
@@ -10,7 +13,7 @@ export function looksLikeSecret(value, name = '') {
   if (/^(https?:|\/|\.\/|#|\.|--|data:|@|env\(|var\.|local\.)/.test(v)) return false; // Addresses, paths and selectors.
   if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(v)) return false; // Name of a setting.
   if (/^[a-z]+([A-Z][a-z]+)+$/.test(v) && !/\d/.test(v)) return false; // Name of a variable.
-  if (/^[a-z]+(_[a-z]+)*_(hash|digest|salt|field|name|id|column|confirmation|hint)$/i.test(v)) return false; // Name of a column, such as password_digest.
+  if (COLUMN_NAME.test(v)) return false;
   if (/^[a-z]+([-_.:][a-z]+)+$/i.test(v) && !/\d/.test(v) && !/secret|key|pass/i.test(v)) return false; // Name of a file, event or class.
   if (/^(password|passwd|pwd|pass)$/i.test(name.replace(/^.*[_.-]/, ''))) return !/^(text|string|current-password|new-password|required|invalid|hashed?|strong|weak)$/i.test(v);
   if (/^[a-z]+[-_:.]?\d{1,4}$/i.test(v)) return false; // Such as "user:2" or "step3".

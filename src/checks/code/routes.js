@@ -14,7 +14,7 @@ export function routesOf(app, project) {
     if (fn) fn.route ??= { answersText, isBlock };
     const handler = fn ? describe(app, fn, before) : { known: false };
     const byGuard = (route.guards ?? []).some((g) => /#\w+|owner/i.test(g)); // @PreAuthorize("@orders.isOwner(#id)")
-    out.push({ guards: [], central: false, reached: true, crash: false, isFollowed: true, ...route, path: joined(route.path), handler: byGuard ? { ...handler, owner: true, self: true } : handler });
+    out.push({ guards: [], central: false, reached: true, crash: false, isFollowed: true, ...route, of: fn, path: joined(route.path), handler: byGuard ? { ...handler, owner: true, self: true } : handler });
   };
   const langs = new Set(app.infos.map((i) => i.lang));
   if (langs.has('java') || langs.has('kotlin')) javaRoutes(app, project, add);

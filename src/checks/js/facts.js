@@ -34,6 +34,7 @@ export function describe(src, fn) {
   }
   return {
     line: fn.loc.start.line,
+    at: start,
     async: Boolean(fn.async),
     uncaught,
     auth: LOGIN_CHECK.test(code),
@@ -222,7 +223,19 @@ export function factRules({ src, taint, facts, file }) {
     } else facts.exports[name] ??= {};
   }
 
+  // Every function of a file, for checks that only read its text.
+  function keepFunction(fn) {
+    if (!/^(javascript|typescript)$/.test(file.lang)) return;
+    let named = fn;
+    for (let p = fn.parent; p?.type === 'CallExpression' && p.callee !== named; p = p.parent) named = p; // exports.login = catchAsync(async (req, res) => …)
+    const cls = fn.parent?.type === 'MethodDefinition' || fn.parent?.type === 'PropertyDefinition' ? fn.parent.parent.parent : null;
+    facts.functions.push({ name: functionName(fn) ?? functionName({ parent: named.parent }) ?? '', owner: cls?.id?.name ?? '', from: fn.range[0], to: fn.range[1], line: fn.loc.start.line, params: fn.params.map((p) => src.getText(p).slice(0, 200)) });
+  }
+
   return {
+    'FunctionDeclaration': keepFunction,
+    'FunctionExpression': keepFunction,
+    'ArrowFunctionExpression': keepFunction,
     'ImportDeclaration'(node) {
       importing(node.source.value, node, node.importKind === 'type' ? ['type'] : []);
     },
@@ -315,8 +328,10 @@ export function factRules({ src, taint, facts, file }) {
       if (!isController) return;
       const verb = (node.decorators ?? []).find((d) => /^(Get|Post|Put|Patch|Delete|All)$/.test(calleeName(d.expression) ?? ''));
       if (!verb) return;
-      const guards = [...(owner.decorators ?? []), ...(node.decorators ?? [])].filter((d) => /UseGuards|Auth|Roles/i.test(src.getText(d))).map((d) => src.getText(d).slice(0, 60));
-      const open = (node.decorators ?? []).some((d) => /Public|SkipAuth/i.test(src.getText(d)));
+      // By the name of the note, not by what is in it: @Controller('auth') is an address, and @ApiBearerAuth() is only for the docs.
+      const noteOf = (d) => calleeName(d.expression) ?? pathOf(d.expression)?.at(-1) ?? '';
+      const guards = [...(owner.decorators ?? []), ...(node.decorators ?? [])].filter((d) => /^UseGuards$|Auth|Role|Permission|Guard|Protected|Polic(?:y|ies)|Acl/i.test(noteOf(d)) && !/^Api|Public|Skip|Allow/i.test(noteOf(d))).map((d) => src.getText(d).slice(0, 60));
+      const open = (node.decorators ?? []).some((d) => /Public|Skip\w*Auth|AllowAnonymous|NoAuth/i.test(noteOf(d)));
       facts.routes.push({
         method: calleeName(verb.expression).toUpperCase(),
         path: `/${[staticString(isController.expression.arguments[0]), staticString(verb.expression.arguments[0])].filter(Boolean).join('/')}`,

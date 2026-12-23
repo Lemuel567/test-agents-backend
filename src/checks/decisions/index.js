@@ -1,0 +1,49 @@
+// Who decides what: roles, payments, secret codes and safety checks, in every language. A professional finds these by reading how an app is meant to work.
+import { createGuard } from '../guard.js';
+import { checkAnswers } from './answers.js';
+import { checkCodeLimit, checkCodes } from './codes.js';
+import { checkDoors } from './doors.js';
+import { checkFailing } from './failing.js';
+import { functionsIn } from './functions.js';
+import { checkPaid, checkUsedOnce } from './payments.js';
+import { checkIdentity, checkPasswordChange, checkRoles } from './powers.js';
+import { checkSettings } from './settings.js';
+import { checkComparisons } from './signatures.js';
+
+const CODE = /^(?:javascript|typescript|python|php|java|kotlin|csharp|go|ruby|sql)$/;
+// Each address looks by itself whether someone is logged in: if (!req.user) …
+const ASKS = /!\s*(?:req|request|ctx|c|res)\.(?:user|auth|currentUser|state\.user|locals\.user|session\.user\w*|session\?\.user)\b/;
+
+export default {
+  id: 'decisions',
+  surface: 'Who decides: roles, payments, secret codes and safety checks',
+  fields: ['security'],
+  notApplicable: 'No code that runs on a server was found.',
+  applies: (project) => project.files.some((f) => CODE.test(f.lang) && !f.isTest),
+
+  async run({ project, report, note, progress }) {
+    const guard = createGuard();
+    const fns = functionsIn(project);
+    const handlersAsk = fns.some((fn) => fn.routes.length && ASKS.test(fn.text));
+    const context = { project, report, handlersAsk };
+    let n = 0;
+    for (const fn of fns) {
+      guard.run(fn.file.path, () => {
+        checkCodes(fn, context);
+        checkFailing(fn, context);
+        checkRoles(fn, context);
+        checkIdentity(fn, context);
+        checkPasswordChange(fn, context);
+        checkPaid(fn, context);
+        checkUsedOnce(fn, context);
+        checkComparisons(fn, context);
+        checkAnswers(fn, context);
+      });
+      if (++n % 200 === 0) await progress(n / fns.length);
+    }
+    checkCodeLimit(fns, context);
+    checkDoors(fns, context);
+    checkSettings(context);
+    guard.tell(note);
+  },
+};

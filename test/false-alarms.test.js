@@ -4,9 +4,11 @@ import { test } from 'node:test';
 import js from '../src/checks/js/index.js';
 import api from '../src/checks/project/api.js';
 import docs from '../src/checks/project/docs.js';
+import server from '../src/checks/project/server-settings.js';
 import structure from '../src/checks/project/structure.js';
 import tables from '../src/checks/project/tables.js';
 import tests from '../src/checks/project/tests.js';
+import others from '../src/checks/text/others.js';
 import python from '../src/checks/text/python.js';
 import { isSampleData } from '../src/engine/files.js';
 import { tidy } from '../src/engine/scan.js';
@@ -127,4 +129,45 @@ test('dropSchema inside a sentence empties nothing', async () => {
   assert.equal(await empties("export const help = 'dropSchema: true throws all tables away';\n"), false);
   assert.equal(await empties('export const db = new DataSource({ dropSchema: true });\n'), true);
   assert.equal(await empties('export const db = { "dropSchema": true };\n'), true);
+});
+
+test('random numbers made for secrets are no predictable ones, whatever the variable is called', async () => {
+  const java = (made, extra) => `package shop;\nimport java.util.Random;\nimport java.security.SecureRandom;\npublic class Codes {\n  ${extra}\n  public String make() {\n    ${made}\n    int otp = 100000 + random.nextInt(900000);\n    return String.valueOf(otp);\n  }\n}\n`;
+  const cs = (made) => `public class Codes {\n  public int Make() {\n    var otp = ${made}(100000, 999999);\n    return otp;\n  }\n}\n`;
+  const kotlin = (made, by) => `package shop\nimport java.security.SecureRandom\nimport kotlin.random.Random\nclass Codes {\n  private val secureRandom = SecureRandom()\n  fun make(): Int {\n    val otp = ${made}${by}\n    return otp\n  }\n}\n`;
+  const ruby = (made) => `class Codes\n  def make\n    otp = ${made}\n    otp\n  end\nend\n`;
+  const dart = (made) => `import 'dart:math';\nclass Codes {\n  String make() {\n    final random = ${made};\n    final otp = 100000 + random.nextInt(900000);\n    return otp.toString();\n  }\n}\n`;
+  const found = async (path, text) => rulesOf(await runCheck(others, makeProject({ [path]: text }, { pkg: null }))).includes('predictable-token');
+  for (const [path, flawed, right] of [
+    ['Codes.java', java('Random random = new Random();', ''), java('', 'private static final SecureRandom random = new SecureRandom();')],
+    ['Codes.cs', cs('Random.Shared.Next'), cs('RandomNumberGenerator.GetInt32')],
+    ['Codes.kt', kotlin('Random.nextInt', '(100000, 999999)'), kotlin('100000 + secureRandom.nextInt', '(900000)')],
+    ['codes.rb', ruby('rand(100_000..999_999)'), ruby('SecureRandom.random_number(900_000) + 100_000')],
+    ['lib/codes.dart', dart('Random()'), dart('Random.secure()')],
+  ]) {
+    assert.equal(await found(path, flawed), true, `missed in ${path}`);
+    assert.equal(await found(path, right), false, `false alarm in ${path}`);
+  }
+});
+
+test('the name of a column is no secret, and a setting inside a search pattern is not switched on', async () => {
+  const secrets = async (value) => rulesOf(await run({ 'a.js': `module.exports = { name: 'user', secret: '${value}' };\n` })).filter((r) => r === 'hardcoded-secret').length;
+  assert.equal(await secrets('password_digest'), 0);
+  assert.equal(await secrets('mysecret'), 1);
+  const loose = async (text) => rulesOf(await runCheck(server, makeProject({ 'a.js': text }))).includes('loose-http-reading');
+  assert.equal(await loose("export const NAMES = [[/x/, 'insecureHTTPParser: true']];\n"), false);
+  assert.equal(await loose("require('http').createServer({ insecureHTTPParser: true }, app).listen(3000);\n"), true);
+});
+
+test("@Controller('auth') and @ApiBearerAuth() ask nobody for a login", async () => {
+  const login = async (notes) => {
+    const project = makeProject({ 'src/orders.controller.ts': `import { Controller, Delete, Param, UseGuards } from '@nestjs/common';\nimport { ApiBearerAuth } from '@nestjs/swagger';\nimport { AuthGuard } from './auth.guard';\n@Controller('auth')\n${notes}\nexport class OrdersController {\n  constructor(private readonly orders: OrdersService) {}\n  @Delete('orders/:id')\n  remove(@Param('id') id: string) { return this.orders.remove(id); }\n}\n` }, { pkg: { dependencies: { '@nestjs/common': '^11.0.0' } } });
+    await runCheck(js, project);
+    await runCheck(api, project);
+    return project.endpoints.map((e) => e.login);
+  };
+  const without = await login('@ApiBearerAuth()');
+  assert.equal(without.length, 1);
+  assert.notEqual(without[0], 'yes');
+  assert.deepEqual(await login('@UseGuards(AuthGuard)'), ['yes']);
 });

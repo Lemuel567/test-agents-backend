@@ -7,7 +7,7 @@ export const OPEN_TO_READ = /(^|[/_-])(health\w*|ping|status|ready|live|metrics|
 // The page of a person, found by the name that everyone knows them by: /profiles/{username}
 export const PUBLIC_PERSON = /(^|\/)(profiles?|users?|people|members?|authors?|u)\/[^\w/]*(\w+:)?(user_?name|handle|nick_?name|login|slug)\b/i;
 export const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
-const SIGN_UP_NAME = /(^|[/_-])(register|registration|sign-?up)([/_-]|$)/i;
+export const SIGN_UP_NAME = /(^|[/_-])(register|registration|sign-?up)([/_-]|$)/i;
 const LOGIN_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|auth|authenticate|token|session)s?\/?$/i;
 
 // "/mobileRegister" → "/mobile-Register"
@@ -31,7 +31,7 @@ export function checkLogins(project, routes, report) {
   checkOtherForms(project, routes, report);
 }
 
-function isLimited(project) {
+export function isLimited(project) {
   const lists = project.packages.map((p) => Object.keys(project.dependenciesOf(p)).join(' ')).join(' ');
   return [project.codeText, project.packageText, lists].some((text) => LIMITER.test(text) || LOCKOUT.test(text));
 }

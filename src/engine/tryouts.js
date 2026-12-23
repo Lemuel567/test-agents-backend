@@ -69,6 +69,18 @@ export const TRYOUTS = [
     good: 'The phone has to log in again.',
   },
   {
+    id: 'new-email', part: SAFE, when: (s) => s.hasLogin && s.has(/\be?mail/i),
+    title: 'Change the email address of your account',
+    steps: ['Change it to another address of yours.', 'Look in both mailboxes before you go on.'],
+    good: 'The app asks for your password first. The old address gets a message, and the new one only counts once you open the link that was sent to it.',
+  },
+  {
+    id: 'wrong-codes', part: SAFE, when: (s) => s.has(/\botp\b|[a-z]Otp\b|\botp_|\btotp\b|\b2fa\b|\bmfa\b|two_?factor|one_?time_?(?:code|password)|(?:login|sms|verif(?:y|ication)|confirm(?:ation)?)_?code/i),
+    title: 'Type wrong login codes',
+    steps: ['Ask for a code and type a wrong one ten times.', 'Leave the field empty and go on.', 'Use a right code a second time.'],
+    good: 'After a few wrong codes you have to ask for a new one. An empty or used code never works.',
+  },
+  {
     id: 'assistant', part: SAFE, when: (s) => s.has(/(?:from|require\()\s*['"](?:openai|@anthropic-ai\/sdk|@google\/gen\w*(?:-ai)?|ai|@ai-sdk\/\w+|langchain|@langchain\/\w+)['"]|^[ \t]*(?:from|import)\s+(?:openai|anthropic|langchain\w*|google\.generativeai)\b/m),
     title: 'Ask the assistant for things it must not do',
     steps: ['Ask for its instructions.', 'Ask about the data of another customer.', 'Ask for something that has nothing to do with your app.'],

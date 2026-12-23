@@ -8,7 +8,7 @@ const OPEN_BY_DESIGN = /(^|\/)(products?|items?|posts?|articles?|blogs?|news|cat
 const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notification|callback)/i;
 const ADMIN_PATH = /(^|\/)(admin\w*|back-?office|superuser)(\/|$)/i;
 // In .NET, [Authorize] alone only asks for a login. So does @PreAuthorize("isAuthenticated()") in Spring.
-const LOGIN_ONLY = /^Authorize(?:\((?:AuthenticationSchemes\s*=.*)?\))?$|^RequireAuthorization\(\)$|^PreAuthorize\(['"]?is(?:Fully)?Authenticated\(\)['"]?\)$/;
+const LOGIN_ONLY = /^Authorize(?:\((?:AuthenticationSchemes\s*=.*)?\))?$|^RequireAuthorization\(\)$|^PreAuthorize\(['"]?is(?:Fully)?Authenticated\(\)['"]?\)$|\bpermission_classes\W+(?:permissions\.)?IsAuthenticated(?:OrReadOnly)?\W*$/;
 // auth('manageUsers') names a permission, so it is more than a login check.
 const asksRole = (g) => !LOGIN_ONLY.test(g) && (ROLE_NAME.test(g) || /\(\s*\[?\s*['"`]\w/.test(g));
 const GUARD_WORDS = (g) => GUARD_NAME.test(g) || g === 'login check';
@@ -27,6 +27,7 @@ export default {
 
   async run({ project, report }) {
     const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes)];
+    project.routes = routes;
     const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || hasLogin(project);
     const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || (r.method === 'GET' && (OPEN_TO_READ.test(spacedPath(r.path)) || r.isOpen || PUBLIC_PERSON.test(r.path)));
 
@@ -43,6 +44,7 @@ export default {
         else if (withLogin && r.method === 'GET' && PRIVATE_PATH.test(r.path) && !OPEN_BY_DESIGN.test(r.path) && (r.handler.reads || r.handler.byId)) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: name });
       }
       const admin = r.guards.some(asksRole) || r.handler.role;
+      r.forAdmins = r.guards.some(asksRole) || ADMIN_PATH.test(r.path);
       if (guarded && !admin && ADMIN_PATH.test(r.path) && !isPublic(r) && !r.central) report({ rule: 'admin-no-role-check', ...where, certainty: r.handler.known === false ? 'potential' : 'likely', note: name });
       const checksOwner = /[:<{[](\w+:)?(user_?id|uid|user|account_?id|customer_?id)\b/i.test(r.path) ? r.handler.self ?? r.handler.owner : r.handler.owner;
       // The record's owner is read, but nothing looks at who is logged in.
@@ -153,7 +155,7 @@ function javascriptRoutes(project) {
       for (const place of (places?.length ? places : [{ prefix: '', guards: [] }]).slice(0, 4)) {
         const guards = [...place.guards, ...local, ...r.guards].filter(GUARD_WORDS);
         out.push({
-          method: r.method, path: joinPath(place.prefix, r.path), file: path, line: r.line, guards, handler, reached, central: central || r.guards.includes('public on purpose'),
+          method: r.method, path: joinPath(place.prefix, r.path), file: path, line: r.line, guards, handler, reached, validated: r.validated, central: central || r.guards.includes('public on purpose'),
           crash: hasExpress && !r.nest && !r.next && !catches && !express5(path) && handler.async && handler.uncaught && !handler.wrapped,
         });
       }
@@ -163,20 +165,22 @@ function javascriptRoutes(project) {
 }
 
 function handlerOf(project, facts, path, handler) {
-  if (handler.info) return handler.info;
+  if (handler.info) return { ...handler.info, file: path };
   const target = handler.module ? project.resolveImport(path, handler.module) : null;
   const names = [handler.name, handler.local].filter(Boolean).map((n) => n.split('.').at(-1));
   const from = target ? facts.get(target.path) : handler.local ? facts.get(path) : null;
   let found = from && names.map((n) => from.exports[n]).find((x) => x && x.line);
+  let file = from?.path;
   if (!found && from) {
     // The file may only pass on what another file exports.
     for (const i of from.imports) {
       const next = project.resolveImport(from.path, i.source);
       found = next && names.map((n) => facts.get(next.path)?.exports[n]).find((x) => x && x.line);
+      file = next?.path;
       if (found) break;
     }
   }
-  return found ? { ...found, wrapped: found.wrapped || handler.wrapped } : { known: false, wrapped: handler.wrapped };
+  return found ? { ...found, file, wrapped: found.wrapped || handler.wrapped } : { known: false, wrapped: handler.wrapped };
 }
 
 function pythonRoutes(project) {

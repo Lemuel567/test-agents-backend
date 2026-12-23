@@ -100,7 +100,7 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart }) {
   }];
 }
 
-const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], calls: [], passedOn: [] });
+const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], calls: [], passedOn: [], functions: [] });
 
 const configs = new Map();
 function config(options) {
