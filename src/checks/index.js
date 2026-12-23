@@ -13,6 +13,7 @@ import ai from './project/ai.js';
 import secrets from './project/secrets.js';
 import containers from './project/containers.js';
 import serverSettings from './project/server-settings.js';
+import tables from './project/tables.js';
 import upkeep from './project/upkeep.js';
 import tests from './project/tests.js';
 import docs from './project/docs.js';
@@ -44,6 +45,7 @@ export const CODE_CHECKS = [
   { check: privateData, step: 'Looking at what personal data is stored', share: 1 },
   { check: containers, step: 'Reading the Docker and automation files', share: 1 },
   { check: serverSettings, step: 'Reading the server and cloud settings', share: 1 },
+  { check: tables, step: 'Reading the database tables', share: 1 },
   { check: pages, step: 'Checking the pages and styles', share: 6 },
   { check: upkeep, step: 'Looking for copies and leftovers', share: 4 },
   { check: tests, step: 'Looking at the tests', share: 2 },

@@ -128,7 +128,7 @@ export function createApp(infos, project) {
 // Goes through the statements of a function in order. `visit` sees each one, together with what is known at that point.
 export function follow(app, fn, visit, start = null) {
   const { info } = fn;
-  const { lang, statements } = info;
+  const { lang } = info;
   const inputs = new Map(start ?? [...entriesOf(app, fn), ...app.given(fn)]);
   const types = new Map(fn.params.map((p) => [p.name, p.type]));
   const text = codeOf(fn);
@@ -295,8 +295,7 @@ export function follow(app, fn, visit, start = null) {
 
   const env = { app, fn, info, lang, text, inputs, types, typeOf, inputsIn, inputsOf, checked, answerIn, find: (v, n) => app.find(v, n, fn, typeOf), argumentFor, name: (input) => named(input, info.file.path) };
 
-  const range = fn.list ?? (fn.from === fn.to ? [fn.head] : statements.slice(fn.from, fn.to));
-  for (const s of range) {
+  for (const s of statementsOf(fn)) {
     if (!s) continue;
     visit(s, env);
     learn(s);
@@ -427,6 +426,9 @@ function lastEnd(info, step) {
 }
 
 // The code of a function as text, without comments.
+// The statements of a function, those in its inner blocks included.
+export const statementsOf = (fn) => fn.list ?? (fn.from === fn.to ? [fn.head] : fn.info.statements.slice(fn.from, fn.to));
+
 export function codeOf(fn) {
   if (fn.code !== undefined) return fn.code;
   const { info } = fn;

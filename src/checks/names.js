@@ -1,0 +1,20 @@
+// Names in code that say what a value is about, the same in every language.
+export const PAYMENT = /stripe|paymentIntents?|checkout|paystack|razorpay|flutterwave|\bflw\b|paypal|braintree|mollie|xendit|midtrans|hubtel|mpesa/i;
+export const ORDER = /^(\w*(order|booking|purchase|reservation))s?(Model)?$/i;
+export const PRICE = /^(total(price|amount|cost)?|grandtotal|subtotal|amount|price|\w+price|unit_?amount|discount\w*|cost)$/i;
+export const MONEY = /^(balance|\w+_?balance|wallet|credits?|points|coins|funds)$/i;
+export const STOCK = /^(stock|\w+_?stock|countInStock|inventory|seats\w*|available(Seats|Tickets|Quantity)|tickets(Left|Available|Remaining))$/i;
+export const FREE_AMOUNT = /donat|top-?up|deposit|\btips?\b|fundrais|contribut/i; // Here people do choose the amount.
+export const IN_ONE_STEP = /transaction|startSession|FOR UPDATE|\block\w*\(|\$inc|\.increment\(|\.decrement\(|redlock|mutex/i;
+
+// Amounts of money that are added up or compared.
+export const MONEY_NAME = /^_?(?:(?:account|user|wallet|current|available|opening|closing|total|sub|grand|unit|sale|list|net|gross|order|item|product|base|final|paid|due|min|max)_?)*(?:balance|price|amount|cost|total|salary|fee|tax|discount|payment|revenue|subtotal|credit)(?:_?(?:paid|due|amount|price|usd|eur))?$/i;
+
+// Values that belong to one visitor: currentUser, loginName, cart, session_token
+export const PERSON_NAME = /^_?(?:(?:current|logged_?in|active|my|the|login|auth|session)_?)*(?:user|account|customer|member|cart|basket|session|token|password|e?_?mail|order|profile|person|visitor|principal)s?(?:_?(?:id|name|email|e?mail|role|data|info|token))?$|^(?:is_?)?(?:logged_?in|is_?admin|authenticated)$/i;
+
+// --- Logging in ---
+export const LOGIN_PART = /log-?in|sign-?in|authenticate|forgot|reset|recover|passport|LocalStrategy|session/i;
+export const NAME_PARAM = /\b(e-?mail\w*|user_?name|login|identifier|phone\w*)\b/i;
+// Answers that tell whether an account exists: "User not found".
+export const REVEALS = /^\W*(?:(?:no such|unknown|invalid|incorrect|wrong)\s+(?:login\s+)?(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b(?!.*(?:\bor\b|\band\b|\/|password|credential))|(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b[^.]{0,30}?\b(?:not (?:found|registered|exist)|does(?:n.?t| not) exist|is not registered)|no (?:user|account) (?:found|with|exists|registered)|(?:invalid|incorrect|wrong) password\W*$|password (?:is )?(?:incorrect|wrong|invalid)\W*$)/i;

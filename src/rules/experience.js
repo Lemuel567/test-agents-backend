@@ -22,6 +22,13 @@ export default {
     fix: 'Load one page at a time.',
     example: 'Product.find().skip(page * 20).limit(20)',
   },
+  'column-no-index': {
+    field: 'performance', severity: 'low',
+    title: 'The database has to read whole tables to find linked records',
+    why: 'Without an index, a question such as "all orders of this customer" reads every order there is. It gets slower with every new record.',
+    fix: 'Add an index to each column that points to another table.',
+    example: 'CREATE INDEX orders_user_id ON orders (user_id);',
+  },
   'whole-library': {
     field: 'performance', severity: 'low',
     title: 'A large library is sent to visitors for a small job',

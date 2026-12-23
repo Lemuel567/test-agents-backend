@@ -1,15 +1,12 @@
 // The API map: every address the server answers, which file answers it, and which checks stand in front of it.
 import { readApp } from '../code/index.js';
 import { GUARD_NAME, ROLE_NAME } from '../js/facts.js';
+import { checkLogins, hasLogin, loads, OPEN_TO_READ, PUBLIC_PATH, SIGN_UP, spacedPath } from './logins.js';
 
-const PUBLIC_PATH = /(^|[/_-])(log-?in|sign-?in|sign-?up|register|log-?out|sign-?out|auth|oauth2?|sso|callback|forgot\w*|reset\w*|recover\w*|verify\w*|confirm\w*|activat\w*|refresh|token|session|otp|mfa|webhooks?|hooks?|health\w*|ping|status|ready|live|metrics|contact\w*|newsletter|subscribe\w*|feedback|captcha|csrf|public|search|robots|sitemap|favicon|docs|swagger|openapi|graphql|config|version|locale|i18n)([/_.:-]|$)/i;
 const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?)(\/|$)/i;
 const OPEN_BY_DESIGN = /(^|\/)(products?|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?)(\/|$)/i;
-const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
-const LOGIN_PATH = /(^|[/_-])(log-?in|sign-?in|auth|authenticate|token|session)s?\/?$/i;
 const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notification|callback)/i;
 const ADMIN_PATH = /(^|\/)(admin\w*|back-?office|superuser)(\/|$)/i;
-export const LIMITER = /rate-?_?limit|ratelimit|slow-?down|throttl|limiter|brute|loginAttempts|failedAttempts|failed_attempts|login_attempts|lockUntil|locked_until|tooManyRequests|status\(429\)|django-?axes|slowapi|flask_limiter/i;
 const GUARD_WORDS = (g) => GUARD_NAME.test(g) || g === 'login check';
 
 function joinPath(...parts) {
@@ -26,26 +23,24 @@ export default {
 
   async run({ project, report }) {
     const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes)];
-    const code = project.codeText;
-    const hasLogin = routes.some((r) => r.guards.length || r.handler.auth) || /jsonwebtoken|jose['"]|passport|express-session|cookie-session|flask_login|flask_jwt|next-auth|lucia|@clerk|OAuth2PasswordBearer|login_required|iron-session|better-auth/.test(code);
-    const limited = LIMITER.test(code) || LIMITER.test(project.packages.map((p) => Object.keys(project.dependenciesOf(p)).join(' ')).join(' '));
+    const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || hasLogin(project);
+    const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || (r.method === 'GET' && OPEN_TO_READ.test(spacedPath(r.path)));
 
     for (const r of routes) {
       const where = { file: r.file, line: r.line };
       const name = `${r.method} ${r.path}`;
-      const isPublic = PUBLIC_PATH.test(r.path) || (r.method === 'POST' && SIGN_UP.test(r.path));
       const guarded = r.guards.length > 0 || r.handler.auth;
       const changes = /^(PUT|PATCH|DELETE)$/.test(r.method) || (r.method === 'POST' && r.handler.writes) || (r.method === 'ALL' && r.handler.writes);
 
       if (r.crash) report({ rule: 'async-route-crash', ...where, certainty: 'confirmed', note: name });
-      if (!guarded && !isPublic && r.handler.known !== false) {
-        if (changes && hasLogin) report({ rule: 'no-login-check', ...where, certainty: r.reached && !r.central ? 'likely' : 'potential', note: name });
+      if (!guarded && !isPublic(r) && !(r.method === 'POST' && SIGN_UP.test(r.path)) && r.handler.known !== false) {
+        if (changes && withLogin) report({ rule: 'no-login-check', ...where, certainty: r.reached && !r.central ? 'likely' : 'potential', note: name });
         else if (changes) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: `${name}. The app has no login at all, so anyone who can reach it can change this data` });
-        else if (hasLogin && r.method === 'GET' && PRIVATE_PATH.test(r.path) && !OPEN_BY_DESIGN.test(r.path) && (r.handler.reads || r.handler.byId)) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: name });
+        else if (withLogin && r.method === 'GET' && PRIVATE_PATH.test(r.path) && !OPEN_BY_DESIGN.test(r.path) && (r.handler.reads || r.handler.byId)) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: name });
       }
       // auth('manageUsers') names a permission, so it is more than a login check.
       const admin = r.guards.some((g) => ROLE_NAME.test(g) || /\(\s*\[?\s*['"`]\w/.test(g)) || r.handler.role;
-      if (guarded && !admin && ADMIN_PATH.test(r.path) && !isPublic && !r.central) report({ rule: 'admin-no-role-check', ...where, certainty: r.handler.known === false ? 'potential' : 'likely', note: name });
+      if (guarded && !admin && ADMIN_PATH.test(r.path) && !isPublic(r) && !r.central) report({ rule: 'admin-no-role-check', ...where, certainty: r.handler.known === false ? 'potential' : 'likely', note: name });
       const checksOwner = /[:<{[](\w+:)?(user_?id|uid|user|account_?id|customer_?id)\b/i.test(r.path) ? r.handler.self ?? r.handler.owner : r.handler.owner;
       // The record's owner is read, but nothing looks at who is logged in.
       const onlyReads = checksOwner && r.handler.self === false && r.isFollowed && !(r.method === 'POST' && OPEN_BY_DESIGN.test(r.path));
@@ -55,21 +50,17 @@ export default {
     }
 
     for (const r of routes) {
-      if (r.handler.byForm && (r.guards.length || r.handler.auth) && !r.handler.role && !r.guards.some((g) => ROLE_NAME.test(g)) && !PUBLIC_PATH.test(r.path)) report({ rule: 'no-owner-check', file: r.file, line: r.line, certainty: 'likely', note: `${r.method} ${r.path}. The ID comes from the form` });
+      if (r.handler.byForm && (r.guards.length || r.handler.auth) && !r.handler.role && !r.guards.some((g) => ROLE_NAME.test(g)) && !PUBLIC_PATH.test(spacedPath(r.path))) report({ rule: 'no-owner-check', file: r.file, line: r.line, certainty: 'likely', note: `${r.method} ${r.path}. The ID comes from the form` });
       if (/^(POST|ALL)$/.test(r.method) && WEBHOOK_PATH.test(r.path) && r.handler.known !== false && !r.handler.signed && !r.guards.length) report({ rule: 'webhook-not-verified', file: r.file, line: r.line, certainty: r.handler.writes ? 'likely' : 'potential', note: `${r.method} ${r.path}` });
     }
-    checkPasswordRule(project, routes, report);
-    checkForms(project, routes, report);
-
-    const login = routes.find((r) => /^(POST|ALL)$/.test(r.method) && LOGIN_PATH.test(r.path) && !/refresh|logout|csrf/i.test(r.path));
-    if (login && !limited) report({ rule: 'login-no-rate-limit', file: login.file, line: login.line, certainty: 'likely', note: `${login.method} ${login.path}` });
+    checkLogins(project, routes, report);
     checkHeaders(project, report);
 
     const reached = new Set(routes.filter((r) => r.reached).map((r) => `${r.method} ${r.path}`));
     const listed = new Set();
     project.endpoints = routes
       .filter((r) => r.reached || (!reached.has(`${r.method} ${r.path}`) && !listed.has(`${r.method} ${r.path}`) && listed.add(`${r.method} ${r.path}`)))
-      .map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, guards: [...new Set(r.guards)].slice(0, 4), login: r.guards.length ? 'yes' : PUBLIC_PATH.test(r.path) ? 'public' : r.handler.auth ? 'yes' : r.reached && r.handler.known !== false && !r.central ? 'no' : 'unknown' }))
+      .map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, guards: [...new Set(r.guards)].slice(0, 4), login: r.guards.length ? 'yes' : isPublic(r) ? 'public' : r.handler.auth ? 'yes' : r.reached && r.handler.known !== false && !r.central ? 'no' : 'unknown' }))
       .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
   },
 };
@@ -189,7 +180,7 @@ function pythonRoutes(project) {
   const text = project.codeText;
   const everywhere = /@\w+\.before_(app_)?request|LoginRequiredMiddleware|app\.middleware\(|add_middleware\([^)]*auth/i.test(text) && /before_(app_)?request[\s\S]{0,400}(login|session|token|auth)|LoginRequired|middleware[\s\S]{0,400}auth/i.test(text);
   for (const r of project.pythonRoutes ?? []) {
-    for (const method of r.methods) out.push({ method, path: joinPath('', r.path), file: r.file, line: r.line, guards: r.guards, handler: r.handler, reached: true, central: everywhere || Boolean(r.open), crash: false });
+    for (const method of r.methods) out.push({ method, path: joinPath('', r.path.replace(/\/?\?$/, '')), file: r.file, line: r.line, guards: r.guards, handler: r.handler, reached: true, central: everywhere || Boolean(r.open), crash: false });
   }
   return dedupe(out);
 }
@@ -202,9 +193,6 @@ function dedupe(list) {
   });
 }
 
-// Whether any code loads one of these packages. Being on the package list is not enough.
-const loads = (project, names) => [...(project.facts?.values() ?? [])].some((f) => f.imports.some((i) => names.test(i.source)));
-
 function checkHeaders(project, report) {
   if (!project.hasPackage('express') || loads(project, /^(helmet|lusca|@fastify\/helmet)$/)) return;
   if (/X-Frame-Options|Content-Security-Policy|\bnosecone\b/i.test(project.codeText)) return;
@@ -216,24 +204,5 @@ function checkHeaders(project, report) {
       report({ rule: 'no-security-headers', file: f.path, line: f.lineAt(m.index), certainty: 'likely', note: isListed ? 'helmet is on the package list, but nothing uses it' : undefined });
       return;
     }
-  }
-}
-
-// Sign-ups that store a password without any rule for it, anywhere in the code.
-function checkPasswordRule(project, routes, report) {
-  const signUp = routes.find((r) => r.method === 'POST' && /(^|[/_-])(register|sign-?up)([/_-]|$)/i.test(r.path)) ?? routes.find((r) => r.method === 'POST' && SIGN_UP.test(r.path));
-  if (!signUp || !/\.(js|ts|mjs|cjs|jsx|tsx|mts|cts)$/.test(signUp.file) || !project.hashesPasswords) return;
-  if (/pass(word|wd)?\w*['"]?[^;]{0,160}?(\bmin\w*\s*[(:=]|\.length\b|isLength|isStrong|\.matches\(|\.test\(|\bpattern\b|regex|zxcvbn|[mM]inLength)|PASS\w*(REGEX|_RE|PATTERN)|@supabase|firebase|better-auth|clerk|auth0/i.test(project.codeText)) return;
-  report({ rule: 'no-password-rule', file: signUp.file, line: signUp.line, certainty: 'likely', note: `${signUp.method} ${signUp.path}` });
-}
-
-// Forms in an app that logs people in with a session cookie, and no sign of a one-time code or a SameSite cookie.
-function checkForms(project, routes, report) {
-  if (!loads(project, /^(express-session|cookie-session)$/) || !/urlencoded\s*\(/.test(project.codeText) || !routes.some((r) => r.method === 'POST' && !PUBLIC_PATH.test(r.path))) return;
-  if (loads(project, /csurf|csrf|xsrf|lusca/) || /csrf|xsrf|sameSite/i.test(project.codeText)) return;
-  for (const f of project.facts.values()) {
-    const use = f.imports.find((i) => /^(express-session|cookie-session)$/.test(i.source));
-    const file = use && project.byPath.get(f.path);
-    if (file && !file.isTest && !file.isExample) return void report({ rule: 'csrf-off', file: f.path, line: use.line, certainty: 'likely', note: 'Logins use a cookie, and no form carries a one-time code' });
   }
 }

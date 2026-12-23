@@ -10,6 +10,7 @@ import { bugRules, labelRules, reactRules } from './bugs.js';
 import { commonRules } from './common.js';
 import { CORE, NOT_FOR_TYPESCRIPT, noteFor } from './core.js';
 import { factRules } from './facts.js';
+import { habitRules } from './habits.js';
 import { createLinks, handoverRules } from './handover.js';
 import { integrityRules } from './integrity.js';
 import { logicRules } from './logic.js';
@@ -65,7 +66,7 @@ const plugin = {
         }];
         if (!file.isTest) {
           parts.push(commonRules(env), bugRules(env), integrityRules(env));
-          if (side !== 'browser') parts.push(serverRules(env), logicRules(env), handoverRules(env));
+          if (side !== 'browser') parts.push(serverRules(env), logicRules(env), handoverRules(env), habitRules(env));
           if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env));
         }
         return mergeVisitors(parts);

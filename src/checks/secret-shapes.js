@@ -30,9 +30,13 @@ const SAYS_WHO = /^((current|logged)_?in_?)?(user|account|customer|member|admin)
 
 const PROTECTED = /sign|jwt|encrypt|hmac|seal|random|uuid|uniqid|nanoid|token|fernet|secrets\.|session_?id|csrf|serializer|cipher|\bhash/i;
 
+// user.id, String(user._id), user.getEmail(), strconv.Itoa(user.ID), username
+const IS_PERSON = /^(?:(?:String|str|strconv\.\w+|String\.valueOf|fmt\.Sprint|Convert\.ToString)\()?(?:\w+\.){0,3}(?:get)?(?:user_?id|user_?name|e?mail|login|(?<=(?:user|account|customer|member|person|u)\.(?:get)?_?)_?id)(?:\(\))?(?:\.(?:toString|ToString|to_s|String|hex)(?:\(\))?)?\)?;?$/i;
+
 // Whether a cookie lets visitors change who they are: "who" for a plain name or number, "packed" for data that is only packed as text.
 // value: the code of its value, together with the code that made it.
 export function unsignedCookie(name, value) {
+  if (/sess|auth|login|token/i.test(name) && IS_PERSON.test(value.trim())) return 'who';
   if (PROTECTED.test(value) || /csrf|xsrf/i.test(name)) return null;
   if (/sess|auth|login|user|account|profile/i.test(name) && /base64|btoa|b64encode|JSON\.stringify|json\.dumps|json_encode|\bserialize\(/i.test(value)) return 'packed';
   return SAYS_WHO.test(name) ? 'who' : null;

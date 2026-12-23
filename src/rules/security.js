@@ -383,11 +383,18 @@ export default {
     fix: 'Send a random "state" value along, keep it in the session, and compare it when the visitor comes back.',
     example: "new GitHubStrategy({ clientID, clientSecret, callbackURL, state: true }, verify)",
   },
+  'shared-between-visitors': {
+    field, severity: 'high', cwe: 'CWE-668', cvss: V('AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:L/A:N'),
+    title: 'One variable is shared by all visitors',
+    why: 'The server keeps this value once, for everybody. When two people use the app at the same time, one of them can see or change what belongs to the other.',
+    fix: "Keep it in a variable inside the function, or in the visitor's own session.",
+    example: 'const user = await User.findById(req.session.userId)',
+  },
   'session-not-renewed': {
     field, severity: 'medium', cwe: 'CWE-384', cvss: V('AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N'),
     title: 'Logging in keeps the old session',
     why: "If someone plants a session number in a visitor's browser first, that same number is logged in once the visitor logs in, and both of them can use it.",
-    fix: 'Start a new session at login: req.session.regenerate() in Express, session_regenerate_id(true) in PHP.',
+    fix: 'Start a new session at login: req.session.regenerate() in Express, session_regenerate_id(true) in PHP, request.changeSessionId() in Java, reset_session in Rails.',
     example: 'req.session.regenerate(() => { req.session.userId = user.id; res.redirect("/"); })',
   },
   'no-password-rule': {
@@ -493,6 +500,20 @@ export default {
     why: 'Debug pages show visitors your code and settings. In Flask, they can even let someone run commands on the server.',
     fix: 'Turn it off by default and switch it on only on your own computer through an environment variable.',
     example: "app.run(debug=os.environ.get('FLASK_DEBUG') == '1')",
+  },
+  'inside-page-open': {
+    field, severity: 'high', cwe: 'CWE-489', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N'),
+    title: 'Pages meant for developers are open to visitors',
+    why: 'They show how the server is set up, or give direct access to it. Passwords and addresses of other systems are often among the settings.',
+    fix: 'Switch these pages off in the version for visitors, or allow only administrators who are logged in.',
+    example: 'management.endpoints.web.exposure.include=health',
+  },
+  'input-check-off': {
+    field, severity: 'medium', cwe: 'CWE-20', cvss: V('AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N'),
+    title: 'A built-in check of what visitors send is switched off',
+    why: 'ASP.NET refuses input that contains page code. Without this check, one forgotten place is enough to run scripts in the browsers of other visitors.',
+    fix: 'Leave the check on, and switch it off only for the one field that needs it. Clean that field with a library.',
+    example: '[AllowHtml] public string Body { get; set; }',
   },
   'unsafe-deserialization': {
     field, severity: 'high', cwe: 'CWE-502', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H'),

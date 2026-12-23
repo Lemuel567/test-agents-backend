@@ -48,6 +48,8 @@ export class SourceFile {
   }
 }
 
+const PACKAGE_LISTS = /(^|\/)(pom\.xml|build\.gradle(\.kts)?|libs\.versions\.toml|[^/]+\.(cs|fs|vb)proj|Directory\.Packages\.props|packages\.config|go\.mod|Gemfile|composer\.json|requirements[\w.-]*\.txt|pyproject\.toml|Pipfile)$/i;
+
 function parseJson(text) {
   try {
     return JSON.parse(text.replace(/^\uFEFF/, ''));
@@ -58,6 +60,7 @@ function parseJson(text) {
 
 export class Project {
   #code = null;
+  #lists = null;
   #answers = new Map();
   #resolve = null;
 
@@ -143,6 +146,12 @@ export class Project {
       .map((f) => (/^(python|ruby|shell)$/.test(f.lang) ? f.text.replace(/^\s*#.*$/gm, '') : f.text.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$|\s\/\/ .*$/gm, '')))
       .join('\n');
     return this.#code;
+  }
+
+  // The package lists of all languages but JavaScript, as one text.
+  get packageText() {
+    this.#lists ??= this.all.filter((f) => !f.isTest && PACKAGE_LISTS.test(f.path)).map((f) => f.text).join('\n');
+    return this.#lists;
   }
 
   ask(name, question) {

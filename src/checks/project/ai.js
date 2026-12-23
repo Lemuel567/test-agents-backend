@@ -2,7 +2,7 @@
 import { sideOf } from '../js/side.js';
 import { isPhoneApp } from '../phone/index.js';
 import { brief, closing, splitArguments, withoutComments } from '../text/reading.js';
-import { LIMITER } from './api.js';
+import { LIMITER } from './logins.js';
 
 const SCRIPT = /^(javascript|typescript|vue|svelte|astro)$/;
 const PHONE = /^(dart|swift|kotlin|java)$/;
@@ -38,7 +38,7 @@ export default {
       if (ask) firstAsk ??= { hit, index: ask.index };
     }
     const lists = project.packages.map((p) => Object.keys(project.dependenciesOf(p)).join(' ')).join(' ');
-    if (firstAsk && project.endpoints?.length && !LIMITER.test(project.codeText) && !LIMITER.test(lists)) {
+    if (firstAsk && project.endpoints?.length && ![project.codeText, project.packageText, lists].some((t) => LIMITER.test(t))) {
       const hasLogin = project.endpoints.some((e) => e.login === 'yes');
       firstAsk.hit('ai-no-limit', firstAsk.index, hasLogin ? 'potential' : 'likely', hasLogin ? 'No limit on the number of questions was found' : 'The app has no login and no limit on the number of questions');
     }

@@ -362,6 +362,7 @@ function collect(info) {
       fn.endLine = info.file.lineAt(block ? Math.max(block.s, block.e - 1) : s.end);
       info.functions.push(fn);
       cls?.methods.push(fn);
+      if (found.isProperty) fieldOf(info, cls, rest, notes, s); // public string Name { get; set; }
       stack.push({ kind: 'function', item: fn, to: range.to });
     }
   }

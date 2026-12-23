@@ -1,4 +1,5 @@
 // Flaws in Python code. python-input.js works out which values a visitor can choose.
+import { PERSON_NAME } from '../names.js';
 import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { createPythonApp, readPython } from './python-app.js';
 import { followInput, traceInput } from './python-input.js';
@@ -128,12 +129,38 @@ function checkFile(info, trace, project, usesMongo, report) {
       checkSinks(l, taintOf, isChecked, { hit, code, file, usesMongo, constants, fn, isWeb, project, route });
     }, trace.answerOf(info, fn));
     checkLoops(own, hit);
+    if (route || fn.params.slice(0, 2).some((p) => /^_?request\b/.test(p))) checkView(own, hit);
   }
 
   // Code outside functions: only the checks that need no request.
   const outside = lines.filter((l, i) => !functions.some((f) => i > f.start && i < f.end));
   const none = () => null;
   for (const l of outside) checkSinks(l, none, () => false, { hit, code: '', file, usesMongo, constants, fn: null, isWeb, project });
+}
+
+// Functions that answer visitors: values kept for everybody, and records that may not be there.
+const OWN_RECORD = /current_user|\bsession\b|\bg\.|request\.user|\buser_?id\b|identity|\buid\b/; // Someone who is logged in exists.
+function checkView(lines, hit) {
+  const text = lines.map((l) => l.bare).join('\n');
+  for (const m of text.matchAll(/^\s*global\s+([\w, \t]+)$/gm)) for (const name of m[1].split(',').map((n) => n.trim())) {
+    const set = PERSON_NAME.test(name) && lines.find((l) => new RegExp(`^\\s*${name}\\s*=(?!=)\\s*(?!None\\b|["'\\[{]|False\\b|0\\b)`).test(l.bare));
+    if (set) hit('shared-between-visitors', set.line, 'likely', `"${name}" is the same for everybody`);
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const { bare, line } = lines[i];
+    const m = /^\s*(\w+)\s*=\s*(?:await\s+)?([\w.]+(?:\([^\n]*?\)[\w.]*)*?\.(?:query\.get|session\.get|first|one_or_none|scalar_one_or_none|find_one|objects\.get))\((.*)\)\s*$/s.exec(bare);
+    if (!m || OWN_RECORD.test(bare.slice(bare.indexOf('=')))) continue;
+    const [, name, call] = m;
+    const what = `${call.replace(/\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '()').split('.').slice(-3).join('.')}()`;
+    if (/objects\.get$/.test(call)) {
+      if (!/\bexcept\b/.test(text)) hit('missing-record', line, 'likely', `${what} stops with an error when nothing is found. Use get_object_or_404()`);
+      continue;
+    }
+    if (/^session\.get$/.test(call) && !m[3].includes(',')) continue; // The session of a visitor, not of the database.
+    const next = lines.slice(i + 1).find((l) => new RegExp(`(?<![\\w.])${name}\\b`).test(l.bare));
+    const use = next && new RegExp(`(?<![\\w.])${name}\\b(.?)`).exec(next.bare)[1];
+    if (use === '.' || use === '[') hit('missing-record', next.line, 'likely', `${what} may find nothing, and "${name}" is used without a check`);
+  }
 }
 
 function checkLoops(lines, hit) {

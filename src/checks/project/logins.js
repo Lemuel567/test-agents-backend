@@ -1,0 +1,98 @@
+// What a login needs besides a password: a limit on guesses, a rule for new passwords, and forms that carry a one-time code. In every language.
+
+// Paths that belong to logging in, or that are open on purpose. Tested on spacedPath(…).
+export const PUBLIC_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|sign-?up|register|registration|log-?out|log-?off|sign-?out|auth|oauth2?|sso|callback|forgot\w*|reset\w*|recover\w*|verify\w*|confirm\w*|activat\w*|refresh|token|session|otp|mfa|webhooks?|hooks?|contact\w*|newsletter|subscribe\w*|feedback|captcha|csrf|public|graphql)([/_.:-]|$)/i;
+// These are only harmless to read.
+export const OPEN_TO_READ = /(^|[/_-])(health\w*|ping|status|ready|live|metrics|search|robots|sitemap|favicon|docs|swagger|openapi|version|locale|i18n|error)([/_.:-]|$)/i;
+export const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
+const SIGN_UP_NAME = /(^|[/_-])(register|registration|sign-?up)([/_-]|$)/i;
+const LOGIN_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|auth|authenticate|token|session)s?\/?$/i;
+
+// "/mobileRegister" → "/mobile-Register"
+export const spacedPath = (path) => path.replace(/([a-z\d])([A-Z])/g, '$1-$2');
+
+// Anything that slows down people who send too many requests.
+export const LIMITER = /rate-?_?limit|ratelimit|slow-?down|throttl|limiter|tooManyRequests|TooManyRequests|status\(429\)|slowapi|flask_limiter|bucket4j|rack-?attack|httprate|tollbooth|golang\.org\/x\/time\/rate/i;
+// Anything that stops people who keep guessing one password.
+const LOCKOUT = /brute|login_?attempts?|failed_?(?:logins\b|attempts?|access|(?:login|password)_?(?:count|attempt|tries))|(?:count|number|num|max)_?(?:of_?)?failed|login_?(?:fail\w*_?(?:count|attempt)|tries|retries)|lock(?:ed)?_?until|lockout(?!OnFailure|Enabled|End)|PasswordSignInAsync\([^;]*,\s*(?:lockoutOnFailure\s*:\s*)?true\s*\)|AccessFailedAsync|:lockable|django-?axes/i;
+
+const SESSIONS = /^(express-session|cookie-session)$/;
+const HAS_LOGIN = /jsonwebtoken|jose['"]|passport|express-session|cookie-session|flask_login|flask_jwt|next-auth|lucia|@clerk|OAuth2PasswordBearer|login_required|iron-session|better-auth|springframework\.security|HttpSecurity|org\.apache\.shiro|io\.jsonwebtoken|com\.auth0\.jwt|\bgetSession\([^)]*\)\s*\.setAttribute\(\s*"\w*(?:user|login|auth)|AddAuthentication|SignInManager|FormsAuthentication|golang-jwt|dgrijalva\/jwt|gorilla\/sessions|gin-contrib\/sessions|has_secure_password|authenticate_user|\bsession\[:\w*user\w*\]\s*=|Auth::(?:attempt|login)|auth\(\)->attempt/i;
+const LOGIN_PACKAGE = /spring-boot-starter-security|spring-security|\bdevise\b|sorcery|golang-jwt|gorilla\/sessions|laravel\/(?:sanctum|passport|breeze|fortify)|AspNetCore\.(?:Authentication|Identity)|shiro/i;
+
+export const hasLogin = (project) => HAS_LOGIN.test(project.codeText) || LOGIN_PACKAGE.test(project.packageText);
+
+export function checkLogins(project, routes, report) {
+  checkGuesses(project, routes, report);
+  checkPasswordRule(project, routes, report);
+  if (loads(project, SESSIONS)) checkExpressForms(project, routes, report);
+  checkOtherForms(project, routes, report);
+}
+
+function isLimited(project) {
+  const lists = project.packages.map((p) => Object.keys(project.dependenciesOf(p)).join(' ')).join(' ');
+  return [project.codeText, project.packageText, lists].some((text) => LIMITER.test(text) || LOCKOUT.test(text));
+}
+
+const loginOf = (routes) => routes.find((r) => /^(POST|ALL)$/.test(r.method) && LOGIN_PATH.test(spacedPath(r.path)) && !/refresh|log-?out|csrf/i.test(r.path));
+
+function checkGuesses(project, routes, report) {
+  const login = loginOf(routes);
+  if (login && !isLimited(project)) report({ rule: 'login-no-rate-limit', file: login.file, line: login.line, certainty: 'likely', note: `${login.method} ${login.path}` });
+}
+
+// Sign-ups that store a password without any rule for it, anywhere in the code.
+const PASSWORD_RULE = [
+  /pass(word|wd|phrase|code)?\w*['"]?[^;]{0,160}?(\bmin\w*\s*[(:=]|\.length\b|\blength\(|isLength|isStrong|\.matches\(|\.test\(|\bpattern\b|regex|zxcvbn|[mM]inLength)|PASS\w*(REGEX|_RE|PATTERN)|@supabase|firebase|better-auth|clerk|auth0/i,
+  /@(?:Size|Length|Pattern|\w*Password\w*)\b[^;]{0,160}\bpass/i, // Java and Kotlin
+  /MinimumLength|MinLength\(|RequiredLength|AddIdentity|AddDefaultIdentity|IdentityUser|PasswordOptions|RegularExpression\([^;]{0,200}Pass/, // C#
+  /[pP]assw\w*\s+\*?string\s+`[^`]*\b(?:min|gte?)=|\blen\(\s*(?:\[\]rune\()?[\w.]*[pP]ass\w*/, // Go
+  /validates?\w*\b[^\n]*:password\b[^\n]*(?:length|format|minimum|with:)|validates_(?:length|format)_of\s+:password|password_length|:validatable/, // Ruby
+  /Password::|['"]password['"]\s*=>\s*[^\n]*(?:min:|regex:|Password)|strlen\(\s*\$\w*pass/i, // PHP
+  /validate_password|min_length|UserCreationForm|SetPasswordForm|allauth|fastapi_users|Length\(\s*min|len\(\s*[\w.]*pass/i, // Python
+];
+
+function checkPasswordRule(project, routes, report) {
+  const signUp = routes.find((r) => r.method === 'POST' && SIGN_UP_NAME.test(spacedPath(r.path))) ?? routes.find((r) => r.method === 'POST' && SIGN_UP.test(r.path));
+  if (!signUp || !project.hashesPasswords || PASSWORD_RULE.some((p) => p.test(project.codeText))) return;
+  report({ rule: 'no-password-rule', file: signUp.file, line: signUp.line, certainty: 'likely', note: `${signUp.method} ${signUp.path}` });
+}
+
+// Whether any code loads one of these packages. Being on the package list is not enough.
+export const loads = (project, names) => [...(project.facts?.values() ?? [])].some((f) => f.imports.some((i) => names.test(i.source)));
+
+const NO_CODE = 'Logins use a cookie, and no form carries a one-time code';
+
+// Forms in an app that logs people in with a session cookie, and no sign of a one-time code or a SameSite cookie.
+function checkExpressForms(project, routes, report) {
+  if (!/urlencoded\s*\(/.test(project.codeText) || !routes.some((r) => r.method === 'POST' && !PUBLIC_PATH.test(spacedPath(r.path)))) return;
+  if (loads(project, /csurf|csrf|xsrf|lusca/) || /csrf|xsrf|sameSite/i.test(project.codeText)) return;
+  for (const f of project.facts.values()) {
+    const use = f.imports.find((i) => SESSIONS.test(i.source));
+    const file = use && project.byPath.get(f.path);
+    if (file && !file.isTest && !file.isExample) return void report({ rule: 'csrf-off', file: f.path, line: use.line, certainty: 'likely', note: NO_CODE });
+  }
+}
+
+// The same for the frameworks that do not add a one-time code by themselves: [language, reads a form, logs in with a cookie, has a protection]
+const FORMS = [
+  ['java', /\bgetParameter\(|@RequestParam\b|@ModelAttribute\b/, /\bgetSession\([^)]*\)[\s\S]{0,400}?\.setAttribute\(\s*"\w*(?:user|login|auth|name|account|member)/i, /csrf|xsrf|SameSite|springframework\.security|RestCsrf|csrfPrevention/i],
+  ['csharp', /\[HttpPost\b[^\]]*\][^{;]*?\b(?:Action|View|Redirect\w*)Result\b/, /AddCookie\(|SignInManager|FormsAuthentication|AddIdentity|AddDefaultIdentity|HttpContext\.Session\.Set|\bSession\["/, /Anti-?[fF]orgery|SameSiteMode\.Strict/],
+  ['go', /\.(?:PostFormValue|FormValue|ParseForm|PostForm)\(/, /gorilla\/sessions|gin-contrib\/sessions|securecookie|alexedwards\/scs|http\.SetCookie\(/, /csrf|nosurf|SameSite|CrossOriginProtection/i],
+];
+
+function checkOtherForms(project, routes, report) {
+  if (!loginOf(routes) && !/SignInManager|FormsAuthentication/.test(project.codeText)) return;
+  for (const [lang, form, login, protection] of FORMS) {
+    const files = project.files.filter((f) => f.lang === lang && !f.isTest && !f.isExample);
+    if (!files.length || !files.some((f) => login.test(f.text)) || !hasForms(project)) continue;
+    if (project.files.some((f) => protection.test(f.text))) continue;
+    for (const f of files) {
+      const m = form.exec(f.text);
+      if (m) return void report({ rule: 'csrf-off', file: f.path, line: f.lineAt(m.index), certainty: 'likely', note: NO_CODE });
+    }
+  }
+}
+
+// Pages with a form that sends data.
+const hasForms = (project) => project.files.some((f) => /^(html|template)$/.test(f.lang) && !f.isTest && /<form\b[^>]*\bmethod\s*=\s*["']?post/i.test(f.text)) || project.files.some((f) => f.lang === 'template' && /Html\.BeginForm|form_with|<form\b[^>]*asp-action/.test(f.text));

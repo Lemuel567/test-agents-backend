@@ -1,11 +1,18 @@
 // Java, Kotlin, C#, Go and Ruby: reads them as functions, and follows what visitors send.
+import { checkAnswers } from './answers.js';
+import { checkBusiness } from './business.js';
 import { createApp, follow, passOn } from './follow.js';
+import { checkHabits, checkMoneyTypes, checkShared } from './habits.js';
+import { checkPasswords } from './passwords.js';
 import { FLOW_LANGS, readCode } from './read.js';
 import { routesOf } from './routes.js';
+import { checkShape, checkUnused } from './shape.js';
 import { checkSinks } from './sinks.js';
 
 const ROUNDS = 8;
 const LIMIT_MS = 60_000;
+const PER_FUNCTION = [checkShape, checkPasswords, checkAnswers, checkHabits, checkBusiness];
+const PER_FILE = [checkUnused, checkShared, checkMoneyTypes];
 
 export { FLOW_LANGS };
 
@@ -15,13 +22,16 @@ export function readApp(project) {
   if (!known.has(project)) {
     const app = createApp(project.files.filter((f) => FLOW_LANGS.includes(f.lang) && !f.isTest).map((f) => readCode(f)), project);
     app.routes = routesOf(app, project);
+    app.serverLangs = new Set(app.routes.map((r) => project.byPath.get(r.file)?.lang)); // Languages in which the app answers visitors
     known.set(project, app);
   }
   return known.get(project);
 }
 
+const partsOf = (info) => [...info.functions.filter((fn) => !fn.inner), ...(info.blocks ?? []), ...(info.rest ? [info.rest] : [])];
+
 export function checkFlow(app, report) {
-  const all = app.infos.flatMap((info) => [...info.functions.filter((fn) => !fn.inner), ...(info.blocks ?? []), ...(info.rest ? [info.rest] : [])]);
+  const all = app.infos.flatMap(partsOf);
   const until = Date.now() + LIMIT_MS;
   let waiting = new Set(all);
   for (let round = 0; round < ROUNDS && waiting.size && Date.now() < until; round++) {
@@ -30,15 +40,20 @@ export function checkFlow(app, report) {
     waiting = next;
   }
   const seen = new Set();
-  for (const fn of all) {
-    if (Date.now() > until + LIMIT_MS) break;
-    const hit = (rule, line, certainty, note, secrets) => {
-      const key = `${rule}|${fn.info.file.path}|${line}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      report({ rule, file: fn.info.file.path, line, certainty, note, secrets });
-    };
-    follow(app, fn, (s, env) => checkSinks(s, env, hit));
+  const hitIn = (info) => (rule, line, certainty, note, secrets, path = info.file.path) => {
+    const key = `${rule}|${path}|${line}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    report({ rule, file: path, line, certainty, note, secrets });
+  };
+  for (const info of app.infos) {
+    const hit = hitIn(info);
+    for (const fn of partsOf(info)) {
+      if (Date.now() > until + LIMIT_MS) return seen;
+      follow(app, fn, (s, env) => checkSinks(s, env, hit));
+      for (const check of PER_FUNCTION) check(app, fn, hit);
+    }
+    for (const check of PER_FILE) check(app, info, hit);
   }
   return seen;
 }

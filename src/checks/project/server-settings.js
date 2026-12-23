@@ -2,6 +2,7 @@
 import { looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { closing } from '../text/reading.js';
 import { DATABASE_PORTS } from './containers.js';
+import { isFrameworkSetting, readFramework } from './framework-settings.js';
 
 const blank = (m) => m.replace(/[^\n]/g, ' ');
 const DOORS = { 22: 'SSH, the remote control of the server,', 3389: 'Remote Desktop', 2375: 'Docker', ...DATABASE_PORTS };
@@ -30,8 +31,8 @@ export default {
   id: 'server-settings',
   surface: 'Server and cloud settings',
   fields: ['security', 'reliability'],
-  notApplicable: 'The app has no settings files for a web server, a cluster or a cloud account.',
-  applies: (project) => project.files.some((f) => !f.isTest && (isNginx(f) || isApache(f) || isCluster(f) || isCloud(f) || oldTlsIn(f).length)),
+  notApplicable: 'The app has no settings files for a web server, a framework, a cluster or a cloud account.',
+  applies: (project) => project.files.some((f) => !f.isTest && (isNginx(f) || isApache(f) || isCluster(f) || isCloud(f) || oldTlsIn(f).length || isFrameworkSetting(f))),
 
   async run({ project, report }) {
     for (const file of project.files) {
@@ -42,6 +43,7 @@ export default {
       if (isCluster(file)) readCluster(file, hit);
       if (file.lang === 'terraform') readTerraform(file, hit);
       else if (isCloudYaml(file)) readCloudYaml(file, hit);
+      if (isFrameworkSetting(file)) readFramework(file, project, hit);
       for (const m of oldTlsIn(file)) hit('old-tls', m.index, 'confirmed', m[0].replace(/\s+/g, ' '));
     }
   },

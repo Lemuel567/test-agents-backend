@@ -67,7 +67,7 @@ export default {
 };
 
 // What the closer look already reported on a line, in other words.
-const SAME = { 'html-from-variable': 'xss-from-input', 'unsafe-deserialization': 'unsafe-deserialization' };
+const SAME = { 'html-from-variable': 'xss-from-input', 'unsafe-deserialization': 'unsafe-deserialization', 'weak-hash': 'fast-password-hash' };
 
 function checkFile(file, seen, report) {
   const code = withoutComments(file.text, file.lang);

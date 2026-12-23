@@ -1,18 +1,9 @@
 // Flaws in the rules of the app itself: who sets the price, what amounts are allowed, and how logging in works.
+import { FREE_AMOUNT, IN_ONE_STEP, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, REVEALS, STOCK } from '../names.js';
 import { calleeName, codeOf, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
 
-const PAYMENT = /stripe|paymentIntents?|checkout|paystack|razorpay|flutterwave|\bflw\b|paypal|braintree|mollie|xendit|midtrans|hubtel|mpesa/i;
-const ORDER = /^(\w*(order|booking|purchase|reservation))s?(Model)?$/i;
-const PRICE = /^(total(price|amount|cost)?|grandtotal|subtotal|amount|price|\w+price|unit_?amount|discount\w*|cost)$/i;
-const MONEY = /^(balance|\w+_?balance|wallet|credits?|points|coins|funds)$/i;
-const STOCK = /^(stock|\w+_?stock|countInStock|inventory|seats\w*|available(Seats|Tickets|Quantity)|tickets(Left|Available|Remaining))$/i;
-const FREE_AMOUNT = /donat|top-?up|deposit|\btips?\b|fundrais|contribut/i; // Here people do choose the amount.
 const ARITHMETIC = /^(Number|parseInt|parseFloat|round|floor|ceil|toFixed|String|toString|abs|BigInt)$/;
-const IN_ONE_STEP = /transaction|startSession|FOR UPDATE|\block\w*\(|\$inc|\.increment\(|\.decrement\(|redlock|mutex/i;
-const LOGIN_PART = /log-?in|sign-?in|authenticate|forgot|reset|recover|passport|LocalStrategy|session/i;
-const REVEALS = /^\W*(?:(?:no such|unknown|invalid|incorrect|wrong)\s+(?:login\s+)?(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b(?!.*(?:\bor\b|\band\b|\/|password|credential))|(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b[^.]{0,30}?\b(?:not (?:found|registered|exist)|does(?:n.?t| not) exist|is not registered)|no (?:user|account) (?:found|with|exists|registered)|(?:invalid|incorrect|wrong) password\W*$|password (?:is )?(?:incorrect|wrong|invalid)\W*$)/i;
 const KNOWN_TO_OTHERS = /^(e?mail|email_?address|user_?name|login|name|phone|(user_?)?id|_id|now|time|date)$/i;
-const NAME_PARAM = /\b(e-?mail\w*|user_?name|login|identifier|phone\w*)\b/i;
 const NAME_SENT = /\b(?:body|query|params)\.\s*(?:e-?mail\w*|user_?name|user|login|identifier|phone\w*)\b|\{[^{}]*\b(?:e-?mail|user_?name|login|identifier|phone)\b[^{}]*\}\s*=[^;\n]*(?:\bbody\b|\.json\(\)|\bquery\b)/i;
 const HASH = /^(md5|sha1|sha256|sha512|MD5|SHA1|SHA256|SHA512)$/;
 const CODE_NAME = /token|code\b|_code|Code$|otp|\bkey\b|link|signature/i;
