@@ -310,6 +310,12 @@ export default {
     why: 'The problem is public, so attackers know how to look for it. How much it affects you depends on how your app uses the package.',
     fix: 'Update the package.',
   },
+  'malicious-package': {
+    field: 'dependencies', severity: 'critical', cwe: 'CWE-506',
+    title: 'A package was made to do harm',
+    why: 'The public databases list it as harmful. Packages like this steal passwords, keys or money from every computer they are installed on.',
+    fix: 'Remove it now. Harmful packages often copy the name of a known one, so look for the package you meant. Then change every password and key that was on the computers and servers where it was installed.',
+  },
   'deprecated-package': {
     field: 'dependencies', severity: 'low', cwe: 'CWE-1104',
     title: 'A package is no longer supported by its authors',

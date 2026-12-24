@@ -2,11 +2,11 @@
 import semver from 'semver';
 import { looseJson } from '../../engine/resolve.js';
 
-const json = (file) => looseJson(file.text) ?? {};
-const lineOf = (file, text) => Math.max(1, file.lines.findIndex((l) => l.includes(text)) + 1);
+export const json = (file) => looseJson(file.text) ?? {};
+export const lineOf = (file, text) => Math.max(1, file.lines.findIndex((l) => l.includes(text)) + 1);
 
 // Finds the line of a package in its lock file without searching the whole text for each one.
-function lineFinder(file, pattern) {
+export function lineFinder(file, pattern) {
   let index = null;
   return (key) => {
     if (!index) {
@@ -136,6 +136,24 @@ export function npmProjects(project) {
   });
 }
 
+// Which of the listed packages leads to each package, nearest first. parents: Map(name → Set(names that need it)).
+export function reach(names, parents) {
+  const children = new Map();
+  for (const [child, from] of parents) for (const p of from) (children.get(p) ?? children.set(p, []).get(p)).push(child);
+  const via = new Map();
+  let queue = [...names].map((n) => [n, n]);
+  while (queue.length) {
+    const next = [];
+    for (const [name, top] of queue) {
+      if (via.has(name)) continue;
+      via.set(name, top);
+      for (const c of children.get(name) ?? []) if (!via.has(c)) next.push([c, top]);
+    }
+    queue = next;
+  }
+  return via;
+}
+
 // Everything to look up on npm: { name, version, exact, dev, file, line, via }. `via` is the listed package that brings it in.
 // Without a lock file, `version` is the lowest one that `range` allows and `exact` is false.
 export function npmPackages(project) {
@@ -167,25 +185,8 @@ export function npmPackages(project) {
     }
   }
   for (const [lock, { normal, dev }] of lists) {
-    const reach = (names) => {
-      // Which listed package leads to each package, nearest first.
-      const children = new Map();
-      for (const [child, from] of lock.parents) for (const p of from) (children.get(p) ?? children.set(p, []).get(p)).push(child);
-      const via = new Map();
-      let queue = [...names].map((n) => [n, n]);
-      while (queue.length) {
-        const next = [];
-        for (const [name, top] of queue) {
-          if (via.has(name)) continue;
-          via.set(name, top);
-          for (const c of children.get(name) ?? []) if (!via.has(c)) next.push([c, top]);
-        }
-        queue = next;
-      }
-      return via;
-    };
-    const fromNormal = reach(normal.keys());
-    const fromDev = reach(dev.keys());
+    const fromNormal = reach(normal.keys(), lock.parents);
+    const fromDev = reach(dev.keys(), lock.parents);
     for (const p of lock.packages) {
       const pkg = p.nested ? null : normal.get(p.name) ?? dev.get(p.name);
       const isDev = p.dev === true || (!fromNormal.has(p.name) && fromDev.has(p.name));
@@ -232,44 +233,6 @@ export function pythonPackages(project) {
   const seen = new Set();
   return out.filter((p) => {
     const key = `${p.name}@${p.version}`;
-    return !seen.has(key) && seen.add(key);
-  });
-}
-
-// Other languages, with the names OSV uses for them.
-const OTHER = [
-  ['Packagist', /(^|\/)composer\.lock$/, (f) => {
-    const lock = json(f);
-    const line = lineFinder(f, /^\s*"name":\s*"([^"]+)"/);
-    return [...(lock.packages ?? []), ...(lock['packages-dev'] ?? []).map((p) => ({ ...p, dev: true }))].map((p) => ({ name: p.name, version: String(p.version ?? '').replace(/^v/, ''), dev: Boolean(p.dev), line: line(p.name) }));
-  }],
-  ['RubyGems', /(^|\/)Gemfile\.lock$/i, (f) => [...f.text.matchAll(/^ {4}([\w.-]+) \((\d[^)\s]*)\)/gm)].map((m) => ({ name: m[1], version: m[2].replace(/-(x86|arm|aarch|java|universal|x64).*$/, ''), line: f.lineAt(m.index) }))],
-  ['Go', /(^|\/)go\.mod$/, (f) => [...f.text.matchAll(/^[ \t]*(?:require\s+)?([\w.-]+\.[a-z]+\/[^\s]+)\s+v(\d[^\s/]*)/gm)].map((m) => ({ name: m[1], version: m[2].replace(/\+incompatible$/, ''), line: f.lineAt(m.index + m[0].indexOf(m[1])) }))],
-  ['crates.io', /(^|\/)Cargo\.lock$/i, (f) => [...f.text.matchAll(/^name = "([^"]+)"\s*\nversion = "([^"]+)"\s*\nsource = "registry/gm)].map((m) => ({ name: m[1], version: m[2], line: f.lineAt(m.index) }))],
-  ['Maven', /(^|\/)pom\.xml$/, (f) => {
-    const values = Object.fromEntries([...f.text.matchAll(/<([\w.-]+)>([^<]+)<\/\1>/g)].map((m) => [m[1], m[2]]));
-    return [...f.text.matchAll(/<dependency>\s*([\s\S]*?)<\/dependency>/g)].map((m) => {
-      const get = (tag) => new RegExp(`<${tag}>([^<]+)</${tag}>`).exec(m[1])?.[1].replace(/\$\{([^}]+)\}/, (_, k) => values[k] ?? '').trim();
-      return { name: `${get('groupId')}:${get('artifactId')}`, version: get('version'), dev: get('scope') === 'test', line: f.lineAt(m.index) };
-    });
-  }],
-  ['Maven', /(^|\/)build\.gradle(\.kts)?$/, (f) => [...f.text.matchAll(/\b(\w*(?:implementation|api|compile|runtimeOnly)\w*)\s*\(?\s*["']([\w.-]+:[\w.-]+):([\w.-]+)["']/gi)].map((m) => ({ name: m[2], version: m[3], dev: /test/i.test(m[1]), line: f.lineAt(m.index) }))],
-  ['NuGet', /\.(cs|fs|vb)proj$|(^|\/)packages\.config$|(^|\/)Directory\.Packages\.props$/, (f) => [...f.text.matchAll(/<(?:PackageReference|PackageVersion|package)\s+[^<>]{0,300}?(?:Include|id)="([^"<>]+)"[^<>]{0,300}?[Vv]ersion="(\d[^"]*)"/g)].map((m) => ({ name: m[1], version: m[2], line: f.lineAt(m.index) }))],
-  ['Pub', /(^|\/)pubspec\.lock$/, (f) => [...f.text.matchAll(/^ {2}(\w+):\n((?: {4,}.*\n?)+)/gm)].map((m) => ({ name: m[1], version: /version: "([^"]+)"/.exec(m[2])?.[1], dev: /direct dev/.test(m[2]), line: f.lineAt(m.index), skip: /source: (sdk|path|git)/.test(m[2]) })).filter((p) => !p.skip)],
-];
-
-export function otherPackages(project) {
-  const out = [];
-  for (const f of project.all) {
-    if (f.isTest) continue;
-    for (const [ecosystem, name, read] of OTHER) {
-      if (!name.test(f.path)) continue;
-      for (const p of read(f)) if (p.name && /^\d/.test(p.version ?? '')) out.push({ ecosystem, dev: false, direct: true, exact: true, file: f.path, ...p });
-    }
-  }
-  const seen = new Set();
-  return out.filter((p) => {
-    const key = `${p.ecosystem}:${p.name}@${p.version}`;
     return !seen.has(key) && seen.add(key);
   });
 }

@@ -20,7 +20,7 @@ const OWASP = {
   'A05:2025 Injection': [20, 78, 79, 80, 89, 90, 93, 94, 95, 98, 134, 643, 943, 1236, 1336, 1427],
   'A06:2025 Insecure Design': [256, 269, 311, 312, 362, 434, 444, 472, 522, 525, 598, 693, 770, 799, 1021, 1284],
   'A07:2025 Authentication Failures': [204, 208, 287, 295, 298, 306, 307, 346, 384, 521, 613, 620, 640, 697, 798],
-  'A08:2025 Software or Data Integrity Failures': [345, 353, 502, 565, 829, 915, 926, 1321],
+  'A08:2025 Software or Data Integrity Failures': [345, 353, 502, 506, 565, 829, 915, 926, 1321],
   'A09:2025 Security Logging and Alerting Failures': [532],
   'A10:2025 Mishandling of Exceptional Conditions': [209, 636],
   'X03:2025 Memory Management Failures': [120], // From the page "Next steps", which names three more after the ten.

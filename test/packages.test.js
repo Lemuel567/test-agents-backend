@@ -3,7 +3,8 @@ import http from 'node:http';
 import { after, before, test } from 'node:test';
 import lists from '../src/checks/packages/lists.js';
 import problems from '../src/checks/packages/problems.js';
-import { npmPackages, otherPackages, pythonPackages } from '../src/checks/packages/read.js';
+import { otherPackages } from '../src/checks/packages/others.js';
+import { npmPackages, pythonPackages } from '../src/checks/packages/read.js';
 import { makeProject, rulesOf, runCheck } from './helpers.js';
 
 // A local stand-in for the npm registry, PyPI and the OSV database, so that no test needs the internet.
@@ -19,7 +20,7 @@ const RECORDS = {
 let server;
 let services;
 let asked;
-let isBroken = false;
+let broken = null; // The addresses that do not answer
 
 before(async () => {
   server = http.createServer(async (req, res) => {
@@ -27,7 +28,7 @@ before(async () => {
     for await (const part of req) body += part;
     asked.push({ path: req.url, body: body ? JSON.parse(body) : null, agent: req.headers['user-agent'] });
     const send = (value, status = 200) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
-    if (isBroken) return send({}, 503);
+    if (broken?.test(req.url)) return send({}, 503);
     if (req.url === '/npm/-/npm/v1/security/advisories/bulk') {
       const sent = JSON.parse(body);
       const answer = {};
@@ -127,13 +128,16 @@ test('other languages go through the OSV database', async () => {
 });
 
 test('a service that is down is reported, not hidden', async () => {
-  isBroken = true;
+  const files = { 'package.json': '{"dependencies":{"left-lib":"1.0.0"}}', 'requirements.txt': 'flask==0.12\n' };
   try {
-    await assert.rejects(lookUp({ 'package.json': '{"dependencies":{"left-lib":"1.0.0"}}' }), /npm registry could not be reached/);
-    const { notes } = await lookUp({ 'package.json': '{"dependencies":{"left-lib":"1.0.0"}}', 'requirements.txt': 'flask==0.12\n' });
-    assert.equal(notes[0].incomplete, true);
+    broken = /./;
+    await assert.rejects(lookUp(files), /^Error: (?:The npm registry and PyPI|PyPI and the npm registry) could not be reached, so no package was looked up\.$/);
+    broken = /^\/npm/;
+    const { hits, notes } = await lookUp(files);
+    assert.deepEqual(hits.map((h) => h.rule).sort(), ['outdated-package', 'vulnerable-package']);
+    assert.deepEqual(notes, [{ text: 'The npm registry could not be reached, so not every package was looked up.', incomplete: true }]);
   } finally {
-    isBroken = false;
+    broken = null;
   }
 });
 

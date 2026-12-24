@@ -5,6 +5,9 @@ export const SERVICES = {
   get pypi() { return process.env.SENTINEL_PYPI_URL || 'https://pypi.org'; },
   get osv() { return process.env.SENTINEL_OSV_URL || 'https://api.osv.dev'; },
   get osvFiles() { return process.env.SENTINEL_OSV_FILES_URL || 'https://osv-vulnerabilities.storage.googleapis.com'; },
+  get maven() { return process.env.SENTINEL_MAVEN_URL || 'https://repo1.maven.org/maven2'; },
+  // Google keeps a copy of Maven Central, for when that does not answer.
+  get mavenCopy() { return process.env.SENTINEL_MAVEN_URL ? null : 'https://maven-central.storage-download.googleapis.com/maven2'; },
 };
 
 export class NoAnswer extends Error {}
@@ -42,8 +45,27 @@ async function ask(url, take, { body, accept = 'application/json', signal, tries
   throw last instanceof NoAnswer ? last : new NoAnswer(last?.cause?.code ?? last?.message ?? 'no answer');
 }
 
+const whole = async (pieces) => Buffer.concat(await Array.fromAsync(pieces)).toString('utf8');
 export function getJson(url, options) {
-  return ask(url, async (pieces) => JSON.parse(Buffer.concat(await Array.fromAsync(pieces)).toString('utf8')), options);
+  return ask(url, async (pieces) => JSON.parse(await whole(pieces)), options);
+}
+export function getText(url, options) {
+  return ask(url, whole, { accept: '*/*', max: 5_000_000, ...options });
+}
+
+// Remembers up to `max` answers for a day, so that apps with the same packages do not ask twice. "Not found" and failures are not kept.
+export function remember(max, ask) {
+  const kept = new Map();
+  return (key, ...rest) => {
+    const known = kept.get(key);
+    if (known && Date.now() - known.since < 86_400_000) return known.answer;
+    const answer = ask(key, ...rest);
+    kept.delete(key);
+    kept.set(key, { answer, since: Date.now() });
+    if (kept.size > max) kept.delete(kept.keys().next().value);
+    answer.then((a) => a ?? kept.delete(key), () => kept.delete(key));
+    return answer;
+  };
 }
 
 // Every version of an npm package. Its record can be 40 MB large, so it is searched while it comes in and never kept.

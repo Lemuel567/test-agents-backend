@@ -109,7 +109,7 @@ It can be printed, saved as a PDF or downloaded as text.
 
 - **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.
 - **It looks at live sites and never attacks them.** It opens up to 8 pages with at most 120 requests, 5 a second. It sends no forms, guesses no passwords and follows no links that could change something. People have to confirm that a site is theirs or that they may check it.
-- **It sends out very little.** Names and versions of packages go to the npm registry, PyPI and the OSV database, to look up known security problems. Code never leaves the computer that SENTINEL runs on.
+- **It sends out very little.** Names and versions of packages go to the npm registry, PyPI and the OSV database, to look up known security problems. For a Spring Boot app, its version goes to Maven Central (or to Google's copy of it), to find out which packages it brings in. Code never leaves the computer that SENTINEL runs on.
 
 ## What it cannot do
 
