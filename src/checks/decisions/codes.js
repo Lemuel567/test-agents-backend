@@ -55,6 +55,7 @@ function checkAnswers(fn, project, report) {
       if (at < from + m[0].length - 1 && !/[=(]\s*$/.test(m[0])) { if (at + v[0].length <= from + m[0].length) continue; }
       const last = v[1].replace(/^get([A-Z])/, '$1').replace(/^[$@]/, '');
       if (/^[A-Z\d]+(?:_[A-Z\d]+)+$/.test(last)) continue; // UserMessage.INVALID_OTP is a text.
+      if (fn.lang === 'ruby' && /_(?:url|path)$/.test(last) && !new RegExp(`\\b${last}\\s*=(?!=)`).test(bare)) continue; // Rails makes login_path for every address.
       const isNamed = isCodeName(last);
       if (!isNamed && !(isAbout && isPlainCodeName(last))) continue;
       const after = bare.slice(at + v[0].length, at + v[0].length + 12);

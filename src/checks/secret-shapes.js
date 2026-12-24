@@ -1,7 +1,7 @@
 // Tells real-looking secrets apart from labels, placeholders and sample values.
 export const SECRET_FIELD = /(^|[_.-]|[a-z])(password|passwd|pwd|secret|secret_?key|api_?key|apikey|access_?key|auth_?token|access_?token|private_?key|client_?secret|jwt_?secret|encryption_?key|signing_?key|db_?pass|smtp_?pass)$|^(pass|token|secret|bearer|passphrase)$/i;
 
-const PLACEHOLDER = /^(your|my|the|some|enter|insert|replace|change|add|put|paste|example|sample|dummy|fake|test(ing)?|todo|tbd|none|null|undefined|true|false|xxx|abc|foo|bar|n\/a|secret|password|token|string|key|value|default|placeholder|redacted|hidden)([\W_].*|here|key|secret|token|password|\d*)?$|x{4,}|\*{3,}|\.{3}|…|<[^>]*>|\$\{|\{\{|%\(|^\$|change[_-]?(me|this)|your[_-]|_here$|-here$|goes[_-]?here|example\.|placeholder/i;
+const PLACEHOLDER = /^(your|my|the|some|enter|insert|replace|change|add|put|paste|example|sample|dummy|fake|test(ing)?|todo|tbd|none|null|undefined|true|false|xxx|abc|foo|bar|n\/a|secret|password|token|string|key|value|default|placeholder|redacted|hidden)([\W_].*|here|key|secret|token|password|\d*)?$|x{4,}|\*{3,}|\.{3}|…|<[^<>]*>|\$\{|\{\{|%\(|^\$|change[_-]?(me|this)|your[_-]|_here$|-here$|goes[_-]?here|example\.|placeholder/i;
 
 // Whether a setting holds something secret, so that a built-in value for it is a flaw: JWT_SECRET yes, JWT_EXPIRES and SESSION_COOKIE no.
 const HOLDS_SECRET = /SECRET|PASSW|(?:PRIVATE|API|APP|JWT|TOKEN|SESSION|COOKIE|CRYPT\w*?|SIGN(?:ING)?|AUTH|HMAC|ACCESS|MASTER)[_.:-]?KEY|(?:^|[_.:-])(?:JWT|TOKEN|SESSION|PWD|PASS)$/i;
@@ -11,13 +11,33 @@ export function isSecretSetting(name) {
   return HOLDS_SECRET.test(name) && !HOLDS_ANOTHER.test(name);
 }
 
+// env('TYPESENSE_API_KEY', 'xyz') only fills in something for the key of another service. A filler for the app's own key would let everyone in.
+export function isDefaultSecret(name, value) {
+  const isForAnother = /^(?!(?:APP|API|MY|OWN|SERVER|ADMIN|INTERNAL|SERVICE|BACKEND|MASTER|SITE|X)_)[A-Z\d]+(?:_[A-Z\d]+)*_API_?KEY$/.test(name);
+  return isSecretSetting(name) && !(isForAnother && !looksLikeSecret(value, name));
+}
+
 // Such as password_digest
 export const COLUMN_NAME = /^[a-z]+(_[a-z]+)*_(hash|digest|salt|field|name|id|column|confirmation|hint)$/i;
+
+// Keys that are made to be seen by everyone, because pages send them along: PostHog, Stripe, Mapbox, Google ads, Razorpay.
+const PUBLIC_KEY = /^(?:phc_|pk_(?:live|test)_|pk\.eyJ|ca-pub-|rzp_(?:live|test)_)/;
+
+// Whether a value only repeats its own name, as names in storage and codes for errors do: { api_secret: 'api_secret' }, ACCESS_TOKEN = 'auth/invalid_access_token'.
+function repeatsName(value, name) {
+  if (value.toLowerCase() === name.toLowerCase()) return /[a-z][A-Z]|[_.-]/.test(name);
+  const plain = (s) => s.replace(/[\W_]/g, '').toLowerCase();
+  return /(?:api|access|private|subscription|license)[_-]?key$|[a-z_-]token$/i.test(name) && /^[a-z]+(?:[-_./:][a-z]+)*$/i.test(value) && plain(value).endsWith(plain(name));
+}
+
+// Such as '(?:api|private)[-_]?key'
+export const isSearchPattern = (value) => /\(\?[:=!<]|\][*+?{]/.test(value);
 
 export function looksLikeSecret(value, name = '') {
   const v = String(value).trim();
   if (v.length < 6 || v.length > 500 || /\s/.test(v)) return false;
-  if (PLACEHOLDER.test(v)) return false;
+  if (PLACEHOLDER.test(v) || PUBLIC_KEY.test(v) || repeatsName(v, name)) return false;
+  if (/^%[^%]+%$/.test(v) || isSearchPattern(v)) return false; // %env(APP_SECRET)% points to a setting.
   if (/^(https?:|\/|\.\/|#|\.|--|data:|@|env\(|var\.|local\.)/.test(v)) return false; // Addresses, paths and selectors.
   if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(v)) return false; // Name of a setting.
   if (/^[a-z]+([A-Z][a-z]+)+$/.test(v) && !/\d/.test(v)) return false; // Name of a variable.
@@ -56,5 +76,5 @@ export function unsignedCookie(name, value) {
 
 // Whether a password in an address, such as postgres://user:pass@host, is only a sample.
 export function isSamplePassword(value, host = '') {
-  return PLACEHOLDER.test(value) || /^(pass|pwd|postgres|root|admin|user|username|1234?5?6?|secret|\[.*\])$/i.test(value) || /^(localhost|127\.0\.0\.1|example\.|host$|db$|\[?host)/i.test(host) || /[<>{}$]/.test(value);
+  return PLACEHOLDER.test(value) || /^(test_?pass(word)?|pass|pwd|postgres|root|admin|user|username|1234?5?6?|secret|\[.*\])$/i.test(value) || /^(localhost|127\.0\.0\.1|example\.|host$|db$|\[?host)/i.test(host) || /[<>{}$]/.test(value);
 }

@@ -13,6 +13,7 @@ const ROLES = new Set('alert alertdialog application article banner blockquote b
 export function withoutTemplateCode(text) {
   const blank = (m, mark) => mark + m.slice(mark.length).replace(/[^\n]/g, ' ');
   let out = text.replace(/<\?(?:php|=)?[\s\S]*?(?:\?>|$(?![\s\S]))/g, (m) => blank(m, /^<\?=|echo|print/.test(m) ? 'x' : ''));
+  out = replaceParts(out, /\{\{!?--/g, /--\}\}/g, (m) => blank(m, '')); // {{-- a comment --}}
   out = replaceParts(out, /<%/g, /%>/g, (m) => blank(m, /^<%[=-]/.test(m) ? 'x' : ''));
   out = replaceParts(out, /\{#/g, /#\}/g, (m) => blank(m, ''));
   return replaceParts(out, /\{%/g, /%\}/g, (m) => blank(m, /trans|_\(|url/.test(m) ? 'x' : ''));

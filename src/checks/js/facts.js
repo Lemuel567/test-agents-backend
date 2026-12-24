@@ -1,12 +1,11 @@
 // Collects what other checks need to know about a file: imports, exports, web addresses it answers, and what its functions do.
-import { calleeName, codeOf, functionName, insideTry, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
+import { calleeName, codeOf, functionName, getProp, insideTry, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
+import { routesOfFile } from './file-routes.js';
+import { createGates, letsAllThrough, LOGIN_CHECK, nameOf } from './gates.js';
+import { createRouters, METHODS } from './routers.js';
 import { SCHEMA } from './taint.js';
 
-const METHODS = /^(get|post|put|patch|delete|del|all)$/;
-export const LOGIN_CHECK = /\b(?:req|request|ctx|context|socket|res)\.(?:user|session|auth|userId|currentUser|account|admin|locals\.user|state\.user|jwt|decoded|token)\b|getServerSession|getSession\(|currentUser\(|\bauth\(\)|getAuth\(|getToken\(|\bverify\(|verifyToken|verifyJwt|verifyIdToken|auth\.getUser|isAuthenticated\(|headers\.authorization|headers\[['"]authorization|get\(['"]authorization|requireAuth|requireUser|requireLogin|checkAuth|ensureAuth|validateRequest\(|isLoggedIn|locals\.(?:user|session)|CurrentUser|(?:status|sendStatus|Error|abort)\(\s*401\b|Unauthori[sz]ed/i;
-export const GUARD_NAME = /auth(?!or(?!i[sz]))|logg?ed|login|signed-?_?in|sign-?_?in|session|protect|guard|jwt|token|verify|secure|permission|role|admin|passport|ensure|requireuser|acl|restrict|policy|private|clerk/i;
-const NOT_GUARD = /rate|limit|validat|upload|valid|verifyemail|loginlimiter|author(?!i[sz])|helmet|frameguard|csrf|cors|(^|\.)(session|cookieSession|expressSession|initialize|MongoStore)\(|^(session|cookieSession)$/i;
-export const ROLE_NAME = /admin|role|permission|authorize|restrict|policy|can[A-Z]|acl/i;
+export const ROLE_NAME = /admin|role|permission|authorize|restrict|policy|can[A-Z]|acl|moderator|\bmods?\b|staff|superuser|owner(?!less)|belongs_?to/i;
 const OWNER = /\b(?:req|request|ctx)\.(?:user|session|auth|userId)\b|owner|createdBy|created_by|author|userId|user_id|user\.id|user\._id|session\.user|currentUser|belongsTo/i;
 const SELF = /\b(?:req|request|ctx|context)\.(?:user|session|auth|userId|currentUser)\b|session\.user|currentUser|locals\.user/i;
 const DB = /\.(?:find|get|update|delete|remove|fetch|load|create|insert)\w*\(|\.(?:destroy|query|execute|save|upsert|aggregate|run|all|exec)\(/;
@@ -46,55 +45,36 @@ export function describe(src, fn) {
     reads: DB.test(code),
     // An ID from the form decides which record is changed, and nothing compares it with who is logged in.
     byForm: BY_FORM.test(work) && WRITES.test(work) && !OWNER.test(work.replace(BY_FORM_ALL, ' ')),
-    signed: /signature|constructEvent|createHmac|timingSafeEqual|svix|verif\w*\(|secret|x-hub|\.unwrap\(/i.test(code),
+    signed: /signature|constructEvent|createHmac|timingSafeEqual|svix|verif\w*\(|secret|x-hub|\.unwrap\(|webhook_?token|is_?authori[sz]ed\(/i.test(code),
   };
 }
 
 export function factRules({ src, taint, facts, file }) {
   const { importOf, findVariable } = taint;
+  const { guardNames, known } = createGates({ src, taint });
+  const { isRouter, isMadeHere, isRequest, routerName, pluginRouter, otherWay, prefixIn, fieldText, hooksOf } = createRouters({ src, taint });
+  const byFile = routesOfFile(file.path);
+
+  // Functions that look at the request for this one, such as const user = await whoIs(req, res)
+  function helpersOf(fn) {
+    const found = [];
+    walk(fn.body, (n) => {
+      if (n.type !== 'CallExpression' || found.length > 20 || !n.arguments.some((a) => /\b(?:req|request|ctx|context|headers|cookies)\b/.test(src.getText(a).slice(0, 80)))) return true;
+      const from = importOf(n.callee);
+      const def = !from && n.callee.type === 'Identifier' ? findVariable(n.callee)?.defs[0] : null;
+      const own = def?.type === 'FunctionName' ? def.node : unwrap(def?.node?.init);
+      if (from?.module) found.push({ module: from.module, name: from.name });
+      else if (isFunction(own) && own !== fn && LOGIN_CHECK.test(codeOf(src, own))) found.push({ auth: true });
+      return true;
+    });
+    return found;
+  }
+  const isHono = /\bfrom\s+['"]hono\b/.test(src.text);
+  const about = (fn) => ({ ...describe(src, fn), helpers: helpersOf(fn), passes: letsAllThrough(src, fn) });
+
   const importing = (source, node, names = []) => {
     if (typeof source === 'string' && source) facts.imports.push({ source, line: node.loc.start.line, names });
   };
-
-  function isRouter(node) {
-    const n = unwrap(node);
-    if (!n) return false;
-    if (n.type === 'CallExpression' && calleeName(n) === 'route') return true;
-    if (n.type === 'CallExpression' && METHODS.test(calleeName(n) ?? '')) return isRouter(receiverOf(n));
-    if (n.type !== 'Identifier') return false;
-    const init = unwrap(findVariable(n)?.defs[0]?.node?.init);
-    if (init) {
-      const code = src.getText(init);
-      if (/^(await\s+)?(express|fastify|Fastify|restify\.createServer)\(|Router\(|new\s+(Hono|Koa|Router|Elysia|OpenAPIHono)\b|express\.Router|jsonServer/.test(code)) return true;
-      return false;
-    }
-    return /^(app|router|server|api|fastify|routes?)$/i.test(n.name) || /Router$|Routes$/.test(n.name);
-  }
-
-  // Whether the thing that answers is made in this file, as in const app = express().
-  function isMadeHere(node) {
-    let n = unwrap(node);
-    while (n?.type === 'CallExpression') n = unwrap(receiverOf(n));
-    return n?.type === 'Identifier' && Boolean(findVariable(n)?.defs[0]?.node?.init);
-  }
-
-  // api.post('/login', data) in a web page looks like a server address, but it asks a server for something:
-  // its answer is used, or it hands over data where a server would name a function.
-  function isRequest(call) {
-    let n = call;
-    for (;;) {
-      const p = n.parent;
-      if (p.type === 'ChainExpression' || p.type.startsWith('TS')) n = p;
-      else if (p.type === 'MemberExpression' && p.object === n && p.parent.type === 'CallExpression' && p.parent.callee === p) {
-        if (!METHODS.test(propName(p) ?? '')) return true;
-        n = p.parent;
-      } else break;
-    }
-    if (/^(ReturnStatement|AwaitExpression|VariableDeclarator|AssignmentExpression|CallExpression|ArrayExpression|Property|YieldExpression)$/.test(n.parent.type)) return true;
-    const last = unwrap(call.arguments.at(-1));
-    if (last?.type === 'ObjectExpression') return !['handler', 'preHandler', 'schema', 'onRequest'].some((k) => last.properties.some((p) => keyName(p) === k));
-    return last?.type === 'Identifier' && n.parent.type === 'ArrowFunctionExpression' && findVariable(last)?.defs[0]?.type === 'Parameter';
-  }
 
   // `/tutorial/${page}` → /tutorial/:page
   function templatePath(node) {
@@ -102,30 +82,16 @@ export function factRules({ src, taint, facts, file }) {
       const e = unwrap(node.expressions[i]);
       if (!e) return q.value.cooked ?? '';
       const init = e.type === 'Identifier' ? findVariable(e)?.defs[0]?.node?.init : null;
-      const known = init ? staticString(init) : null;
+      const known = init ? staticString(init) : fieldText(e);
       const isPrefix = i === 0 && !node.quasis[0].value.raw; // `${PREFIX}/users`
       return `${q.value.cooked ?? ''}${known ?? (isPrefix ? '' : `:${pathOf(e)?.at(-1) ?? 'value'}`)}`;
     }).join('').slice(0, 80);
   }
 
-  function guardNames(nodes) {
-    const names = [];
-    for (const node of nodes) {
-      const n = unwrap(node);
-      if (!n) continue;
-      const def = n.type === 'Identifier' ? findVariable(n)?.defs[0] : null;
-      const own = isFunction(n) ? n : def?.type === 'FunctionName' ? def.node : unwrap(def?.node?.init);
-      if (n.type === 'ArrayExpression') names.push(...guardNames(n.elements));
-      else if (isFunction(own) && LOGIN_CHECK.test(codeOf(src, own)) && !NOT_GUARD.test(n.name ?? '')) names.push(n.name && GUARD_NAME.test(n.name) ? n.name : 'login check');
-      else if (!isFunction(n)) names.push(src.getText(n).replace(/\s+/g, ' ').slice(0, 60));
-    }
-    return names.filter((name) => name === 'login check' || (GUARD_NAME.test(name) && !NOT_GUARD.test(name)));
-  }
-
   // Checks from other files whose name gives nothing away. Whether they look at the login is found out later.
   function otherChecks(nodes) {
     return nodes.map(unwrap).flatMap((n) => (n?.type === 'ArrayExpression' ? n.elements.map(unwrap) : [n]))
-      .filter((n) => n && !isFunction(n) && !guardNames([n]).length).map(targetOf).filter((t) => t.module?.startsWith('.'));
+      .filter((n) => n && !isFunction(n) && !guardNames([n]).length).map(targetOf).filter((t) => t.module);
   }
 
   // require('./x') or require('./x').name, written in place.
@@ -149,29 +115,41 @@ export function factRules({ src, taint, facts, file }) {
       wrapped = true;
       n = unwrap(n.arguments[0]);
     }
-    if (isFunction(n)) return { info: { ...describe(src, n), wrapped } };
+    if (isFunction(n)) return { info: { ...about(n), wrapped } };
     if (n?.type === 'CallExpression' && importOf(n.callee)) return { module: importOf(n.callee).module, name: '*', wrapped }; // userRoutes(db)
     if (n?.type === 'MemberExpression' && calleeName({ callee: n }) === 'bind') n = unwrap(n.object);
     const from = importOf(n);
     if (from) return { module: from.module, name: from.name, wrapped };
     const path = pathOf(n);
     if (!path) return {};
-    if (n.type === 'MemberExpression' && n.object.type === 'Identifier') {
-      // const orders = new OrderController(); router.get('/', orders.list)
-      const init = unwrap(findVariable(n.object)?.defs[0]?.node?.init);
+    if (n.type === 'MemberExpression' && (n.object.type === 'Identifier' || n.object.object?.type === 'ThisExpression')) {
+      // const orders = new OrderController(); router.get('/', orders.list), or this.orders.list in a class
+      const init = unwrap(n.object.type === 'Identifier' ? findVariable(n.object)?.defs[0]?.node?.init : fieldValue(n.object));
       const kind = init?.type === 'NewExpression' || init?.type === 'CallExpression' ? importOf(init.callee) : null;
       if (kind?.module?.startsWith('.')) return { module: kind.module, name: path.at(-1), wrapped };
     }
     if (n.type === 'Identifier') {
       const def = findVariable(n)?.defs[0];
       const fn = def?.type === 'FunctionName' ? def.node : unwrap(def?.node?.init);
-      if (isFunction(fn)) return { info: { ...describe(src, fn), wrapped } };
+      if (isFunction(fn)) return { info: { ...about(fn), wrapped } };
       if (fn?.type === 'CallExpression') {
         const inner = targetOf(fn);
         if (inner.info) return inner;
       }
     }
     return { local: path.at(-1), wrapped };
+  }
+
+  // this.orders, where the class has orders = new OrderController()
+  function fieldValue(member) {
+    let found = null;
+    const name = propName(member);
+    walk(src.ast, (n) => {
+      if (n.type === 'PropertyDefinition' && keyName(n) === name && n.value) found ??= n.value;
+      else if (n.type === 'AssignmentExpression' && pathOf(n.left)?.join('.') === `this.${name}`) found ??= n.right;
+      return !found;
+    });
+    return found;
   }
 
   // Whether the router was handed in: module.exports = (app) => { app.get(...) }
@@ -204,20 +182,29 @@ export function factRules({ src, taint, facts, file }) {
       router,
       line: call.loc.start.line,
       guards: guardNames(handlers.slice(0, -1)),
+      known: known(handlers.slice(0, -1)),
       others: otherChecks(handlers.slice(0, -1)),
       validated: hasSchema || handlers.slice(0, -1).some((h) => SCHEMA.test(src.getText(h).slice(0, 2000))),
       handler: handlers.length ? targetOf(handlers.at(-1)) : {},
     });
   }
 
+  // Something that a router uses for all addresses, or for those below a path: checks and other routers.
+  function addUse(on, line, { path, checks = [], targets = [], isEverywhere = false, ...more }) {
+    facts.uses.push({
+      ...more, router: routerName(on), path, isExact: isHono && path !== '' && !path.includes('*'), line: isEverywhere ? 0 : line,
+      guards: guardNames(checks), known: known(checks), others: otherChecks(checks), targets,
+    });
+  }
+
   function exported(name, node) {
     const fn = unwrap(node);
     const inner = fn?.type === 'CallExpression' ? unwrap(fn.arguments.find((a) => isFunction(unwrap(a)))) : fn;
-    if (isFunction(inner)) facts.exports[name] = { ...describe(src, inner), wrapped: inner !== fn && /async|catch|wrap|try|handler/i.test(calleeName(fn) ?? '') };
+    if (isFunction(inner)) facts.exports[name] = { ...about(inner), wrapped: inner !== fn && /async|catch|wrap|try|handler/i.test(calleeName(fn) ?? '') };
     else if (fn?.type === 'Identifier') {
       const def = findVariable(fn)?.defs[0];
       const target = def?.type === 'FunctionName' ? def.node : unwrap(def?.node?.init);
-      if (isFunction(target)) facts.exports[name] = describe(src, target);
+      if (isFunction(target)) facts.exports[name] = about(target);
       else if (target?.type === 'CallExpression' && target.arguments.length) exported(name, target);
       else facts.exports[name] ??= {};
     } else facts.exports[name] ??= {};
@@ -248,20 +235,18 @@ export function factRules({ src, taint, facts, file }) {
         const local = s.local.name;
         if (!node.source && local) exported(s.exported.name ?? s.exported.value, s.local);
       }
-      if (isFunction(d) && /(^|\/)route\.\w+$/.test(file.path) && /^(GET|POST|PUT|PATCH|DELETE)$/.test(d.id?.name ?? '')) addNextRoute(d.id.name, d);
-      for (const v of d?.type === 'VariableDeclaration' ? d.declarations : []) {
-        if (/(^|\/)route\.\w+$/.test(file.path) && /^(GET|POST|PUT|PATCH|DELETE)$/.test(v.id.name ?? '') && isFunction(unwrap(v.init))) addNextRoute(v.id.name, unwrap(v.init));
-      }
+      if (isFunction(d)) addFileRoute(d.id?.name, d);
+      for (const v of d?.type === 'VariableDeclaration' ? d.declarations : []) addFileRoute(v.id.name, v.init);
     },
     'ExportAllDeclaration'(node) {
       importing(node.source.value, node);
     },
     'ExportDefaultDeclaration'(node) {
       if (isFunction(node.declaration)) {
-        facts.exports.default = describe(src, node.declaration);
-        if (/(^|\/)pages\/api\//.test(file.path)) addNextRoute('ALL', node.declaration);
+        facts.exports.default = about(node.declaration);
       } else if (node.declaration.type === 'ObjectExpression') exportObject(node.declaration);
       else exported('default', node.declaration);
+      addFileRoute('default', node.declaration);
     },
     'ImportExpression'(node) {
       importing(staticString(node.source), node);
@@ -277,7 +262,7 @@ export function factRules({ src, taint, facts, file }) {
         let base = unwrap(on);
         while (base?.type === 'CallExpression' && METHODS.test(calleeName(base) ?? '')) base = unwrap(receiverOf(base));
         if (base?.type === 'CallExpression' && calleeName(base) === 'route') {
-          addRoute(node, name, staticString(base.arguments[0]), pathOf(receiverOf(base))?.join('.') ?? '', node.arguments);
+          addRoute(node, name, staticString(base.arguments[0]), routerName(receiverOf(base)), node.arguments);
           return;
         }
         const first = staticString(node.arguments[0]);
@@ -285,29 +270,33 @@ export function factRules({ src, taint, facts, file }) {
         const options = unwrap(node.arguments[1]);
         const handlers = node.arguments.slice(1);
         const hasSchema = options?.type === 'ObjectExpression' && options.properties.some((p) => keyName(p) === 'schema');
-        if (options?.type === 'ObjectExpression') {
-          const hooks = options.properties.filter((p) => /^(preHandler|onRequest|preValidation|beforeHandle)$/.test(keyName(p) ?? '')).map((p) => p.value);
-          handlers.splice(0, 1, ...hooks);
-        }
+        if (options?.type === 'ObjectExpression') handlers.splice(0, 1, ...hooksOf(options));
         const list = unwrap(node.arguments[0]);
         const paths = list.type === 'ArrayExpression' ? list.elements.map(staticString).filter(Boolean) : [];
-        for (const path of paths.length ? paths : [first ?? (list.type === 'TemplateLiteral' ? templatePath(list) : src.getText(list).slice(0, 60))]) addRoute(node, name, path, pathOf(on)?.join('.') ?? '', handlers, hasSchema);
+        for (const path of paths.length ? paths : [first ?? (list.type === 'TemplateLiteral' ? templatePath(list) : src.getText(list).slice(0, 60))]) addRoute(node, name, path, routerName(on), handlers, hasSchema);
       }
       if (name === 'use' && isRouter(receiverOf(node))) {
         const args = [...node.arguments];
         const at = args.length ? staticString(args[0]) : null;
-        if (at !== null) args.shift();
-        for (const { path, target } of args.length === 2 ? listedRouters(args[0], args[1]) : []) facts.uses.push({ router: pathOf(receiverOf(node))?.join('.') ?? '', path, line: node.loc.start.line, guards: [], targets: [{ ...targetOf(target), text: src.getText(target) }] });
-        facts.uses.push({
-          router: pathOf(receiverOf(node))?.join('.') ?? '',
-          path: at ?? '',
-          line: node.loc.start.line,
-          guards: guardNames(args),
-          others: otherChecks(args),
-          targets: args.map((a) => ({ ...targetOf(a), text: src.getText(a).replace(/\s+/g, ' ').slice(0, 60) })),
-        });
+        const several = unwrap(args[0])?.type === 'ArrayExpression' ? unwrap(args[0]).elements.map(staticString) : []; // app.use(['/orders', '/users'], check)
+        const paths = several.length && !several.includes(null) ? several : [at ?? ''];
+        if (at !== null || paths === several) args.shift();
+        for (const { path, target } of args.length === 2 ? listedRouters(args[0], args[1]) : []) addUse(receiverOf(node), node.loc.start.line, { path, targets: [{ ...targetOf(target), text: src.getText(target) }] });
+        const targets = args.map((a) => ({ ...targetOf(a), text: src.getText(a).replace(/\s+/g, ' ').replace(/\.(?:routes|middleware)\(\)$/, '').slice(0, 60), label: nameOf(a).slice(0, 60) }));
+        for (const path of paths.slice(0, 40)) addUse(receiverOf(node), node.loc.start.line, { path, checks: args, targets });
       }
+      const other = otherWay(node, name ?? '');
+      if (other?.use) {
+        const { targets = [], alias, ...use } = other.use;
+        const plugins = targets.map((t) => [pluginRouter(t), t]).map(([router, t]) => (router === null ? { ...targetOf(t), text: src.getText(t).slice(0, 60) } : { text: router }));
+        addUse(receiverOf(node), node.loc.start.line, { ...use, targets: alias ? [{ text: alias }] : plugins });
+      } else if (other?.route) {
+        const { methods, path, handlers, hasSchema } = other.route;
+        for (const method of methods.length ? methods.slice(0, 7) : ['all']) if (METHODS.test(method.toLowerCase())) addRoute(node, method.toLowerCase(), path, routerName(receiverOf(node)), handlers, hasSchema);
+      }
+      addPrefix(node);
     },
+    'NewExpression': addPrefix,
     'AssignmentExpression'(node) {
       const path = pathOf(node.left);
       if (!path) return;
@@ -317,11 +306,17 @@ export function factRules({ src, taint, facts, file }) {
         else if (right.type === 'ObjectExpression') exportObject(right);
         else exported('default', right);
       } else if (path[0] === 'exports' && path[1]) exported(path[1], right);
-      else if (path[0] === 'this' && path.length === 2 && isFunction(right)) facts.exports[path[1]] ??= describe(src, right);
+      else if (path[0] === 'this' && path.length === 2 && isFunction(right)) facts.exports[path[1]] ??= about(right);
+    },
+    // class OrderController { remove = catchAsync(async (req, res) => { … }) }
+    'PropertyDefinition'(node) {
+      const name = keyName(node);
+      const value = unwrap(node.value);
+      if (name && !facts.exports[name] && (isFunction(value) || (value?.type === 'CallExpression' && value.arguments.some((a) => isFunction(unwrap(a)))))) exported(name, value);
     },
     'MethodDefinition'(node) {
       const name = keyName(node);
-      if (name && name !== 'constructor' && isFunction(node.value)) facts.exports[name] ??= describe(src, node.value);
+      if (name && name !== 'constructor' && isFunction(node.value)) facts.exports[name] ??= about(node.value);
       // NestJS: @Post('path') on a method of a @Controller('base') class.
       const owner = node.parent.parent;
       const isController = (owner.decorators ?? []).find((d) => calleeName(d.expression) === 'Controller');
@@ -334,15 +329,34 @@ export function factRules({ src, taint, facts, file }) {
       const open = (node.decorators ?? []).some((d) => /Public|Skip\w*Auth|AllowAnonymous|NoAuth/i.test(noteOf(d)));
       facts.routes.push({
         method: calleeName(verb.expression).toUpperCase(),
-        path: `/${[staticString(isController.expression.arguments[0]), staticString(verb.expression.arguments[0])].filter(Boolean).join('/')}`,
-        router: '', line: node.loc.start.line, guards: open ? ['public on purpose'] : guards, handler: { info: describe(src, node.value) }, nest: true,
+        path: `/${[pathIn(isController.expression.arguments[0]), pathIn(verb.expression.arguments[0])].filter(Boolean).join('/')}`,
+        router: '', line: node.loc.start.line, guards: open ? ['public on purpose'] : guards, handler: { info: about(node.value) }, nest: true,
       });
     },
   };
 
-  function addNextRoute(method, fn) {
-    const path = `/${file.path.replace(/^(.*\/)?(src\/)?(app|pages)\//, '').replace(/(^|\/)route\.\w+$|\.\w+$|\/index\.\w+$/, '').replace(/\([^)]*\)\/?/g, '')}`;
-    facts.routes.push({ method, path, router: '', line: fn.loc.start.line, guards: [], handler: { info: describe(src, fn) }, next: true });
+  // @Controller('orders') or @Controller({ path: 'orders', version: '1' })
+  function pathIn(node) {
+    return staticString(node) ?? staticString(getProp(node, 'path')?.value);
+  }
+
+  function addPrefix(node) {
+    const found = prefixIn(node);
+    if (found) facts.prefixes.push(found);
+  }
+
+  // A file that is an address by itself, as in Next.js, SvelteKit, Nuxt, Remix and Astro.
+  function addFileRoute(name, node) {
+    const method = name && node ? byFile?.methodOf(name) : null;
+    if (!method || (byFile.needs && !byFile.needs.test(src.getText(node).slice(0, 200)))) return;
+    let fn = unwrap(node);
+    for (let i = 0; i < 4 && fn && !isFunction(fn); i++) { // withAuth(async (req) => { … }), or a function with a name
+      const def = fn.type === 'Identifier' ? findVariable(fn)?.defs[0] : null;
+      fn = def ? (def.type === 'FunctionName' ? def.node : unwrap(def.node?.init)) : unwrap(fn.arguments?.find((a) => /Function|^CallExpression$|^Identifier$/.test(unwrap(a).type)));
+    }
+    if (!isFunction(fn)) return;
+    const around = unwrap(node).type === 'CallExpression' ? guardNames([unwrap(node).callee]) : [];
+    facts.routes.push({ method, path: byFile.path, router: '', line: fn.loc.start.line, guards: around, handler: { info: about(fn) }, next: true });
   }
 
   function exportObject(object) {

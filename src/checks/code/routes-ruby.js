@@ -1,4 +1,5 @@
 // The addresses of Rails (config/routes.rb) and Sinatra apps, and the checks in front of them.
+import { ABOUT_LOGIN, hasOtherJob } from '../login-names.js';
 import { blockFunction, GUARD, joined, pathsIn } from './paths.js';
 import { valuesOf } from './trees.js';
 import { plainOf } from './words.js';
@@ -8,7 +9,7 @@ const VERB = /^(get|post|put|patch|delete|match)$/;
 // unless current_user … redirect_to login_path, head :unauthorized
 const TURNS_AWAY = /\b401\b|unauthorized|head\s+:forbidden|(?:unless\s+\(?\s*|!\s*)(?:current_user|session\[|logged_in|signed_in|user_signed_in)|current_user\.(?:nil|blank)\?|redirect_to\s*\(?\s*(?:login|new_session|sign_in)/;
 const LOOKS_UP = /^(?:set|load|find|get|fetch|correct|check|ensure|require|authorize|verify|assign)_/; // before_action :set_article
-const OFTEN = /verify_authenticity|set_locale|log|cors|format|json|layout|time_?zone|configure|protect_from|exception/i;
+const OFTEN = /verify_authenticity|set_locale|logg(?:er|ing)|(?:^|_)logs?(?:$|_(?!in\b|on\b|out\b))|cors|format|json|layout|time_?zone|configure|protect_from|exception/i;
 
 const word = (seq) => {
   const v = seq?.find((x) => x.op === undefined);
@@ -26,7 +27,15 @@ const labelled = (args, name) => args.find((a) => a.label === name);
 const camel = (name) => name.split('_').map((x) => x[0]?.toUpperCase() + x.slice(1)).join('');
 const singular = (name) => name.replace(/ies$/, 'y').replace(/(ss|us)$/, '$1').replace(/([^s])s$/, '$1');
 
+// Some checks only find out who someone is, and let everyone through: def authenticate_user; @user = User.find_by(…); end
+const STOPS = /\b(?:redirect\w*|render\w*|head|raise|throw|halt|super|warden|yield|deny\w*|den(?:y|ied)\w*|unauthori[sz]ed\w*|forbid\w*|forbidden|not_authenticated|request_http_\w+|\w*(?:require|ensure|authenticat|authori[sz]|verif|protect|check)\w*)\b|\w!(?!=)/;
+function neverStops(n) {
+  const code = n.text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""').replace(/#[^{\n][^\n]*/g, '').replace(/^\s*(?:private\s+)?def\s+[^\n]*/, '');
+  return code.trim() !== '' && !STOPS.test(code);
+}
+
 export function railsRoutes(app, project, add) {
+  const known = new Map(); // Class → the parts it takes in
   const infos = app.infos.filter((i) => i.lang === 'ruby');
   for (const info of infos) if (/(^|\/)config\/routes(\.rb$|\/)/.test(info.file.path)) for (const s of info.statements) if (/(^|\s)routes\.draw\b|\.routes\.(?:draw|append)/.test(info.text.slice(s.start, s.end)) || (/config\/routes\//.test(info.file.path) && !s.inside)) {
     const block = s.items.findLast((w) => w.t === 'block');
@@ -75,7 +84,7 @@ export function railsRoutes(app, project, add) {
       const onMember = word(labelled(args, 'on')) === 'member';
       const base = onMember ? joined(ctx.path.replace(/\/:\w+_id$/, ''), ':id') : word(labelled(args, 'on')) === 'collection' ? ctx.path.replace(/\/:\w+_id$/, '') : ctx.path;
       for (const path of pair ? [pair.label] : first) {
-        const parts = path.replace(/^\/|\(.*\)$/g, '').split('/');
+        const parts = path.replace(/^\/|\(.{0,200}\)$/g, '').split('/');
         const [controller, action] = to?.includes('#') ? to.split('#') : [word(labelled(args, 'controller')) ?? ctx.resource ?? parts.slice(0, -1).join('/'), to ?? word(labelled(args, 'action')) ?? parts.at(-1)];
         for (const method of methods) send(module, controller, action, { method, path: joined(base, path.replace(/\(\.?:format\)/, '')), ...place, guards: ctx.guards });
       }
@@ -89,8 +98,8 @@ export function railsRoutes(app, project, add) {
     const found = controllerOf(module, controller) ?? (other ? controllerOf(module, other) : null);
     const fn = found ? lineage(found).flatMap((c) => c.methods).find((m) => m.name === action) : null;
     if (isWhole && !fn && found) return; // "resources :x" also makes addresses that nothing answers.
-    const guards = found ? guardsOf(found, action) : { names: [], before: [], central: false };
-    add(fn, { ...route, guards: [...route.guards, ...guards.names], central: guards.central, before: guards.before });
+    const guards = found ? guardsOf(found, action) : { names: [], before: [], central: false, isOpen: false };
+    add(fn, { ...route, guards: [...route.guards, ...guards.names], central: guards.central || guards.isOpen, isOpen: guards.isOpen, before: guards.before });
   }
 
   function controllerOf(module, controller) {
@@ -109,29 +118,50 @@ export function railsRoutes(app, project, add) {
     return all;
   }
 
+  // The parts that a controller takes in from app/controllers/concerns: include Authenticatable
+  function partsOf(cls) {
+    if (known.has(cls)) return known.get(cls);
+    const parts = [];
+    for (const c of lineage(cls)) {
+      const code = c.info.text.slice(c.info.statements[c.from]?.start ?? 0, c.info.statements[c.to - 1]?.end ?? 0);
+      for (const m of code.matchAll(/^[ \t]*include[ \t]+([A-Z][\w:]*(?:[ \t]*,[ \t]*[A-Z][\w:]*)*)/gm)) for (const name of m[1].split(',')) {
+        const part = (app.classes.get(name.trim().split('::').at(-1)) ?? []).find((x) => /\/controllers\//.test(x.info.file.path));
+        if (part && parts.length < 12 && !parts.includes(part)) parts.push(part);
+      }
+    }
+    known.set(cls, parts);
+    return parts;
+  }
+
   // before_action :authenticate_user!, only: [:show]
   function guardsOf(cls, action) {
     const names = [];
+    const left = []; // Checks that somebody switched off for this page
     let central = false;
-    for (const c of lineage(cls).reverse()) {
+    const parts = partsOf(cls);
+    for (const c of [...parts, ...lineage(cls).reverse()]) {
       for (let i = c.from; i < c.to; i++) {
         const s = c.info.statements[i];
-        if (s.level !== c.info.statements[c.from].level) continue;
+        if (!parts.includes(c) && s.level !== c.info.statements[c.from].level) continue; // In a part, they stand inside "included do".
         const v = valuesOf(s, c.info).find((x) => x.op === undefined && x.kind === 'name');
         if (!v || !/^(before_action|before_filter|prepend_before_action|append_before_action|skip_before_action|skip_before_filter|load_and_authorize_resource|authorize_resource|http_basic_authenticate_with|allow_unauthenticated_access|require_unauthenticated_access)$/.test(v.name)) continue;
         const args = v.args ?? [];
         const only = labelled(args, 'only') ? words(labelled(args, 'only')) : null;
-        const applies = (!only || only.includes(action)) && !words(labelled(args, 'except')).includes(action);
-        if (!applies) continue;
         const own = args.filter((a) => !a.label).flatMap(words);
-        if (/^skip_/.test(v.name)) for (const x of own) names.splice(0, names.length, ...names.filter((n) => n.name !== x));
+        const isLeftOut = words(labelled(args, 'except')).includes(action);
+        if (isLeftOut && !/^skip_/.test(v.name)) left.push(...own);
+        if (isLeftOut || (only && !only.includes(action))) continue;
+        if (/^skip_/.test(v.name)) {
+          for (const x of own) names.splice(0, names.length, ...names.filter((n) => n.name !== x));
+          left.push(...own);
+        }
         else if (/unauthenticated_access/.test(v.name)) {
           names.length = 0;
           central = true;
         } else if (/authorize_resource/.test(v.name)) names.push({ name: v.name, text: 'authorize! role' });
         else if (/http_basic/.test(v.name)) names.push({ name: 'http_basic_authenticate_with', text: '' });
         else for (const x of own) {
-          const body = lineage(cls).flatMap((k) => k.methods).find((m) => m.name === x);
+          const body = [...lineage(cls), ...parts].flatMap((k) => k.methods).find((m) => m.name === x);
           names.push({ name: x, body, text: body ? body.info.text.slice(body.head.start, body.info.statements[body.to - 1]?.end ?? body.head.end) : '' });
         }
         if (blockOf(s) && /current_user|session|head|unauthorized|redirect/.test(c.info.text.slice(s.start, blockOf(s).e))) names.push({ name: 'login check', text: '' });
@@ -139,9 +169,9 @@ export function railsRoutes(app, project, add) {
     }
     // Rails 8: include Authentication
     if (lineage(cls).some((c) => /\binclude\s+Authentication\b/.test(c.info.text)) && !central) names.push({ name: 'require_authentication', text: '' });
-    const isGuard = (n) => (n.name === 'login check' || (GUARD.test(n.name) && !OFTEN.test(n.name)) || TURNS_AWAY.test(n.text)) && !(n.body && /^(set|load|find|get)_/.test(n.name) && !TURNS_AWAY.test(n.text));
+    const isGuard = (n) => (n.name === 'login check' || (GUARD.test(n.name) && !OFTEN.test(n.name) && !hasOtherJob(n.name) && !(n.body && (neverStops(n) || !ABOUT_LOGIN.test(n.text.slice(n.text.indexOf('\n')))))) || TURNS_AWAY.test(n.text)) && !(n.body && /^(set|load|find|get)_/.test(n.name) && !TURNS_AWAY.test(n.text));
     const real = names.filter(isGuard);
-    return { names: [...new Set(real.map((n) => (GUARD.test(n.name) ? n.name : 'login check')))], before: names.filter((n) => n.body && !real.includes(n) && LOOKS_UP.test(n.name)).map((n) => n.body), central };
+    return { names: [...new Set(real.map((n) => (GUARD.test(n.name) ? n.name : 'login check')))], before: names.filter((n) => n.body && !real.includes(n) && LOOKS_UP.test(n.name)).map((n) => n.body), central, isOpen: !real.length && left.some((x) => GUARD.test(x) && !OFTEN.test(x) && !hasOtherJob(x)) };
   }
 }
 

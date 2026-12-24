@@ -56,7 +56,7 @@ function findKeys(file, project, report) {
   for (const { name, re, level } of KEY_PATTERNS) {
     for (const m of file.text.matchAll(re)) {
       if (name === 'Private key') {
-        const body = file.text.slice(m.index + m[0].length, m.index + 400).replace(/\\[rn]|\s|["'`+]/g, '');
+        const body = file.text.slice(m.index + m[0].length, m.index + 400).replace(/\\[rn]|\s|["'`+]/g, '').split('-----')[0];
         if (!/^[A-Za-z0-9+/=:,.-]{60,}/.test(body) || isMadeUp(body.slice(0, 80))) continue;
         hit('private-key-file', m.index, 'confirmed');
         continue;
@@ -76,7 +76,10 @@ function findKeys(file, project, report) {
   if (!isPrivateEnv) {
     for (const m of file.text.matchAll(DB_URL)) {
       if (isSamplePassword(m[3], m[4]) || /^\s*(#|\/\/|\*)/.test(file.lines[file.lineAt(m.index) - 1])) continue;
-      hit('database-password-in-url', m.index, 'confirmed', `${m[1]} at ${m[4]}`, m[3]);
+      // The name of a container, such as "postgres:5432", can only be reached by the containers next to it.
+      const isNearby = !/[.\]]/.test(m[4]);
+      if (isNearby && (file.lang === 'docs' || SAMPLE_ENV.test(file.name))) continue;
+      hit('database-password-in-url', m.index, isNearby ? 'potential' : 'confirmed', `${m[1]} at ${m[4]}`, m[3]);
     }
   }
   void project;

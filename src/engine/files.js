@@ -99,7 +99,9 @@ const withoutPackage = (path) => (/\.(java|kt|scala|groovy)$/i.test(path) ? path
 
 export function isTestPath(fullPath) {
   const path = withoutPackage(fullPath);
-  return /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright|__mocks__|mocks?|__fixtures__|fixtures|testdata|testing|test-utils|benchmarks?|\.storybook)\//i.test(path)
+  return /(^|\/)(tests?|__tests__|specs?|e2e|cypress|playwright|__mocks__|mocks?|__fixtures__|fixtures|testdata|testing|test-utils|benchmarks?|\.storybook|\.maestro)\//i.test(path)
+    || /(^|\/)(\w+[-_.])?fixtures?\.[a-z]+$|[a-z]Fixtures?\.[a-z]+$/.test(path)
+    || /(^|\/)[a-z]+test\/[^/]+\.go$/.test(path) // Go keeps helpers for tests in folders such as "httptest"
     || /(^|\/)(test_[^/]+|tests?|conftest)\.py$/i.test(path)
     || /[._-](test|spec|cy|e2e|stories|mock)\.[a-z]+$/i.test(path)
     || /(Test|Tests|Spec|IT)\.(java|kt|cs|php|scala|swift)$/.test(path)
@@ -112,7 +114,7 @@ export function isExamplePath(path) {
 
 // Sample records that fill an empty database.
 export function isSampleData(path) {
-  return /(^|\/)_?(seed(er)?s?|fixtures?|dummy|mock|sample)([-_.][^/]*)?(\/|\.\w+$)|(^|\/)_data\//i.test(path);
+  return /(^|\/)_?(seed(er)?s?|fixtures?|dummy|mock|fake|sample)([-_.][^/]*)?(\/|\.\w+$)|(^|\/)_data\/|[-_.]test[-_]?(db|database|data|users?)\.\w+$/i.test(path);
 }
 
 export const LOCK_FILES = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|composer\.lock|poetry\.lock|pipfile\.lock|uv\.lock|pdm\.lock|gemfile\.lock|cargo\.lock|go\.sum|packages\.lock\.json|pubspec\.lock|podfile\.lock|gradle\.lockfile|mix\.lock|flake\.lock|deno\.lock)$/i;
@@ -185,6 +187,7 @@ export function notHandWritten(path, text) {
   if (!/\.(js|mjs|cjs|css|ts|jsx|tsx|py|php|java|go|cs|rb|kt|dart|rs|c|h|cc|cpp|cxx|hpp|swift|scala)$/i.test(path)) return null;
   const head = text.slice(0, 1500);
   if (MADE_BY_TOOL.some((pattern) => pattern.test(head)) && !/create[- ]react[- ]app|bootstrapped/i.test(head)) return 'generated file';
+  if (/\bmoduleOverrides\b/.test(text) && /\bHEAPU8\b/.test(text)) return 'generated file'; // C++ that Emscripten turned into JavaScript
   if (LIBRARY_NAME.test(path) && (text.length > 30000 || /@license|\(c\)|copyright|licensed under|^\s*\/\*!/i.test(head))) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && beginsAsLibrary(text)) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && text.length > 4000) {

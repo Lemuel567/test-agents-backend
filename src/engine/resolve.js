@@ -56,7 +56,7 @@ function shortcuts(project) {
         }
       }
       if (options.baseUrl) list.push({ dir: file.dir, prefix: '', folder: base, soft: true });
-    } else if (/^(vite|vitest|webpack|craco|next|nuxt|astro|svelte|quasar|vue|babel|metro)\.config\.\w+$|^\.babelrc/.test(file.name)) {
+    } else if (/^(vite|vitest|webpack|rspack|rsbuild|craco|next|nuxt|astro|svelte|quasar|vue|babel|metro)\.config\.\w+$|^\.babelrc/.test(file.name)) {
       for (const m of file.text.matchAll(/['"]?([@~#$][\w/-]*|[\w-]+)['"]?\s*:\s*(?:path\.resolve\(\s*(?:__dirname|import\.meta\.dirname)\s*,\s*|resolve\(\s*__dirname\s*,\s*|fileURLToPath\(\s*new URL\(\s*)?['"](\.{0,2}\/?[\w./-]+)['"]/g)) {
         const folder = join(file.dir, m[2]);
         if (folder !== null && /alias/.test(file.text)) list.push({ dir: file.dir, prefix: m[1], folder, soft: !/^[@~#$]/.test(m[1]) });
@@ -76,7 +76,7 @@ export function createResolver(project) {
   }
   const aliases = shortcuts(project);
   const ownNames = new Set(project.packages.map((p) => p.json.name).filter(Boolean));
-  const isLeftOut = (path) => project.skippedFolders.some((f) => path === f.path || path.startsWith(`${f.path}/`)) || project.isIgnored(path) || project.isIgnored(`${path}/x`) || /(^|\/)(node_modules|dist|build|out|generated|__generated__|\.next|\.nuxt|\.svelte-kit)(\/|$)/.test(path);
+  const isLeftOut = (path) => project.skippedFolders.some((f) => path === f.path || path.startsWith(`${f.path}/`)) || project.isIgnored(path) || project.isIgnored(`${path}/x`) || ['.ts', '.js', '.tsx', '.json'].some((e) => project.isIgnored(path + e)) || /(^|\/)(node_modules|dist|build|out|generated|__generated__|\.next|\.nuxt|\.svelte-kit)(\/|$)/.test(path);
 
   function candidates(path) {
     const list = path ? [path] : [];
@@ -94,7 +94,10 @@ export function createResolver(project) {
     if (folders.has(path)) {
       const main = project.packages.find((p) => p.dir === path)?.json.main;
       const target = main ? join(path, main) : null;
-      if (target && target !== path) return find(target);
+      const found = target && target !== path ? find(target) : null;
+      if (found) return found;
+      // Its main file may only come to life when the package is built: "main": "dist/index.js"
+      if (target && target !== path) return find(`${path}/src/index`) ?? (isLeftOut(target) || /(?:^|\/)(?:dist|build|lib|out|es|cjs|esm)\//.test(main) ? { kind: 'unknown' } : null);
     }
     const other = list.map((p) => lower.get(p.toLowerCase())).find(Boolean);
     if (other) return { kind: 'wrong-case', path: other };
@@ -120,6 +123,9 @@ export function createResolver(project) {
       const target = join(a.folder, rest);
       const found = target === null ? null : find(target);
       if (found) return found;
+      // The app's own package may have the same name as the shortcut: "@acme/common/src/dates"
+      const own = project.packages.find((p) => p.json.name && p.json.name === packageName(name));
+      if (own && find(join(own.dir, name.slice(own.json.name.length)) ?? '')) return { kind: 'own-package', name: own.json.name };
       if (!a.soft && a.prefix) return { kind: isLeftOut(target ?? '') || project.incomplete ? 'unknown' : 'missing', path: target };
     }
     if (PROVIDED.test(name) || /^@\//.test(name) || name.startsWith('/')) return { kind: 'unknown' };

@@ -86,6 +86,7 @@ export function checkIdentity(fn, { project, report }) {
     if (!from || from.inAddress || s.kind === 'member' && /\b(?:req|request|session|res)\W*$/.test(fn.text.slice(Math.max(0, s.index - 12), s.index))) continue;
     if (!/create|insert|save|new\s|build|add|make/i.test(fn.text) || !fn.routes.some((r) => /^(?:POST|ALL)$/.test(r.method))) continue;
     if (/^(?:user|owner|author|customer|sender|buyer)$/i.test(s.name) && !/id\b|user|owner|author|customer|sender|buyer/i.test(s.value)) continue;
+    if (/^[^,;{}]{0,120},\s*["']?(?:password|passwd|pwd|pass)\b/.test(fn.text.slice(s.index, s.index + 200))) continue; // createConnection({ user: …, password: … })
     return void report({ rule: 'identity-from-browser', file: fn.file.path, line: fn.lineAt(s.index), certainty: isLoggedIn(fn.text) ? 'potential' : 'likely', note: `${s.name} = ${brief(s.value)}, although people are logged in here` });
   }
 }
@@ -94,7 +95,8 @@ export function checkIdentity(fn, { project, report }) {
 const NEW_PASSWORD = 'password|pass_?word_?hash|hashed_?password|passwd|pwd|encrypted_?password|password_?digest';
 const CHANGES = /(?:change|update|edit|set|new|modify)_?(?:my_?|user_?|own_?)?(?:password|passwd|pwd)|(?:password|passwd|pwd)s?_?(?:change|update|edit)?(?:\b|_)/i;
 const OTHER_WAY = /forg[eo]t|reset|recover|invit|activat|first|initial|sign_?up|regist|token|verify|otp|admin|create|set_?up|install|seed|log_?in/i;
-const KNOWS_OLD = /compare\w*\(|check_?password|password_verify|verify_?password|Hash::check|\.matches\(|CheckPassword|CompareHashAndPassword|ChangePasswordAsync|authenticate\w*\(|(?:current|old|existing|previous|present)_?-?(?:password|pass\b|pwd|passwd)|(?:password|pass|pwd)_?(?:old|current)|isMatch|is_?valid_?password|valid_?password|VerifyHashedPassword|verify\(|PasswordChangeForm|update_with_password|updatePassword\(|reauth|validPassword|checkpw/i;
+// AddPasswordAsync only works for people who have no password yet.
+const KNOWS_OLD = /\bsudo|require_sudo|re_?auth|confirm_?password|password[._]confirm|recent_?login|RequirePassword|AddPasswordAsync|compare\w*\(|check_?password|password_verify|verify_?password|Hash::check|\.matches\(|CheckPassword|CompareHashAndPassword|ChangePasswordAsync|authenticate\w*\(|(?:current|old|existing|previous|present)_?-?(?:password|pass\b|pwd|passwd)|(?:password|pass|pwd)_?(?:old|current)|isMatch|is_?valid_?password|valid_?password|VerifyHashedPassword|verify\(|PasswordChangeForm|update_with_password|updatePassword\(|reauth|validPassword|checkpw/i;
 
 export function checkPasswordChange(fn, { report }) {
   if (!fn.isGuarded || fn.forAdmins || !fn.routes.some((r) => /^(?:POST|PUT|PATCH|ALL)$/.test(r.method))) return;

@@ -137,7 +137,7 @@ export function shorten(text, max = 60) {
 
 // Visits every node below `root`. Return false from `visit` to leave a branch out.
 export function walk(root, visit) {
-  const stack = [root];
+  const stack = root ? [root] : []; // Such as the first argument of a call without any
   while (stack.length) {
     const node = stack.pop();
     if (visit(node) === false) continue;

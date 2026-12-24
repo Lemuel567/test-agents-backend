@@ -4,6 +4,10 @@
 export const PUBLIC_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|sign-?up|register|registration|log-?out|log-?off|sign-?out|auth|oauth2?|sso|callback|forgot\w*|reset\w*|recover\w*|verify\w*|confirm\w*|activat\w*|refresh|token|session|otp|mfa|webhooks?|hooks?|contact\w*|newsletter|subscribe\w*|feedback|captcha|csrf|public|graphql)([/_.:-]|$)/i;
 // These are only harmless to read.
 export const OPEN_TO_READ = /(^|[/_-])(health\w*|ping|status|ready|live|metrics|search|robots|sitemap|favicon|docs|swagger|openapi|version|locale|i18n|error)([/_.:-]|$)/i;
+// The address holds something that only the right person has: /unsubscribe/{signed_name}, /ping/{ping_key}
+export const SECRET_IN_PATH = /[:<{[]\$?(?:\w+:)?(?:signed_?\w+|\w*?(?:signature|secret|token|(?:api|ping|access|share|auth|private|invite|feed)_?key))(?![\w])/i;
+// Only how the page looks to one visitor.
+export const HARMLESS = /(^|\/)(?:locale|language|lang|theme|dark-?mode|color-?scheme|currency|time-?zone|cookie-?consent|consent)s?(?:\/[:<{[][^/]*)?\/?$/i;
 // The page of a person, found by the name that everyone knows them by: /profiles/{username}
 export const PUBLIC_PERSON = /(^|\/)(profiles?|users?|people|members?|authors?|u)\/[^\w/]*(\w+:)?(user_?name|handle|nick_?name|login|slug)\b/i;
 export const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
@@ -19,7 +23,7 @@ export const LIMITER = /rate-?_?limit|ratelimit|slow-?down|throttl|limiter|tooMa
 const LOCKOUT = /brute|login_?attempts?|failed_?(?:logins\b|attempts?|access|(?:login|password)_?(?:count|attempt|tries))|(?:count|number|num|max)_?(?:of_?)?failed|login_?(?:fail\w*_?(?:count|attempt)|tries|retries)|lock(?:ed)?_?until|lockout(?!OnFailure|Enabled|End)|PasswordSignInAsync\([^;]*,\s*(?:lockoutOnFailure\s*:\s*)?true\s*\)|AccessFailedAsync|:lockable|django-?axes/i;
 
 const SESSIONS = /^(express-session|cookie-session)$/;
-const HAS_LOGIN = /jsonwebtoken|jose['"]|passport|express-session|cookie-session|flask_login|flask_jwt|next-auth|lucia|@clerk|OAuth2PasswordBearer|login_required|iron-session|better-auth|springframework\.security|HttpSecurity|org\.apache\.shiro|io\.jsonwebtoken|com\.auth0\.jwt|\bgetSession\([^)]*\)\s*\.setAttribute\(\s*"\w*(?:user|login|auth)|AddAuthentication|SignInManager|FormsAuthentication|golang-jwt|dgrijalva\/jwt|gorilla\/sessions|gin-contrib\/sessions|has_secure_password|authenticate_user|\bsession\[:\w*user\w*\]\s*=|Auth::(?:attempt|login)|auth\(\)->attempt/i;
+const HAS_LOGIN = /jsonwebtoken|@fastify\/(?:jwt|auth|secure-session)|hono\/jwt|koa-jwt|fast-jwt|remix-auth|supabase\.auth|firebase\/auth|jose['"]|passport|express-session|cookie-session|flask_login|flask_jwt|next-auth|lucia|@clerk|OAuth2PasswordBearer|login_required|iron-session|better-auth|springframework\.security|HttpSecurity|org\.apache\.shiro|io\.jsonwebtoken|com\.auth0\.jwt|\bgetSession\([^)]*\)\s*\.setAttribute\(\s*"\w*(?:user|login|auth)|AddAuthentication|SignInManager|FormsAuthentication|golang-jwt|dgrijalva\/jwt|gorilla\/sessions|gin-contrib\/sessions|has_secure_password|authenticate_user|\bsession\[:\w*user\w*\]\s*=|Auth::(?:attempt|login)|auth\(\)->attempt/i;
 const LOGIN_PACKAGE = /spring-boot-starter-security|spring-security|\bdevise\b|sorcery|golang-jwt|gorilla\/sessions|laravel\/(?:sanctum|passport|breeze|fortify)|AspNetCore\.(?:Authentication|Identity)|shiro/i;
 
 export const hasLogin = (project) => HAS_LOGIN.test(project.codeText) || LOGIN_PACKAGE.test(project.packageText);
@@ -36,7 +40,7 @@ export function isLimited(project) {
   return [project.codeText, project.packageText, lists].some((text) => LIMITER.test(text) || LOCKOUT.test(text));
 }
 
-const loginOf = (routes) => routes.find((r) => /^(POST|ALL)$/.test(r.method) && LOGIN_PATH.test(spacedPath(r.path)) && !/refresh|log-?out|csrf/i.test(r.path));
+export const loginOf = (routes) => routes.find((r) => /^(POST|ALL)$/.test(r.method) && LOGIN_PATH.test(spacedPath(r.path)) && !/refresh|log-?out|csrf/i.test(r.path));
 
 function checkGuesses(project, routes, report) {
   const login = loginOf(routes);

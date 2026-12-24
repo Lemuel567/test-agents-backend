@@ -164,6 +164,7 @@ export function checkPasswords(app, fn, hit) {
     } else if (lang === 'csharp' && /(?:^|\.)Cookies\.Append\(\)$/.test(path) && LOGIN_COOKIE.test(name)) {
       weak(name, args[2] ? without([['HttpOnly', !holds(fn, /HttpOnly\s*=\s*false/) && (holds(fn, /HttpOnly\s*=/) || !holds(fn, /new CookieOptions/))], ['Secure', !holds(fn, /Secure\s*=\s*false/) && (holds(fn, /Secure\s*=/) || !holds(fn, /new CookieOptions/))]]) : ['HttpOnly', 'Secure']);
     } else if (lang === 'go' && /^new http\.Cookie\(\)$/.test(path)) {
+      if (/\.AddCookie\(\s*&?\s*$/.test(info.text.slice(Math.max(0, v.s - 40), v.s))) return; // For a request that the app sends itself
       const part = (label) => { const a = args.find((x) => x.label === label); return a ? info.text.slice(a[0]?.s ?? a.s, a.e) : ''; };
       const cookie = /^"([^"]*)"$/.exec(part('Name'))?.[1] ?? '';
       if (!LOGIN_COOKIE.test(cookie) || /csrf/i.test(cookie) || /^(?:""|)$/.test(part('Value')) || /^-/.test(part('MaxAge'))) return;

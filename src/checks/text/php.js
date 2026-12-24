@@ -1,7 +1,7 @@
 // Flaws in PHP code. php-input.js works out which values a visitor can choose.
 import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
-import { isSecretSetting, isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
+import { isDefaultSecret, isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { readPhp } from './php-code.js';
 import { checkPhpHabits } from './php-habits.js';
 import { assignmentIn, createPhpApp, followPhp, passOn } from './php-input.js';
@@ -120,7 +120,7 @@ function checkFile(info, app, project, changed) {
     if (/\b(display_errors)['"]?\s*,\s*['"]?(1|on|true|E_ALL)/i.test(code)) hit('error-details-leak', line, 'likely', 'display_errors shows PHP errors to every visitor');
     if (/\b(die|exit|echo|print)\b[\s\S]*(mysqli_error|mysql_error|->error\b|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
     if (/^\s*extract\s*\(\s*\$_(GET|POST|REQUEST)/.test(code)) hit('mass-assignment', line, 'confirmed', 'extract() lets visitors set any variable');
-    for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate)$/)) if (/\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) hit('mass-assignment', line, 'likely', 'The whole request is passed on');
+    for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate)$/)) if (!/(?:Request|Response|Http|Validator|Mail\w*|Event|Job|Notification)::/.test(c.name) && /\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) hit('mass-assignment', line, 'likely', 'The whole request is passed on');
     // Twig: $twig->createTemplate($text), Laravel: Blade::render($text)
     for (const c of callsIn(bare, /->createTemplate$|(?:^|\\)Blade::(?:render|compileString)$/)) {
       const from = taintOf(c.args[0] ?? '', 'code');
@@ -180,7 +180,7 @@ function checkFile(info, app, project, changed) {
   for (const m of whole.matchAll(/(?:\bgetenv\(\s*['"](\w+)['"]\s*\)|\$_(?:ENV|SERVER)\[\s*['"](\w+)['"]\s*\])\s*(?:\?\?|\?:)\s*(['"])([^'"\n]{3,200})\3|\benv\(\s*['"](\w+)['"]\s*,\s*(['"])([^'"\n]{3,200})\6\s*\)/g)) {
     const name = m[1] ?? m[2] ?? m[5];
     const index = file.text.indexOf(m[0]);
-    if (isSecretSetting(name)) hit('default-secret', index < 0 ? 1 : file.lineAt(index), 'confirmed', `Used when ${name} is missing`, [m[4] ?? m[7]]);
+    if (isDefaultSecret(name, m[4] ?? m[7])) hit('default-secret', index < 0 ? 1 : file.lineAt(index), 'confirmed', `Used when ${name} is missing`, [m[4] ?? m[7]]);
   }
   if (/move_uploaded_file/.test(whole) && !/pathinfo|mime_content_type|finfo_|getimagesize|in_array|allowed|exif_imagetype/i.test(whole)) hit('upload-unrestricted', file.lineAt(Math.max(0, file.text.indexOf('move_uploaded_file'))), 'likely', 'The type of the file is never checked');
   return hits;

@@ -62,7 +62,7 @@ function javaRoutes(app, project, add) {
           const asked = args.find((a) => a.label === 'method');
           const methods = VERBS[note.name] ? [VERBS[note.name]] : asked ? [...info.text.slice(asked.s, asked.e).matchAll(/\b(GET|POST|PUT|PATCH|DELETE)\b/g)].map((m) => m[1]) : ['ALL'];
           const guards = [...outer, ...fn.notes.filter((n) => JAVA_GUARD.test(n.name)).map(noteText)];
-          const open = fn.notes.some((n) => n.name === 'PermitAll' || n.name === 'AnonymousAllowed');
+          const open = fn.notes.some((n) => n.name === 'PermitAll' || n.name === 'AnonymousAllowed' || (n.name === 'PreAuthorize' && /\b(?:permitAll|isAnonymous)\b/.test(noteText(n))));
           for (const a of top.length ? top : ['']) for (const b of own.length ? own : ['']) for (const method of methods) {
             const path = joined(a, b);
             const more = guardsFor(method, path);
@@ -213,6 +213,7 @@ function minimalRoutes(app, info, everywhere, add) {
         const handler = step.args.at(-1);
         const at = handler.findIndex((x) => x.op === '=>');
         const head = at > 0 ? handler.slice(0, at).findLast((x) => x.kind === 'group') : null;
+        const notes = handler.slice(0, Math.max(0, at)).filter((x) => x !== head && x.kind === 'group' && x.name === '[').flatMap((x) => x.args.map((a) => info.text.slice(a.s, a.e).trim())); // [Authorize] async (…) => …
         const block = handler.find((x) => x.kind === 'block')?.block ?? null;
         const named = at < 0 ? app.byName.get(handler.at(-1)?.steps?.at(-1)?.name ?? handler.at(-1)?.name)?.[0] : null;
         const params = (head?.args ?? []).map((a) => {
@@ -221,8 +222,8 @@ function minimalRoutes(app, info, everywhere, add) {
         });
         const fn = named ?? blockFunction(info, s, block, params);
         if (!named) (info.blocks ??= []).push(fn);
-        const open = v.steps.some((x) => x.name === 'AllowAnonymous');
-        add(fn, { method: verb.toUpperCase(), path: joined(prefix, path), file: info.file.path, line: info.file.lineAt(step.s), guards: open ? [] : guards, central: everywhere || open, isOpen: open });
+        const open = v.steps.some((x) => x.name === 'AllowAnonymous') || notes.some((n) => /^AllowAnonymous\b/.test(n));
+        add(fn, { method: verb.toUpperCase(), path: joined(prefix, path), file: info.file.path, line: info.file.lineAt(step.s), guards: open ? [] : [...guards, ...notes.filter((n) => /^Authorize\b/.test(n))], central: everywhere || open, isOpen: open });
       }
       const equals = seq.findIndex((x) => x.op === '=');
       if (equals > 0 && seq.indexOf(v) > equals && v.steps.some((x) => /^Map(Group)$/.test(x.name))) groups.set(seq.slice(0, equals).findLast((x) => x.kind === 'name').name, { prefix, guards });

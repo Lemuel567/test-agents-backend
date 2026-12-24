@@ -1,8 +1,12 @@
 // The addresses a Python app answers, and which checks stand in front of each: Flask, FastAPI, Django and connexion.
+import { hasOtherJob } from '../login-names.js';
 import { ROUTE } from './python-app.js';
 import { brief, callsIn, splitArguments } from './reading.js';
 
 const GUARD = /login|auth(?!or(?!i[sz]))|token|jwt|permission|role|admin|protected|secured|passes_test|staff|current|user/i;
+// What FastAPI asks first: Depends(get_current_user), Security(verify_token)
+const ASKS_LOGIN = /user|auth(?!or(?!i[sz]))|token|admin|current|jwt|login|role|permission|api_?key|principal|identity/i;
+const asksLogin = (code) => [...(code ?? '').matchAll(/\b(?:Depends|Security)\(\s*([\w.]+)/g)].some(([, name]) => ASKS_LOGIN.test(name) && !hasOtherJob(name));
 const OPEN = /AllowAny|allow_unauthenticated|public/i;
 const WRITES = /\.(add|add_all|delete|commit|save|update|bulk_create|get_or_create|update_or_create|insert_one|update_one|delete_one|insert_many|remove)\(|objects\.create\(|\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
 // What Django's ready-made views do: [name, methods]
@@ -39,10 +43,12 @@ export function pythonRoutes(app, project) {
 
 // What a function does, as far as its text says.
 function describe(code, params = '') {
+  // A signed link, or a key that belongs to the record, says who may do this.
+  const signed = /\bunsign\w*\(|BadSignature|SignatureExpired|\bsigning\.loads\(|\bcompare_digest\(|\b(?:api|ping|access|share|secret)_?key\s*=(?!=)\s*\w*key\b|\bfor_api_key\(/.test(code);
   return {
-    auth: /\bcurrent_user\b|\bsession\s*(\[|\.get)|\bg\.(user|current)|get_jwt|verify_token|get_current|request\.user|is_authenticated|Authorization|check_auth|HTTP_401|PermissionDenied|\b401\b/i.test(code) || /\bcurrent_user\b|CurrentUser/.test(params),
+    auth: signed || /\bcurrent_user\b|\bsession\s*(\[|\.get)|\bg\.(user|current)|get_jwt|verify_token|get_current|request\.user|is_authenticated|Authorization|check_auth|HTTP_401|PermissionDenied|\b401\b/i.test(code) || /\bcurrent_user\b|CurrentUser/.test(params),
     role: /role|is_admin|is_staff|is_superuser|permission/i.test(code),
-    owner: /current_user|user_id|owner|author|g\.user|request\.user|get_jwt_identity|session\[/.test(code),
+    owner: signed || /current_user|user_id|owner|author|g\.user|request\.user|get_jwt_identity|session\[/.test(code),
     byId: /\.(get|get_or_404|filter|filter_by|find_one|execute)\([^)]{0,300}?\b(\w*id|pk)\b|get_object_or_404\([^)]{0,300}?\b(\w*id|pk)\b/i.test(code),
     writes: WRITES.test(code),
     reads: /\.(query|all|filter\w*|execute|select|find\w*|get|get_\w+(?=\()|list_\w+(?=\()|fetch\w*|objects|scalars?)\b|_or_404\(|\b(service|repo\w*|crud|db|dao|manager)\b/i.test(code),
@@ -57,7 +63,9 @@ function byDecorator({ files }, project, add) {
     const name = expression.split('.').at(-1);
     return (/^\w+$/.test(name) && new RegExp(`\\b${name}\\s*(?::\\s*\\w+\\s*)?=\\s*["'](/[^"']*)["']`).exec(project.codeText)?.[1]) || '';
   };
-  const checksIn = (args) => (/Depends\([^)]*|\w+/.test(named(args, 'dependencies') ?? '') && GUARD.test(named(args, 'dependencies')) ? ['dependencies'] : []);
+  const checksIn = (args) => (asksLogin(named(args, 'dependencies')) ? ['dependencies'] : []);
+  // CurrentUser = Annotated[User, Depends(get_current_user)]
+  const aliases = new Set([...files.values()].flatMap((info) => info.lines.map((l) => /^(\w+)\s*(?::\s*TypeAlias\s*)?=\s*Annotated\[(.*)/.exec(l.code)).filter((m) => m && asksLogin(m[2])).map((m) => m[1])));
 
   // Where the object behind a name was made, also when other files pass it on.
   const homeOf = (info, expression, depth = 0) => {
@@ -106,9 +114,9 @@ function byDecorator({ files }, project, add) {
       const decorators = fn.decorators.join('\n');
       const declared = /methods\s*=\s*[[(]([^\])]*)/.exec(decorators)?.[1];
       const methods = declared ? [...declared.matchAll(/["'](\w+)["']/g)].map((m) => m[1].toUpperCase()) : [fn.route[1] === 'route' ? 'GET' : fn.route[1].toUpperCase()];
-      const guards = fn.decorators.filter((d) => /login|auth(?!or(?!i[sz]))|token|jwt|permission|role|admin|protected|secured/i.test(d) && !ROUTE.test(d)).map((d) => brief(d, 50));
-      if (/Depends\([^)]*(user|auth|token|admin|current)/i.test(fn.params.join(','))) guards.push('Depends(…)');
-      if (/dependencies\s*=\s*\[[^\]]*(user|auth|token|admin)/i.test(decorators)) guards.push('dependencies');
+      const guards = fn.decorators.filter((d) => /login|auth(?!or(?!i[sz]))|token|jwt|permission|role|admin|protected|secured/i.test(d) && !ROUTE.test(d) && !hasOtherJob(/^@([\w.]*)/.exec(d)?.[1] ?? '') && !/\boptional\s*=\s*True\b/.test(d)).map((d) => brief(d, 50));
+      if (asksLogin(fn.params.join(',')) || fn.params.some((p) => aliases.has(/^\w+\s*:\s*(\w+)/.exec(p)?.[1]))) guards.push('Depends(…)');
+      if (asksLogin(/\bdependencies\s*=\s*\[([\s\S]*)/.exec(decorators)?.[1])) guards.push('dependencies');
       const router = /^@([\w.]+)\.\w+\(/.exec(fn.decorators.find((d) => ROUTE.test(d)))?.[1] ?? '';
       const at = `${info.path}#${router}`;
       for (const place of placesOf(routers.has(at) || mounts.has(at) ? at : homeOf(info, router))) {

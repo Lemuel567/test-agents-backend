@@ -26,7 +26,7 @@ const LINK_TIME_LIMIT = 60_000;
 const SCHEMA_PACKAGES = ['joi', '@hapi/joi', 'celebrate', 'zod', 'yup', 'ajv', 'express-validator', 'class-validator', 'superstruct', 'valibot', '@sinclair/typebox', 'fastify', 'express-openapi-validator'];
 const KNOWN_GLOBALS = new Set(['browser', 'node', 'nodeBuiltin', 'es2025', 'es2026', 'worker', 'serviceworker', 'jest', 'mocha', 'jasmine', 'vitest', 'jquery', 'webextensions', 'amd', 'commonjs', 'greasemonkey', 'devtools', 'vue', 'bunBuiltin', 'denoBuiltin', 'chai', 'embertest', 'protractor', 'mongo', 'audioWorklet']
   .flatMap((env) => Object.keys(globals[env] ?? {}))
-  .concat('google', 'gtag', 'dataLayer', 'ga', 'fbq', 'FB', 'gapi', 'grecaptcha', 'hcaptcha', 'turnstile', 'Stripe', 'PaystackPop', 'FlutterwaveCheckout', 'paypal', 'Razorpay', 'cy', 'Cypress', 'React', 'ReactDOM', 'Vue', 'axios', '_', 'moment', 'dayjs', 'bootstrap', 'Swal', 'Chart', 'L', 'firebase', 'gsap', 'ScrollTrigger', 'THREE', 'd3', 'io', 'Swiper', 'AOS', 'Popper', 'hljs', 'Prism', 'marked', 'DOMPurify', 'mapboxgl', 'emailjs', 'particlesJS', 'Typed', 'Splide', 'anime', 'p5', 'tf', 'cv', 'faceapi', '__DEV__', '__APP_VERSION__', 'define', 'chrome', 'browser', 'Deno', 'Bun', 'importScripts', 'workbox', 'SpreadsheetApp', 'DriveApp', 'Logger', 'Utilities', 'UrlFetchApp', 'wx', 'uni', 'getApp', 'Page', 'App', 'Component', 'Java', 'ObjC', 'Interceptor'));
+  .concat('google', 'gtag', 'dataLayer', 'ga', 'fbq', 'FB', 'gapi', 'grecaptcha', 'hcaptcha', 'turnstile', 'Stripe', 'PaystackPop', 'FlutterwaveCheckout', 'paypal', 'Razorpay', 'cy', 'Cypress', 'React', 'ReactDOM', 'Vue', 'axios', '_', 'moment', 'dayjs', 'bootstrap', 'Swal', 'Chart', 'L', 'firebase', 'gsap', 'ScrollTrigger', 'THREE', 'd3', 'io', 'Swiper', 'AOS', 'Popper', 'hljs', 'Prism', 'marked', 'DOMPurify', 'mapboxgl', 'emailjs', 'particlesJS', 'Typed', 'Splide', 'anime', 'p5', 'tf', 'cv', 'faceapi', '__DEV__', '__APP_VERSION__', 'define', 'chrome', 'browser', 'Deno', 'Bun', 'importScripts', 'workbox', 'SpreadsheetApp', 'DriveApp', 'Logger', 'Utilities', 'UrlFetchApp', 'wx', 'uni', 'getApp', 'Page', 'App', 'Component', 'Java', 'ObjC', 'Interceptor', 'webkit', 'Routing', 'Translator'));
 
 // ESLint calls are synchronous, so the file being read can be shared this way.
 let current = null;
@@ -101,7 +101,7 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart }) {
 }
 
 const linter = new Linter({ configType: 'flat' });
-const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], calls: [], passedOn: [], functions: [] });
+const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [] });
 
 // Reads one script. When a rule cannot handle the code, it is left out, so that the others still do their work.
 function verify(code, options, filename, start) {
@@ -150,6 +150,23 @@ function usesUnknownScripts(project) {
   const known = new Set(project.files.map((f) => f.name));
   return project.files.some((f) => /^(html|php|template)$/.test(f.lang)
     && [...f.text.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].some(([, src]) => /^(https?:)?\/\//.test(src) || !known.has(src.split(/[?#]/)[0].split('/').at(-1))));
+}
+
+// (list || [])?.map(…) always has something before ?. and so has data?.items after if (!data?.items) return
+function isNeverMissing(m, lines) {
+  const text = lines.slice(m.line - 1, m.endLine).join('\n').slice(m.column - 1, m.line === m.endLine ? m.endColumn - 1 : undefined);
+  if (/^\([^()]{1,200}(?:\|\||\?\?)\s*(?:\[[^[\]]{0,80}\]|\{[^{}]{0,80}\}|["'`][^"'`]{0,80}["'`]|\d+)\s*\)\?\.[^?]*$/.test(text)) return true;
+  const asked = /^[\w$]+(?:(?:\?\.|\.)[\w$]+)+$/.test(text) ? text : null;
+  return Boolean(asked) && lines.slice(Math.max(0, m.line - 13), m.line).some((l) => /\b(?:return|throw|continue)\b/.test(l) && l.includes(`!${asked}`) && !/[\w$.?[(]/.test(l.split(`!${asked}`)[1][0] ?? ''));
+}
+
+// class Keys { useHeld() { const [held] = useState(…) } } is a hook in a class that is no part of a page.
+function isHookOfClass(m, lines) {
+  for (let i = m.line - 1; i >= Math.max(0, m.line - 40); i--) {
+    const method = /^\s+(?:(?:public|static|readonly)\s+){0,3}([\w$]+)\s*(?:<[^<>]*>)?(?:\(|=\s*(?:<[^<>]*>)?\()/.exec(lines[i])?.[1];
+    if (method && /\{\s*$/.test(lines[i]) && !/^(?:if|for|while|switch|catch)$/.test(method)) return /^use[A-Z]/.test(method);
+  }
+  return false;
 }
 
 const drawsPages = (project) => project.hasPackage('react', 'preact') || project.files.some((f) => /\.[jt]sx$/.test(f.path));
@@ -227,7 +244,10 @@ export default {
           if (/eslint-disable/.test(lines[m.line - 1] ?? '') || /eslint-disable-next-line/.test(lines[m.line - 2] ?? '')) continue;
           const name = /['"`]([^'"`]+)['"`]/.exec(m.message)?.[1];
           if (m.ruleId === 'no-alert' && !/alert/.test(m.message)) continue;
-          if (m.ruleId === 'no-unmodified-loop-condition' && /\b(while|for)\s*\(.*&&/.test(lines[m.line - 1] ?? '')) continue; // The other part ends the loop.
+          if (m.ruleId === 'no-unsafe-optional-chaining' && isNeverMissing(m, lines)) continue;
+          if (m.ruleId === 'no-loss-of-precision' && /^\d*\.\d/.test(lines[m.line - 1]?.slice(m.column - 1) ?? '')) continue; // A fraction such as 0.33333333333333333333 is only rounded.
+          if (m.ruleId === 'react-hooks/rules-of-hooks' && /in a class component/.test(m.message) && isHookOfClass(m, lines)) continue;
+          if (m.ruleId === 'no-unmodified-loop-condition' && lines.slice(Math.max(0, m.line - 6), m.line + 1).join('\n').split(/\b(?:while|for)\s*\(/).at(-1).includes('&&')) continue; // The other part ends the loop.
           // Several steps on one line, such as: i--, ready && start();
           if (m.ruleId === 'no-unused-expressions' && m.line === m.endLine && /,/.test(lines[m.line - 1]) && /\+\+|--|[^=!<>]=(?![=>])|\w\(/.test(lines[m.line - 1].slice(m.column - 1, m.endColumn))) continue;
           if (/-has-content$/.test(m.ruleId) && lines.slice(m.line - 1, m.line + 25).join('\n').split('>')[0].includes('{...')) continue;
@@ -235,6 +255,8 @@ export default {
           const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? (/neither a React function/.test(m.message) ? 'likely' : 'confirmed'), note: noteFor(m.ruleId, m.message) ?? undefined };
           if (m.ruleId === 'no-undef') {
             if (autoImports || KNOWN_GLOBALS.has(name) || current.implied.has(name)) continue;
+            // importScripts('engine.js') can add any name. So can import 'autosize', which adds one with its own name.
+            if (/\bimportScripts\w*\s*\(/.test(script.code) || fileFacts.imports.some((i) => i.source.split('/').at(-1).replace(/\.\w+$/, '').toLowerCase() === name.toLowerCase())) continue;
             const isModule = fileFacts.imports.length || /^[ \t]*export\s/m.test(script.code);
             if (!isModule) {
               found.waiting.push({ item, name });

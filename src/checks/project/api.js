@@ -1,7 +1,8 @@
 // The API map: every address the server answers, which file answers it, and which checks stand in front of it.
 import { readApp } from '../code/index.js';
-import { GUARD_NAME, ROLE_NAME } from '../js/facts.js';
-import { checkLogins, hasLogin, loads, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SIGN_UP, spacedPath } from './logins.js';
+import { ROLE_NAME } from '../js/facts.js';
+import { GUARD_NAME } from '../js/gates.js';
+import { checkLogins, HARMLESS, hasLogin, loads, loginOf, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SECRET_IN_PATH, SIGN_UP, spacedPath } from './logins.js';
 
 const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?)(\/|$)/i;
 const OPEN_BY_DESIGN = /(^|\/)(products?|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?)(\/|$)/i;
@@ -9,13 +10,33 @@ const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notificat
 const ADMIN_PATH = /(^|\/)(admin\w*|back-?office|superuser)(\/|$)/i;
 // In .NET, [Authorize] alone only asks for a login. So does @PreAuthorize("isAuthenticated()") in Spring.
 const LOGIN_ONLY = /^Authorize(?:\((?:AuthenticationSchemes\s*=.*)?\))?$|^RequireAuthorization\(\)$|^PreAuthorize\(['"]?is(?:Fully)?Authenticated\(\)['"]?\)$|\bpermission_classes\W+(?:permissions\.)?IsAuthenticated(?:OrReadOnly)?\W*$/;
+// passport.authenticate('jwt') names a way to log in.
+const WAY_TO_LOG_IN = /authenticate\(|\(\s*\[?\s*['"`](?:jwt|local|bearer|basic|session|oauth2?|openid\w*|oidc|google|facebook|github|cookie|token|access|refresh|api-?key|header)\b/i;
 // auth('manageUsers') names a permission, so it is more than a login check.
-const asksRole = (g) => !LOGIN_ONLY.test(g) && (ROLE_NAME.test(g) || /\(\s*\[?\s*['"`]\w/.test(g));
+// A key for other programs, such as InfraTokenGuard, belongs to nobody in particular.
+const asksRole = (g) => !LOGIN_ONLY.test(g) && (ROLE_NAME.test(g) || /infra|machine|internal|service_?token/i.test(g) || (!WAY_TO_LOG_IN.test(g) && /\(\s*\[?\s*['"`]\w/.test(g)));
 const GUARD_WORDS = (g) => GUARD_NAME.test(g) || g === 'login check';
+
+// With process.on('unhandledRejection', …) the server keeps running, but the visitor still hears nothing.
+const HANGS = {
+  severity: 'medium',
+  title: 'A failed request never gets an answer',
+  why: 'In Express 4, errors in async handlers are not caught. The app writes them down and keeps running, but the visitor waits until the browser gives up.',
+};
 
 function joinPath(...parts) {
   const path = `/${parts.join('/')}`.replace(/\/{2,}/g, '/');
   return path.length > 1 ? path.replace(/\/$/, '') : path;
+}
+
+// app.use('/orders/*', check) also stands in front of /orders/:id. In Hono, app.use('/orders', check) only stands in front of /orders.
+function covers({ at, isExact }, path) {
+  const [a, b] = [at, path].map((x) => x.split('/').filter(Boolean));
+  for (let i = 0; i < a.length; i++) {
+    if (/[*]/.test(a[i])) return true;
+    if (b[i] === undefined || (a[i] !== b[i] && !a[i].startsWith(':'))) return false;
+  }
+  return !isExact || a.length === b.length;
 }
 
 export default {
@@ -28,16 +49,17 @@ export default {
   async run({ project, report }) {
     const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes)];
     project.routes = routes;
-    const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || hasLogin(project);
-    const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || (r.method === 'GET' && (OPEN_TO_READ.test(spacedPath(r.path)) || r.isOpen || PUBLIC_PERSON.test(r.path)));
+    const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || [...(project.facts?.values() ?? [])].some((f) => f.uses.some((u) => u.guards.length)) || hasLogin(project) || Boolean(loginOf(routes));
+    const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || SECRET_IN_PATH.test(r.path) || (HARMLESS.test(r.path) && r.method !== 'DELETE') || (r.method === 'GET' && (OPEN_TO_READ.test(spacedPath(r.path)) || r.isOpen || PUBLIC_PERSON.test(r.path)));
 
+    const staysUp = /\bprocess\s*\.\s*(?:on|once|addListener)\s*\(\s*['"`](?:unhandledRejection|uncaughtException)/.test(project.codeText);
     for (const r of routes) {
       const where = { file: r.file, line: r.line };
       const name = `${r.method} ${r.path}`;
       const guarded = r.guards.length > 0 || r.handler.auth;
       const changes = /^(PUT|PATCH|DELETE)$/.test(r.method) || (r.method === 'POST' && r.handler.writes) || (r.method === 'ALL' && r.handler.writes);
 
-      if (r.crash) report({ rule: 'async-route-crash', ...where, certainty: 'confirmed', note: name });
+      if (r.crash) report({ rule: 'async-route-crash', ...where, certainty: 'confirmed', note: name, ...(staysUp ? HANGS : {}) });
       if (!guarded && !isPublic(r) && !(r.method === 'POST' && SIGN_UP.test(r.path)) && r.handler.known !== false) {
         if (changes && withLogin) report({ rule: 'no-login-check', ...where, certainty: r.reached && !r.central ? 'likely' : 'potential', note: name });
         else if (changes) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: `${name}. The app has no login at all, so anyone who can reach it can change this data` });
@@ -66,7 +88,7 @@ export default {
     const listed = new Set();
     project.endpoints = routes
       .filter((r) => r.reached || (!reached.has(`${r.method} ${r.path}`) && !listed.has(`${r.method} ${r.path}`) && listed.add(`${r.method} ${r.path}`)))
-      .map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, guards: [...new Set(r.guards)].slice(0, 4), login: r.guards.length ? 'yes' : isPublic(r) ? 'public' : r.handler.auth ? 'yes' : r.reached && r.handler.known !== false && !r.central ? 'no' : 'unknown' }))
+      .map((r) => ({ method: r.method, path: r.path, file: r.file, line: r.line, guards: [...new Set(r.guards)].slice(0, 4), login: r.guards.length ? 'yes' : isPublic(r) ? 'public' : r.handler.auth ? 'yes' : r.reached && r.handler.known !== false && (!r.central || r.isOpen) ? 'no' : 'unknown' }))
       .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method));
   },
 };
@@ -77,24 +99,32 @@ function javascriptRoutes(project) {
   const express5 = (path) => (project.majorVersion('express', path) ?? 5) >= 5;
   const globalCatch = /express-async-errors|express-async-handler\/global|express-promise-router/.test(project.codeText);
   // A login check that runs for everything, outside the router, such as Next.js middleware.
-  const central = [...facts.keys()].some((p) => /(^|\/)(middleware|proxy)\.\w+$/.test(p) && /auth|session|token|clerk/i.test(project.byPath.get(p)?.text ?? ''))
+  const textOf = (p) => project.byPath.get(p)?.text ?? '';
+  const central = [...facts.keys()].some((p) => /(^|\/)(middleware|proxy)\.\w+$/.test(p) && /auth|session|token|clerk/i.test(textOf(p)))
+    || [...facts.keys()].some((p) => /(^|\/)(hooks\.server|server\/middleware\/[^/]+)\.\w+$/.test(p) && /auth|session|token|locals\.user/i.test(textOf(p)) && /\b(?:redirect|sendRedirect|redirectTo\w*)\(|\b40[13]\b/.test(textOf(p)))
     || /useGlobalGuards\(|APP_GUARD/.test(project.codeText);
 
-  // Whether a name in app.use(...) stands for a file with routes rather than for a check.
-  const isRouterFile = (path, use, name) => {
-    const t = use.targets.find((x) => x.text === name);
-    const to = t?.module ? project.resolveImport(path, t.module) : null;
-    return Boolean(to && (facts.get(to.path)?.routes.length || facts.get(to.path)?.uses.length));
+  // Whether something in app.use(...) is a file with routes rather than a check.
+  const isRouterFile = (path, t) => {
+    const to = t.module ? project.resolveImport(path, t.module) : null;
+    const f = to && facts.get(to.path);
+    return Boolean(f && (f.routes.length || f.uses.length) && (/^(default|\*)$/.test(t.name ?? '*') || !f.exports[t.name]?.line));
   };
 
-  // Checks from other files count when their code looks at the login.
+  // Checks from other files count when their code looks at the login, and not when they let everyone through.
   for (const [path, f] of facts) {
     for (const r of [...f.routes, ...f.uses]) {
       for (const t of r.others ?? []) {
         const to = project.resolveImport(path, t.module);
-        if (to && !facts.get(to.path)?.routes.length && facts.get(to.path)?.exports[t.name]?.auth) r.guards.push('login check');
+        const does = to && !facts.get(to.path)?.routes.length ? facts.get(to.path)?.exports[t.name] : null;
+        if (does?.auth && !does.passes) r.guards.push('login check');
+      }
+      for (const k of r.known ?? []) {
+        const to = project.resolveImport(path, k.module);
+        if (to && facts.get(to.path)?.exports[k.export]?.passes) r.guards = r.guards.filter((g) => g !== k.name);
       }
       r.others = [];
+      r.known = [];
     }
   }
 
@@ -105,23 +135,37 @@ function javascriptRoutes(project) {
     if (!mounts.has(key)) mounts.set(key, []);
     mounts.get(key).push(mount);
   };
+  const prefixOf = (path, router) => facts.get(path)?.prefixes.find((p) => p.router === router)?.path ?? '';
   for (const [path, f] of facts) {
     for (const use of f.uses) {
+      if (use.folder) addFolder(path, use);
       for (const t of use.targets) {
-        const mount = { inFile: path, router: use.router, path: use.path, guards: use.guards.filter((g) => !isRouterFile(path, use, g) && g !== t.text), line: use.line };
+        const mount = { inFile: path, router: use.router, path: use.path, guards: use.guards.filter((g) => !use.targets.some((x) => x.label === g && (x === t || isRouterFile(path, x)))), line: use.line };
         if (t.module) {
           const to = project.resolveImport(path, t.module);
-          if (to) add(to.path, t.name && !/^(default|\*)$/.test(t.name) ? t.name : '*', mount);
+          if (to) add(to.path, t.name && !use.isPlugin && !/^(default|\*)$/.test(t.name) ? t.name : '*', mount);
+          // With fastify-plugin, the checks of a plugin count for the whole app.
+          if (to && use.isPlugin && facts.get(to.path)?.imports.some((i) => i.source === 'fastify-plugin')) Object.assign(use, { line: 0, guards: facts.get(to.path).uses.filter((u) => !u.path).flatMap((u) => u.guards) });
         } else if (t.text) add(path, t.text, mount);
       }
     }
   }
 
-  // Checks that a router runs before the given line: router.use(requireLogin)
-  const before = (f, router, line, routePath) => f.uses
-    .filter((u) => u.router === router && u.line <= line && u.guards.length && (!u.path || u.path === '/' || routePath.startsWith(u.path)))
-    .filter((u) => !u.targets.some((t) => isRouterFile(f.path, u, t.text)))
-    .flatMap((u) => u.guards);
+  // app.register(autoload, { dir: 'routes' }): each file in that folder is a router, and the folders below it are part of the address.
+  function addFolder(path, use) {
+    for (const [other, f] of facts) {
+      const at = `/${other}`.indexOf(`/${use.folder}/`);
+      if (at < 0 || !f.routes.length || other === path) continue;
+      const below = `/${other}`.slice(at + use.folder.length + 2).split('/').slice(0, -1).map((x) => x.replace(/^_/, ':'));
+      add(other, '*', { inFile: path, router: use.router, path: joinPath(use.path, ...below), guards: [], line: use.line });
+    }
+  }
+
+  // Checks that a router runs before the given line, with the addresses they stand in front of: router.use('/orders', requireLogin)
+  const before = (f, router, line, prefix) => f.uses
+    .filter((u) => u.router === router && u.line <= line && u.guards.length)
+    .filter((u) => !u.targets.some((t) => isRouterFile(f.path, t)))
+    .map((u) => ({ at: joinPath(prefix, u.path), names: u.guards, isExact: u.isExact }));
 
   function placesOf(path, router, seen = new Set()) {
     const key = `${path}#${router}`;
@@ -132,30 +176,33 @@ function javascriptRoutes(project) {
     const out = [];
     for (const m of found) {
       const f = facts.get(m.inFile);
-      const guards = [...before(f, m.router, m.line, m.path), ...m.guards];
-      const above = placesOf(m.inFile, m.router, seen);
-      if (!above) out.push({ prefix: m.path, guards });
-      else for (const a of above) out.push({ prefix: joinPath(a.prefix, m.path), guards: [...a.guards, ...guards] });
+      for (const a of placesOf(m.inFile, m.router, seen) ?? [{ prefix: prefixOf(m.inFile, m.router), checks: [] }]) {
+        const prefix = joinPath(a.prefix, m.path, prefixOf(path, router));
+        out.push({ prefix, checks: [...a.checks, ...before(f, m.router, m.line, a.prefix), ...(m.guards.length ? [{ at: prefix, names: m.guards }] : [])] });
+      }
     }
     return out;
   }
 
+  // routes.forEach((route) => this.app.use('/', route.router))
+  const usesFields = /\.use\([^()\n]{0,200}\.(?:router|routes?|getRouter\(\))\s*[,)]/.test(project.codeText);
   const out = [];
   for (const [path, f] of facts) {
     const file = project.byPath.get(path);
     if (!file || file.isTest || !f.routes.length) continue;
     const own = file.text;
-    const makesApp = /\b(express|fastify|Fastify)\(\)|new\s+(Hono|Koa|Elysia)|createServer\(/.test(own);
+    const makesApp = /\b(?:express|[fF]astify)(?:['"`]\))?\(|new\s+(?:Hono|Koa|Elysia)|createServer\(/.test(own);
     const catches = globalCatch || /\b(fastify|hono|koa|elysia)\b/i.test(own.slice(0, 3000));
     for (const r of f.routes) {
-      const places = r.nest || r.next ? [{ prefix: '', guards: [] }] : placesOf(path, r.router);
-      const reached = Boolean(places?.length) || makesApp || r.nest || r.next || Boolean(r.handedIn);
+      const places = r.nest || r.next ? [{ prefix: '', checks: [] }] : placesOf(path, r.router);
+      const reached = Boolean(places?.length) || makesApp || r.nest || r.next || Boolean(r.handedIn) || (r.router.startsWith('this.') && usesFields);
       const handler = handlerOf(project, facts, path, r.handler);
-      const local = r.nest || r.next ? [] : before(f, r.router, r.line, r.path);
-      for (const place of (places?.length ? places : [{ prefix: '', guards: [] }]).slice(0, 4)) {
-        const guards = [...place.guards, ...local, ...r.guards].filter(GUARD_WORDS);
+      for (const place of (places?.length ? places : [{ prefix: prefixOf(path, r.router), checks: [] }]).slice(0, 4)) {
+        const full = joinPath(place.prefix, r.path);
+        const checks = [...place.checks, ...(r.nest || r.next ? [] : before(f, r.router, r.line, place.prefix))];
+        const guards = [...checks.filter((c) => covers(c, full)).flatMap((c) => c.names), ...r.guards].filter(GUARD_WORDS);
         out.push({
-          method: r.method, path: joinPath(place.prefix, r.path), file: path, line: r.line, guards, handler, reached, validated: r.validated, central: central || r.guards.includes('public on purpose'),
+          method: r.method, path: full, file: path, line: r.line, guards, handler, reached, validated: r.validated, central: central || r.guards.includes('public on purpose'),
           crash: hasExpress && !r.nest && !r.next && !catches && !express5(path) && handler.async && handler.uncaught && !handler.wrapped,
         });
       }
@@ -164,8 +211,19 @@ function javascriptRoutes(project) {
   return dedupe(out);
 }
 
+// Whether another function looks at the login for this one: const user = await whoIs(req, res); if (!user) return;
+function asksOthers(project, facts, path, found, depth = 0) {
+  return (found.helpers ?? []).some((h) => {
+    if (h.auth) return true;
+    const to = project.resolveImport(path, h.module);
+    const other = to && facts.get(to.path)?.exports[h.name];
+    return Boolean(other && (other.auth || (depth < 2 && asksOthers(project, facts, to.path, other, depth + 1))));
+  });
+}
+
 function handlerOf(project, facts, path, handler) {
-  if (handler.info) return { ...handler.info, file: path };
+  const about = (found, file) => ({ ...found, file, auth: found.auth || asksOthers(project, facts, file, found) });
+  if (handler.info) return about(handler.info, path);
   const target = handler.module ? project.resolveImport(path, handler.module) : null;
   const names = [handler.name, handler.local].filter(Boolean).map((n) => n.split('.').at(-1));
   const from = target ? facts.get(target.path) : handler.local ? facts.get(path) : null;
@@ -180,7 +238,7 @@ function handlerOf(project, facts, path, handler) {
       if (found) break;
     }
   }
-  return found ? { ...found, file, wrapped: found.wrapped || handler.wrapped } : { known: false, wrapped: handler.wrapped };
+  return found ? { ...about(found, file), wrapped: found.wrapped || handler.wrapped } : { known: false, wrapped: handler.wrapped };
 }
 
 function pythonRoutes(project) {

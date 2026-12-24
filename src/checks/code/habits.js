@@ -37,7 +37,7 @@ export function checkHabits(app, fn, hit) {
     const before = text.slice(Math.max(0, m.index - 300), m.index);
     if (/\btry\s*\([^{}]*$|\busing\b[^;{}]*$|\bdefer\b[^\n]*$/.test(before) || /System\.in\b/.test(text.slice(m.index, m.index + 120))) return;
     const after = text.slice(m.index + m[0].length);
-    const ends = new RegExp(`\\b${name}(?:\\??\\.Body)?(?:\\?|!!)?\\.(?:close|Close|Dispose|DisposeAsync|CloseAsync|use|disconnect)\\b|[cC]lose\\w*\\(\\s*${name}\\b|\\b${name}\\s*&\\.close`);
+    const ends = new RegExp(`\\b${name}(?:\\??\\.Body)?(?:\\?|!!|\\.\\([^()\\n]*\\))?\\.(?:close|Close|Dispose|DisposeAsync|CloseAsync|use|disconnect)\\b|[cC]lose\\w*\\(\\s*${name}\\b|\\b${name}\\s*&\\.close`);
     if (ends.test(after)) return;
     // Someone else may close it: it is returned, kept, or handed to a function of the app.
     if (new RegExp(`\\breturn\\b[^;\\n]*\\b${name}\\b(?!\\.)|=\\s*(?:&|\\*)?${name}\\s*(?:[;,)]|$)|\\bnew\\s+[\\w.<>]+\\([^;]*\\b${name}\\b|\\{[^{}]*\\b\\w+:\\s*${name}\\s*[,}]`, 'm').test(after)) return;
@@ -61,6 +61,7 @@ export function checkHabits(app, fn, hit) {
     if (!LOOKS_UP) return;
     for (const m of text.matchAll(LOOKS_UP)) {
       const name = m[1];
+      if (/(?:\b(?:if|elsif|unless|while|until|and|or)|&&|\|\||!)\s*\(*\s*$/.test(text.slice(Math.max(0, m.index - 40), m.index))) continue; // if (user = User.find_by(…))
       const after = text.slice(m.index + m[0].length);
       const use = new RegExp(`(?<![\\w@.])${name}\\.\\w`).exec(after.slice(Math.max(0, after.search(/[;\n]/))));
       if (!use) continue;

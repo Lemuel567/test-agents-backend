@@ -9,7 +9,7 @@ const PUBLIC_PREFIX = /^(VITE_|REACT_APP_|NEXT_PUBLIC_|EXPO_PUBLIC_|VUE_APP_|NUX
 
 const DATABASE = /^(mysql2?(\/promise)?|pg|mongoose|mongodb|sequelize|knex|sqlite3|better-sqlite3|typeorm|@prisma\/client|mssql|oracledb|cassandra-driver)$/;
 
-export function browserRules({ src, taint, hit, side, text, project }) {
+export function browserRules({ src, taint, hit, side, file, text, project }) {
   const { taintOf, isFixed, isChecked, pieces, findVariable, importOf } = taint;
 
   // Text that ends up as HTML: a visitor's value is worst, any other changing value still needs a look.
@@ -111,7 +111,7 @@ export function browserRules({ src, taint, hit, side, text, project }) {
         const key = staticString(node.arguments[0]) ?? '';
         if (LOGIN_NAME.test(key) && !/csrf|xsrf/i.test(key)) hit('weak-login-cookie', node, 'confirmed', `"${key}" is set by a script, so scripts can read it`);
       }
-      if (name === 'addEventListener' && staticString(node.arguments[0]) === 'message' && (!on || /^(window|self|globalThis)$/.test(path[0])) && !/WorkerGlobalScope|importScripts|self\.registration|skipWaiting/.test(text)) checkMessages(node.arguments[1], node);
+      if (name === 'addEventListener' && staticString(node.arguments[0]) === 'message' && (!on || /^(window|self|globalThis)$/.test(path[0])) && !isWorker()) checkMessages(node.arguments[1], node);
       if (/^(fetch|get|post|put|patch|delete|request)$/.test(name ?? '') && (name === 'fetch' || path[0] === 'axios' || importOf(node.callee)?.module === 'axios')) {
         const address = pieces(node.arguments[0]).map((p) => p.text ?? '').join('');
         if (/[?&](password|passwd|pwd|pass)=/i.test(address)) hit('password-in-address', node, 'confirmed');
@@ -139,6 +139,11 @@ export function browserRules({ src, taint, hit, side, text, project }) {
     },
   };
 
+  // A worker only gets messages from the page that started it.
+  function isWorker() {
+    return /WorkerGlobalScope|importScripts|self\.registration|skipWaiting/.test(text) || (/worker/i.test(file.path) && !/\b(?:window|document)\./.test(text));
+  }
+
   function isJquery(node) {
     let n = unwrap(node);
     while (n?.type === 'CallExpression' && n.callee.type === 'MemberExpression') n = unwrap(n.callee.object);
@@ -154,7 +159,7 @@ export function browserRules({ src, taint, hit, side, text, project }) {
     const before = parts.slice(0, at);
     if (before.some((p) => p.node) || /^https?:\/\/[^/]+\/|^[/?#.]|^mailto:|^tel:/.test(before.map((p) => p.text).join(''))) return;
     const t = taintOf(parts[at].node);
-    if (/location\.(pathname|href)$/.test(t.from) || isChecked(parts[at].node, 'redirect')) return;
+    if (/location\.(?:pathname|href)(?:\.(?:href|pathname|origin))?$/.test(t.from) || isChecked(parts[at].node, 'redirect')) return;
     hit('open-redirect', node, 'likely', `${t.from} decides where visitors are sent`);
   }
 

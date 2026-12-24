@@ -4,6 +4,9 @@ import { brief, callsIn, named, splitArguments, SQL, SQL_CASE, sureOfPage, VALUE
 
 const PASSWORD = /^(user_?|raw_?|plain_?|form_?|new_?)?(password|passwd|pwd|passw|pass)$/i;
 
+// url_has_allowed_host_and_scheme(url), or the app's own is_safe_redirect(url)
+const CHECKS_ADDRESS = /url_for|urlparse|startswith|\b\w*(?:allow|safe|valid|local|relative|trusted|same)\w*_?(?:redirect|url|uri|next|host|link|path|origin)\w*\(/i;
+
 export function checkSinks(l, taintOf, isChecked, env) {
   const { hit, code: around, file, usesMongo, constants, fn, isWeb, project, route } = env;
   const { code, bare, line } = l;
@@ -15,13 +18,16 @@ export function checkSinks(l, taintOf, isChecked, env) {
   };
   const changes = (text) => /[A-Za-z_]\w*/.test(text.replace(/\b[rbuf]?(["'])\s*\1/gi, '').replace(/\b[A-Z][A-Z0-9_]+\b/g, '').replace(/\b(str|format|settings|config|self|os|environ|path|join|dirname|abspath|sys|executable|__file__|BASE_DIR)\b/g, ''));
 
+  // query = params.urlencode(), and then mark_safe('?' + query)
+  const isEncoded = (written) => [...written.replace(/(["'])[^"']*\1/g, '').matchAll(/[A-Za-z_]\w*/g)].every(([name]) => new RegExp(`(?<![\\w.])${name}\\s*=\\s*[^\\n]*\\b(?:urlencode|quote|quote_plus|escape|conditional_escape)\\([^\\n]*\\)\\s*(?:\\n|$)`).test(around));
+
   // Queries built from text.
   for (const s of l.strings ?? []) {
     // text("name = '%s'") is a piece of a query in SQLAlchemy.
     const isPiece = /(?<![\w.])text\(\s*$/.test(bare.slice(0, s.start)) && /\b\w+\s*(?:=|<|>|\blike\b|\bin\b)/i.test(s.value) && /\bfrom\s+sqlalchemy[\w.]*\s+import\b[^\n]*\btext\b/.test(file.text);
     if (!isPiece && (!SQL.test(s.value) || !SQL_CASE.test(s.value))) continue;
     const after = bare.slice(s.end);
-    const holes = s.isF ? [...s.value.matchAll(/\{([^{}]+)\}/g)].map((m) => ({ expression: m[1], before: s.value.slice(0, m.index) })) : [];
+    const holes = s.isF ? [...s.value.matchAll(/(?<!\{)(?:\{\{)*\{(?!\{)([^{}]+)\}/g)].map((m) => ({ expression: m[1], before: s.value.slice(0, m.index + m[0].lastIndexOf('{')) })) : [];
     const percent = /^\s*%\s*([\s\S]+)$/.exec(after);
     const format = /^\s*\.format\(/.test(after);
     const plus = /^\s*\+\s*([\s\S]+)$/.exec(after);
@@ -92,12 +98,12 @@ export function checkSinks(l, taintOf, isChecked, env) {
   }
   for (const c of callsIn(code, /^(redirect|HttpResponseRedirect|RedirectResponse|flask\.redirect)$/)) {
     const from = taintOf(at(c));
-    if (from && !/request\.(url|full_path|referrer)$/.test(from.from) && !/url_has_allowed_host|is_safe_url|url_for|urlparse|startswith/.test(around) && !/^[rbuf]*["']\/[^/{]/i.test(c.args[0] ?? '')) hit('open-redirect', line, 'likely', `${label(from)} decides where visitors are sent`);
+    if (from && !/request\.(url|full_path|referrer)$/.test(from.from) && !CHECKS_ADDRESS.test(around) && !/^[rbuf]*["']\/[^/{]/i.test(c.args[0] ?? '')) hit('open-redirect', line, 'likely', `${label(from)} decides where visitors are sent`);
   }
   for (const c of callsIn(code, /^(HttpResponse|make_response|HTMLResponse|Markup|mark_safe|Response)$/)) {
     const from = taintOf(at(c));
     if (from && !/application\/json|text\/plain|mimetype/.test(c.inside)) hit('xss-from-input', line, sureOfPage(from.from), `${label(from)} is written into the page`);
-    else if (/^(Markup|mark_safe)$/.test(c.name) && changes(at(c))) hit('html-from-variable', line, 'potential', `${brief(c.args[0] ?? '')} is shown as raw HTML`);
+    else if (/^(Markup|mark_safe)$/.test(c.name) && changes(at(c)) && !isEncoded(at(c))) hit('html-from-variable', line, 'potential', `${brief(c.args[0] ?? '')} is shown as raw HTML`);
   }
   if (route && /^\s*return\s/.test(code) && !/render_template|jsonify|redirect|make_response|Response/.test(code) && !/fastapi/i.test(file.text)) {
     const text = bare.replace(/^\s*return\s+/, '');

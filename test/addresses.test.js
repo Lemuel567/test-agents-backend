@@ -223,7 +223,7 @@ test('Rails: resources, members, namespaces and checks in controllers', async ()
     'GET /',
     'GET /orders [authenticate_user!]',
     'GET /orders/:id [authenticate_user!]',
-    'DELETE /orders/:id',
+    'DELETE /orders/:id (open)',
     'POST /orders/:id/pay [authenticate_user!]',
     'DELETE /admin/users/:id [authenticate_user!]',
     'POST /login',
@@ -299,6 +299,23 @@ test('a page of a person is public, and so is an address that is open on purpose
   assert.deepEqual((await findings(files('/users/{username}', '[Authorize]'))).filter((f) => /users/.test(f)), []);
   assert.deepEqual((await findings(files('/account/{id}', '[AllowAnonymous]'))).filter((f) => /account/.test(f)), []);
   assert.equal((await findings(files('/account/{id}', ''))).filter((f) => /account/.test(f)).length, 1);
+});
+
+test('a page that somebody left out of the login check is open on purpose, so it only needs a look', async () => {
+  const sure = async (files) => (await runCheck(api, app(files))).filter((h) => h.rule === 'no-login-check').map((h) => `${h.certainty} ${h.note}`);
+  const rails = (check) => ({
+    'config/routes.rb': "Rails.application.routes.draw do\n  post '/login' => 'login#create'\n  resources :requests, only: [:index, :create]\nend\n",
+    'app/controllers/requests_controller.rb': `class RequestsController < ApplicationController\n${check}  def index\n    @requests = Request.all\n  end\n  def create\n    Request.create!(name: params[:name])\n  end\nend\n`,
+  });
+  assert.deepEqual(await sure(rails('  before_action :authenticate_user!, except: [:create]\n')), ['potential POST /requests']);
+  assert.deepEqual(await sure(rails('  before_action :authenticate_user!\n  skip_before_action :authenticate_user!, only: [:create]\n')), ['potential POST /requests']);
+  assert.deepEqual(await sure(rails('  before_action :authenticate_user!, only: [:index]\n')), ['likely POST /requests']);
+  const laravel = (check) => ({
+    artisan: '', 'routes/web.php': "<?php\nRoute::post('/login', [LoginController::class, 'store']);\nRoute::post('/requests', [RequestController::class, 'store']);\n",
+    'app/Http/Controllers/RequestController.php': `<?php\nclass RequestController extends Controller {\n    public function __construct() {\n${check}    }\n    public function store(Request $request) {\n        Wish::create(['name' => $request->input('name')]);\n    }\n}\n`,
+  });
+  assert.deepEqual(await sure(laravel("        $this->middleware('auth')->except('store');\n")), ['potential POST /requests']);
+  assert.deepEqual(await sure(laravel("        $this->middleware('auth')->only('index');\n")), ['likely POST /requests']);
 });
 
 test('new passwords need a rule, in every language', async () => {

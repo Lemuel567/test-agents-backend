@@ -112,6 +112,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     if (!usesMongo || cleansMongo || !MONGO_CALLS.test(name)) return;
     const on = receiverOf(call);
     if (!on || isResponse(on) || on.type === 'ArrayExpression') return;
+    if (name === 'where' && (/\bknex\b/i.test(src.getText(on).slice(0, 200)) || (on.type === 'CallExpression' && on.callee.type === 'Identifier' && staticString(on.arguments[0]) !== null))) return; // knex('users').where({ name })
     const bad = (t) => t && !t.clean.includes('nosql') && (t.kind === 'body' || t.kind === 'message' || (t.kind === 'query' && !queryIsText));
     const filter = objectOf(call.arguments[0]);
     if (!filter) {
@@ -212,6 +213,10 @@ export function serverRules({ src, taint, hit, file, project, text }) {
   function checkHash(call, name) {
     const from = importOf(call.callee);
     const subject = (node) => node && /passw|passphrase|\bpwd\b|\bpass\b/i.test(src.getText(node));
+    // Logging in to another server with HTTP Digest: that way of logging in prescribes MD5.
+    const around = enclosingFunction(call);
+    const isDigest = (t) => /\brealm\b/.test(t) && /nonce/i.test(t);
+    if (isDigest(around ? src.getText(around) : '') || (name === 'createHash' && isDigest(text) && !subject(around))) return;
     if (name === 'update' && calleeName(receiverOf(call)) === 'createHash' && subject(call.arguments[0])) {
       hit('fast-password-hash', call, 'likely', `Uses ${staticString(receiverOf(call).arguments[0]) ?? 'a fast hash'}`);
       return;
@@ -282,6 +287,21 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     if (/^(['"`])\.{0,2}\/?\1$|^(__dirname|process\.cwd\(\)|import\.meta\.dirname)$|^(path\.)?(join|resolve)\((__dirname|process\.cwd\(\)|import\.meta\.dirname)?(,?(?<quote>['"`])\.{0,2}\/?\k<quote>)*\)$/.test(text)) hit('whole-folder-served', call, /__dirname|dirname/.test(text) && file.dir ? 'likely' : 'confirmed', `The folder is ${text.slice(0, 60)}`);
   }
 
+  // Whether this only runs on a developer's own computer: if (isProduction) { … } else { here }
+  function inDevelopment(node) {
+    for (let n = node; n.parent; n = n.parent) {
+      const p = n.parent;
+      if ((p.type !== 'IfStatement' && p.type !== 'ConditionalExpression') || n === p.test) continue;
+      const test = src.getText(p.test);
+      const notLive = /!==?\s*['"`]prod|(?<![=!])!\s*[\w.]*prod/i.test(test);
+      const notDev = /!==?\s*['"`]dev|(?<![=!])!\s*[\w.]*dev/i.test(test);
+      const forLive = (/prod/i.test(test) && !notLive) || notDev;
+      const forDev = !forLive && (notLive || /(?:\b|_|is)dev(?:elopment)?\b/i.test(test));
+      if (n === p.alternate ? forLive : forDev) return true;
+    }
+    return false;
+  }
+
   // --- Which websites may connect ---
   function checkCors(call, name) {
     const from = importOf(call.callee);
@@ -290,6 +310,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       const o = objectOf(given);
       if (given && !o) return;
       const origin = unwrap(getProp(o, 'origin')?.value);
+      if (inDevelopment(call)) return;
       const withLogin = isTrue(getProp(o, 'credentials')?.value);
       const allowAll = isTrue(origin) || (isFunction(origin) && /(?:callback|cb|done)\(\s*null\s*,\s*true\s*\)/.test(src.getText(origin)) && !/if\s*\(|\?|includes|indexOf|test\(/.test(src.getText(origin)));
       if (withLogin && allowAll) hit('cors-any-site-login', call, 'confirmed');

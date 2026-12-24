@@ -1,6 +1,6 @@
 // Flaws that matter wherever the code runs: secrets, logins written into code, predictable codes, fixed addresses.
 import { ancestor, calleeName, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
-import { COLUMN_NAME, isSecretSetting, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { COLUMN_NAME, isDefaultSecret, isSearchPattern, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { slowPart } from '../slow-pattern.js';
 
 const PASSWORD = /^(user_?|new_?|plain_?|raw_?|stored_?|saved_?|entered_?|input_?|admin_?)?(password|passwd|pwd|pass)$/i;
@@ -14,7 +14,7 @@ export function commonRules({ src, taint, hit, side, file, text }) {
 
   function reportSecret(name, value, node) {
     // A signing key is unsafe in code even when it reads like a placeholder, because it is the one in use.
-    const signing = /^(jwt|cookie|session|token|auth|app|access|refresh)?_?(token)?_?secret(_?key)?$/i.test(name) && value.length > 2 && !/^[A-Z][A-Z0-9_]+$|^\$|\{\{/.test(value) && !COLUMN_NAME.test(value) && !file.isExample;
+    const signing = /^(jwt|cookie|session|token|auth|app|access|refresh)?_?(token)?_?secret(_?key)?$/i.test(name) && value.length > 2 && !/^[A-Z][A-Z0-9_]+$|^\$|\{\{/.test(value) && !COLUMN_NAME.test(value) && value !== name && !isSearchPattern(value) && !file.isExample;
     if (!signing && (!SECRET_FIELD.test(name) || !looksLikeSecret(value, name))) return;
     hit('hardcoded-secret', node, 'likely', `The value of "${name}" is written out`, [value]);
   }
@@ -81,7 +81,8 @@ export function commonRules({ src, taint, hit, side, file, text }) {
         const call = node.parent.parent?.type === 'CallExpression' ? node.parent.parent : null;
         const isSession = name === 'secret' && call && /session/i.test(calleeName(call) ?? '');
         if (isSession && value) hit('hardcoded-secret', node, 'confirmed', 'The key that protects sessions is written out', [value]);
-        else reportSecret(name, value, node);
+        // The search box of a documentation site sends this key along, so it is made to be public: algolia: { appId, apiKey, indexName }
+        else if (name !== 'apiKey' || !['appId', 'indexName'].every((n) => node.parent.properties.some((p) => p.type === 'Property' && keyName(p) === n))) reportSecret(name, value, node);
       } else checkRandom(name, node.value, node);
     },
     'PropertyDefinition'(node) {
@@ -100,7 +101,7 @@ export function commonRules({ src, taint, hit, side, file, text }) {
       const setting = pathOf(node.left);
       const value = staticString(node.right);
       if (setting?.[0] !== 'process' || setting[1] !== 'env' || !value || value.length < 3) return;
-      if (isSecretSetting(setting.at(-1)) && !/^(?:\d+[smhd]?|true|false)$/.test(value)) hit('default-secret', node, 'confirmed', `Used when ${setting.at(-1)} is missing`, [value]);
+      if (isDefaultSecret(setting.at(-1), value) && !/^(?:\d+[smhd]?|true|false)$/.test(value)) hit('default-secret', node, 'confirmed', `Used when ${setting.at(-1)} is missing`, [value]);
     },
     'BinaryExpression'(node) {
       if (!/^[!=]==?$/.test(node.operator)) return;
@@ -175,6 +176,9 @@ export function commonRules({ src, taint, hit, side, file, text }) {
     const code = src.getText(value);
     if (code.length > 600 || !/Math\.random\(\)/.test(code)) return;
     if (isFunction(unwrap(value)) || /=>\s*\{/.test(code)) return;
-    hit('predictable-token', node, 'likely', `"${name}" comes from Math.random()`);
+    // Some "nonces" only have to be different each time. A plain number, for example, makes a page draw itself again.
+    const isNonce = /nonce/i.test(name) && !/token|secret|password|key/i.test(name);
+    if (isNonce && /^Math\.random\(\)$/.test(code)) return;
+    hit('predictable-token', node, isNonce && !/Content-Security-Policy|script-src|openid|id_token|oauth/i.test(text) ? 'potential' : 'likely', `"${name}" comes from Math.random()`);
   }
 }

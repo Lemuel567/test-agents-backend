@@ -1,7 +1,7 @@
 // Flaws in Python code. python-input.js works out which values a visitor can choose.
 import { createGuard } from '../guard.js';
 import { PERSON_NAME } from '../names.js';
-import { isSecretSetting, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
+import { isDefaultSecret, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { createPythonApp, readPython } from './python-app.js';
 import { followInput, traceInput } from './python-input.js';
 import { pythonRoutes } from './python-routes.js';
@@ -36,6 +36,16 @@ export default {
   },
 };
 
+// The one-time code protects people who are logged in by a cookie. An address for programs, with a key or a signature, does without.
+function asksCookies(info, line) {
+  const fn = info.functions.find((f) => f.line > line && f.line - line <= f.decorators.length + 8);
+  if (!fn) return 'confirmed';
+  const text = [...fn.decorators, ...info.lines.slice(fn.start, fn.end).map((l) => l.code)].join('\n');
+  if (/request\.(?:user|session|COOKIES)|login_required|permission_required|user_passes_test|staff_member_required|current_user|\blogin\s*\(/.test(text)) return 'confirmed';
+  if (/api_?key|_key\b|signature|\bunsign|hmac|bearer|authorization|webhook|token|@authorize/i.test(text) || (/request\.GET\b/.test(text) && !/request\.(?:POST|body|method)|\.(?:save|create|update|delete|add|remove|insert\w*|send\w*)\s*\(/.test(text))) return null;
+  return 'potential';
+}
+
 function checkFile(info, trace, project, usesMongo, report) {
   const { file, lines, functions } = info;
   const hit = (rule, line, certainty, note, secrets) => report({ rule, file: file.path, line, certainty, note, secrets });
@@ -66,14 +76,17 @@ function checkFile(info, trace, project, usesMongo, report) {
     for (const c of callsIn(code, /^(os\.environ\.get|os\.getenv|environ\.get|getenv|config|env)$/)) {
       const key = /^["']([\w-]+)["']$/.exec(c.args[0] ?? '')?.[1];
       const fallback = /^(?:default\s*=\s*)?[rbu]?["']([^"']{3,})["']$/i.exec(c.args[1] ?? '')?.[1];
-      if (key && fallback && isSecretSetting(key)) hit('default-secret', line, 'confirmed', `Used when ${key} is missing`, [fallback]);
+      if (key && fallback && isDefaultSecret(key, fallback)) hit('default-secret', line, 'confirmed', `Used when ${key} is missing`, [fallback]);
     }
     // os.environ.get("JWT_SECRET") or "dev"
     const spare = /(?:environ\.get|getenv)\(\s*["'](\w+)["']\s*\)\s*or\s+[rbu]?(["'])([^"'\n]{3,200})\2/.exec(code);
-    if (spare && isSecretSetting(spare[1])) hit('default-secret', line, 'confirmed', `Used when ${spare[1]} is missing`, [spare[3]]);
+    if (spare && isDefaultSecret(spare[1], spare[3])) hit('default-secret', line, 'confirmed', `Used when ${spare[1]} is missing`, [spare[3]]);
     if (/\.run\([^)]*\bdebug\s*=\s*True/.test(code) || /\bFastAPI\([^)]*\bdebug\s*=\s*True/.test(code)) hit('debug-mode-on', line, 'confirmed', 'debug=True');
     if (/\b(static_folder|directory)\s*=\s*["']\.?\/?["']|\bsend_from_directory\(\s*["']\.?\/?["']/.test(code)) hit('whole-folder-served', line, 'confirmed');
-    if (/^@csrf_exempt\b|\bcsrf_exempt\(/.test(flat)) hit('csrf-off', line, 'confirmed', 'csrf_exempt');
+    if (/^@csrf_exempt\b|\bcsrf_exempt\(/.test(flat)) {
+      const sure = asksCookies(info, line);
+      if (sure) hit('csrf-off', line, sure, sure === 'confirmed' ? 'csrf_exempt' : 'csrf_exempt. Fine if the login does not matter at this address');
+    }
     if (/\bverify\s*=\s*False\b/.test(code) && /requests\.|httpx|session\.|\.(get|post|put|request)\(/.test(code)) hit('tls-check-off', line, 'confirmed', 'verify=False');
     if (/_create_unverified_context|CERT_NONE\b/.test(code)) hit('tls-check-off', line, 'confirmed');
     if (/verify_signature["']?\s*:\s*False/.test(code) || (/\bjwt\.decode\(/.test(code) && /verify\s*=\s*False/.test(code))) hit('jwt-not-verified', line, 'confirmed');

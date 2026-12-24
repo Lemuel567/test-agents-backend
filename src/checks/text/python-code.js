@@ -48,14 +48,13 @@ export function logicalLines(text) {
     if (c === '"' || c === "'") {
       const prefix = /([rbfuRBFU]{0,2})$/.exec(current?.code ?? '')?.[1] ?? '';
       const isF = /f/i.test(prefix);
-      const raw = /r/i.test(prefix);
       const quote = text.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
       begin();
       const start = current.code.length;
       add(quote);
       i += quote.length;
       while (i < text.length && !text.startsWith(quote, i)) {
-        if (text[i] === '\\' && !raw) {
+        if (text[i] === '\\') { // Also in r"…", where \" does not end the text either.
           add(text.slice(i, i + 2), '  ');
           if (text[i + 1] === '\n') line++;
           i += 2;
@@ -65,7 +64,12 @@ export function logicalLines(text) {
           if (quote.length === 1) break;
           line++;
         }
-        if (isF && text[i] === '{' && text[i + 1] !== '{') {
+        if (isF && text[i] === '{' && text[i + 1] === '{') { // {{ stands for {
+          add('{{', '  ');
+          i += 2;
+          continue;
+        }
+        if (isF && text[i] === '{') {
           let level = 0;
           do {
             if (text[i] === '{') level++;

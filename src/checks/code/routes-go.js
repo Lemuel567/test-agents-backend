@@ -1,13 +1,54 @@
 // The addresses of Go servers: net/http, gorilla, chi, gin, echo, fiber and httprouter.
+import { ABOUT_LOGIN, hasOtherJob } from '../login-names.js';
 import { blockFunction, GUARD, joined, pathsIn } from './paths.js';
+import { codeOf } from './text.js';
 import { pathOf, valuesOf } from './trees.js';
 
 const VERB = /^(GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|Any|All|ANY|Handle|HandleFunc|Method|MethodFunc|HandlerFunc|Add)$/;
 const ROUTER_TYPE = /Router|Engine|Mux|RouterGroup|Echo|fiber\.(?:App|Router)|IRoutes|Group\b/;
-const NOT_A_GUARD = /logg(?:er|ing)|cors|json|recover|metric|gzip|compress|request_?id|timeout|trac|header|HandlerFunc|WrapH|WrapF/i;
+const NOT_A_GUARD = /logg(?:er|ing)|cors|json|recover|metric|gzip|compress|request_?id|timeout|trac(?:e|ing)|header|HandlerFunc|WrapH|WrapF/i;
+const isGuard = (name) => GUARD.test(name) && !NOT_A_GUARD.test(name) && !hasOtherJob(name);
+// What ends a request instead of passing it on.
+const STOPS = /\bAbort\w*\(|\bhttp\.Error\(|\.WriteHeader\(|Redirect\(|[uU]nauthorized|[fF]orbidden|\b(?:30[1237]|40[13])\b|\bpanic\(|HTTPError|NewError\(|\.(?:JSON|String|SendStatus|SendString|Render|HTML|NoContent|XML|Data)\(|\breturn\s*(?:\n|\}|;)|\breturn\s+(?:err|false|nil)\b/;
+
+// Some checks only load a session or connect to something, and let everyone through.
+function letsAllThrough(fn) {
+  const code = codeOf(fn);
+  if (!/\bNext\(\)|\.ServeHTTP\(|\bnext\(/.test(code)) return false;
+  return !STOPS.test(code) || !ABOUT_LOGIN.test(code.slice(code.indexOf('{')));
+}
+
+// return withCORS(requireKey(mux)), or Handler: requireLogin(mux): checks in front of the whole router. Name of the router → checks
+function checksAround(text) {
+  const steps = []; // outer = requireLogin(inner)
+  for (const m of text.matchAll(/(?:\breturn\s+|\bHandler:\s*|\bListenAndServe(?:TLS)?\([^()\n]{0,200},\s*|\b(\w*[hH]andler|h|root|app|srv|mux|router|r)\s*:?=\s*)((?:[\w.]+(?:\([^()\n]{0,200}\))?\(\s*){1,8})&?([\w.]+)(?:\(\))?\s*[,)]/g)) {
+    steps.push({ outer: m[1] ?? null, names: m[2].split('(').map((x) => x.replace(/^[^)]*\)/, '').trim()).filter(isGuard), inner: m[3].split('.').at(-1) });
+  }
+  const found = new Map();
+  const above = (name, seen) => {
+    if (seen.has(name)) return [];
+    seen.add(name);
+    return steps.filter((s) => s.inner === name).flatMap((s) => [...s.names, ...(s.outer ? above(s.outer, seen) : [])]);
+  };
+  for (const { inner } of steps.slice(0, 200)) if (!found.has(inner)) found.set(inner, above(inner, new Set()));
+  return found;
+}
 
 export function goRoutes(app, add) {
   const infos = app.infos.filter((i) => i.lang === 'go');
+  const passing = new Map(); // Function → whether it lets everyone through
+  const passes = (fn) => passing.get(fn) ?? passing.set(fn, letsAllThrough(fn)).get(fn);
+  // The name of a check, when the function is not at hand: it is none when every function of the app with this name lets everyone through.
+  const isReal = (name) => {
+    const own = (app.byName.get(name.split('.').at(-1)) ?? []).filter((f) => f.info.lang === 'go' && !f.inner);
+    return !own.length || !own.every(passes);
+  };
+  // Handler: requireLogin(routes()) stands in front of everything that routes() adds, also in another file of the package.
+  const wrapped = new Map();
+  for (const i of infos) for (const [name, all] of checksAround(i.text)) {
+    const names = all.filter(isReal);
+    if (names.length && new RegExp(`\\b${name}\\(\\)`).test(i.text)) wrapped.set(`${i.package} ${name}`, names);
+  }
   const all = infos.flatMap((i) => [...i.functions, ...(i.rest ? [i.rest] : [])]).filter((fn) => /\.(?:GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|Any|All|Handle|HandleFunc|Method|MethodFunc|Group|Route|Mount|PathPrefix|Use)\(/.test(fn.info.text));
   const given = new Map(); // Function → name of the router → { prefix, guards }
   const seen = new Set();
@@ -18,10 +59,11 @@ export function goRoutes(app, add) {
   function walk(fn, report) {
     const { info } = fn;
     const routers = new Map(given.get(fn) ?? []);
-    const start = routers.get('*') ?? { prefix: '', guards: [] };
+    const start = routers.get('*') ?? { prefix: '', guards: wrapped.get(`${info.package} ${fn.name}`) ?? [] };
     const back = []; // What a name meant before the block of r.Route("/x", func(r chi.Router) { … })
     const types = new Map(fn.params.map((p) => [p.name, p.type]));
     const list = fn.list ?? info.statements.slice(fn.from, fn.to);
+    const around = list.length ? checksAround(info.text.slice(list[0].start, list.at(-1).end)) : new Map();
     for (const s of list) {
       while (back.length && s.index >= back.at(-1).until) {
         const b = back.pop();
@@ -118,14 +160,14 @@ export function goRoutes(app, add) {
       if (!out) return;
       const rest = args.slice(1);
       let handler = null;
-      const guards = [...at.guards];
+      const guards = [...at.guards, ...[v, ...v.steps.slice(0, n)].flatMap((x) => around.get(x.name) ?? []).filter(isReal)];
       for (const a of rest) {
         const { target, wrappers } = unwrap(a, s);
-        const names = wrappers.filter((w) => GUARD.test(w) && !NOT_A_GUARD.test(w));
+        const names = wrappers.filter((x) => isGuard(x) && isReal(x));
         if (target && (!handler || !GUARD.test(target.name))) {
-          if (handler?.name && GUARD.test(handler.name)) guards.push(handler.name);
+          if (handler?.name && isGuard(handler.name) && !passes(handler)) guards.push(handler.name);
           handler = target;
-        } else if (target?.name && GUARD.test(target.name) && !NOT_A_GUARD.test(target.name)) guards.push(target.name);
+        } else if (target?.name && isGuard(target.name)) guards.push(...(passes(target) ? [] : [target.name]));
         else if (!target) names.push(...guardNames(a));
         guards.push(...names);
       }
@@ -182,8 +224,9 @@ export function goRoutes(app, add) {
     function guardNames(a) {
       const v = a.find((x) => x.op === undefined);
       if (!v) return [];
-      const name = v.kind === 'name' ? pathOf(v).replace(/\(\)$/, '').split('.').at(-1) : '';
-      return GUARD.test(name) && !NOT_A_GUARD.test(name) ? [name] : [];
+      const name = v.kind === 'name' ? pathOf(v).replace(/\(\)$/, '') : '';
+      const own = targetsOf(a)[0];
+      return isGuard(name) && !(own && passes(own)) ? [name] : [];
     }
 
     function give(target, name, router) {

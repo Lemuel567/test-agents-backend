@@ -1,5 +1,6 @@
 // The addresses of Laravel apps: routes/web.php and routes/api.php, and the middleware in front of them.
 import { createGuard } from '../guard.js';
+import { hasOtherJob } from '../login-names.js';
 import { readCode } from './read.js';
 import { joined } from './paths.js';
 import { pathOf, valuesOf } from './trees.js';
@@ -7,6 +8,7 @@ import { plainOf } from './words.js';
 
 const ACTIONS = [['index', 'GET', ''], ['create', 'GET', '/create'], ['store', 'POST', ''], ['show', 'GET', '/{id}'], ['edit', 'GET', '/{id}/edit'], ['update', 'PUT', '/{id}'], ['destroy', 'DELETE', '/{id}']];
 const GUARD = /^(auth|can|role|permission|admin|verified|signed|password\.confirm|ability|abilities|scope|scopes|jwt|token)\b|auth|admin|login|guard|sanctum|passport|lab\.basic/i;
+const isGuard = (name) => GUARD.test(name) && !hasOtherJob(name); // throttle:login only counts tries.
 const blank = (m) => m.replace(/[^\n]/g, ' ');
 
 const textsIn = (seq) => (seq ?? []).filter((x) => x.op === undefined).flatMap((v) => (v.kind === 'text' ? [plainOf(v.word)] : v.kind === 'group' ? v.args.flatMap(textsIn) : v.kind === 'name' && v.steps.at(-1)?.name === 'class' ? [v.name] : []));
@@ -57,7 +59,7 @@ export function laravelRoutes(project, add) {
         route = { resource: textsIn(args[0])[0] ?? '', handler: args[1], isApi: step.name === 'apiResource' };
         for (const a of args[2]?.find((x) => x.kind === 'group')?.args ?? []) limits[a.label] = textsIn(a);
       } else if (/^(only|except)$/.test(step.name)) limits[step.name] = args.flatMap(textsIn);
-      else if (step.name === 'middleware') own.guards.push(...args.flatMap(textsIn).filter((x) => GUARD.test(x)));
+      else if (step.name === 'middleware') own.guards.push(...args.flatMap(textsIn).filter(isGuard));
       else if (step.name === 'withoutMiddleware') own.guards = own.guards.filter((g) => !args.flatMap(textsIn).includes(g));
       else if (step.name === 'prefix') own.path = joined(own.path, args.flatMap(textsIn)[0] ?? '');
       else if (step.name === 'controller') own.controller = args.flatMap(textsIn)[0] ?? null;
@@ -65,7 +67,7 @@ export function laravelRoutes(project, add) {
         const settings = args[0]?.find((x) => x.kind === 'group' && x.name === '[');
         for (const a of settings?.args ?? []) {
           if (a.label === 'prefix') own.path = joined(own.path, textsIn(a)[0] ?? '');
-          if (a.label === 'middleware') own.guards.push(...textsIn(a).filter((x) => GUARD.test(x)));
+          if (a.label === 'middleware') own.guards.push(...textsIn(a).filter(isGuard));
         }
         const block = args.at(-1)?.find((x) => x.kind === 'block')?.block;
         if (block) walk(block, own);
@@ -86,7 +88,9 @@ export function laravelRoutes(project, add) {
       const block = !cls && route.handler?.find((x) => x.kind === 'block')?.block;
       const closure = block ? { name: '', owner: '', params: [], notes: [], type: '', info: ctx.info, head: s, list: ctx.info.statements.slice(block.from, block.to), from: 0, to: 0 } : null;
       const before = (fn?.params ?? []).map((p) => forms.get(p.type.split('\\').at(-1))).filter(Boolean);
-      add(fn ?? closure, { method, path: joined(ctx.path, path), ...place, before, guards: [...ctx.guards, ...(found ? inConstructor(found, name) : [])] });
+      const own = found ? inConstructor(found, name) : { guards: [], isOpen: false };
+      const isOpen = own.isOpen && !ctx.guards.length && !own.guards.length;
+      add(fn ?? closure, { method, path: joined(ctx.path, path), ...place, before, guards: [...ctx.guards, ...own.guards], central: isOpen, isOpen });
     };
     if (route.resource === undefined) {
       for (const method of route.methods) one(method, route.path, action);
@@ -101,16 +105,18 @@ export function laravelRoutes(project, add) {
   // $this->middleware('auth')->except('index') in the controller
   function inConstructor(cls, action) {
     const out = [];
+    let isOpen = false; // Somebody left this page out of the check.
     for (const m of cls.methods) {
       if (!/^(__construct|middleware)$/.test(m.name)) continue;
       for (const s of cls.info.statements.slice(m.from, m.to)) for (const v of valuesOf(s, cls.info)) {
         if (v.op !== undefined || v.kind !== 'name' || !/middleware\(\)/.test(pathOf(v))) continue;
-        const guards = v.steps.filter((x) => x.name === 'middleware').flatMap((x) => (x.args ?? []).flatMap(textsIn)).filter((x) => GUARD.test(x));
+        const guards = v.steps.filter((x) => x.name === 'middleware').flatMap((x) => (x.args ?? []).flatMap(textsIn)).filter(isGuard);
         const only = v.steps.find((x) => x.name === 'only')?.args?.flatMap(textsIn);
         const except = v.steps.find((x) => x.name === 'except')?.args?.flatMap(textsIn) ?? [];
         if ((!only || only.includes(action)) && !except.includes(action)) out.push(...guards);
+        else if (guards.length && except.includes(action)) isOpen = true;
       }
     }
-    return out;
+    return { guards: out, isOpen };
   }
 }

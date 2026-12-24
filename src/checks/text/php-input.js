@@ -145,7 +145,7 @@ export function followPhp(info, app, visit, alone = null) {
     visit(s, i, { taintOf, inputsOf, mixed, checked, fn, tainted });
 
     const a = assignmentIn(s);
-    if (a) {
+    if (a && !/^_(?:SERVER|GET|POST|REQUEST|COOKIE|FILES|ENV)$/.test(a.name)) {
       const input = checked(a.value) ? null : mixed(a.value);
       if (input) tainted.set(a.name, input);
       else if (a.operator === '=') tainted.delete(a.name);

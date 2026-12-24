@@ -19,6 +19,13 @@ function modelsOf(project) {
   return models.get(project);
 }
 
+// $payload['jti'] and $payload['exp'] say which token it is and until when. They do not say who someone is.
+function readsTimesOnly(whole) {
+  const name = /\$(\w+)\s*=\s*json_decode\s*\(/.exec(whole)?.[1];
+  const read = name ? [...whole.matchAll(new RegExp(`\\$${name}\\b(?:\\[\\s*["'](\\w+)["']\\s*\\]|->(\\w+))`, 'g'))].map((m) => m[1] ?? m[2]) : [];
+  return read.length > 0 && read.every((x) => /^(?:jti|exp|iat|nbf|iss|aud|typ|alg|kid)$/.test(x));
+}
+
 export function checkPhpHabits(info, project, hit) {
   const { file, list, whole } = info;
   const isOnce = RUNS_ONCE.test(file.path);
@@ -58,7 +65,7 @@ export function checkPhpHabits(info, project, hit) {
       if (made && /^(?:\[|array\()/.test(made.trim()) && !/["']exp["']/.test(made) && !(own && new RegExp(`\\$${own}\\[\\s*["']exp["']`).test(whole))) hit('jwt-no-expiry', line, 'likely', 'The token has no "exp"');
     }
     for (const c of callsIn(code, /(?:^|\\)JWT::decode$/)) if (/^(?:null|false|""|'')$/i.test(c.args[1] ?? '') || /^false$/i.test(c.args[2] ?? '')) hit('jwt-not-verified', line, 'confirmed');
-    if (/json_decode\s*\(/.test(code) && /base64_decode\s*\(/.test(code + (list[i - 1]?.code ?? '')) && /\bexplode\(\s*["']\.["']\s*,/.test(whole) && /token|jwt|bearer|authorization/i.test(whole) && !/hash_hmac|openssl_verify|JWT::decode|hash_equals|verif/i.test(whole)) hit('jwt-not-verified', line, 'likely', 'The token is taken apart, and nothing checks its signature');
+    if (/json_decode\s*\(/.test(code) && /base64_decode\s*\(/.test(code + (list[i - 1]?.code ?? '')) && /\bexplode\(\s*["']\.["']\s*,/.test(whole) && /token|jwt|bearer|authorization/i.test(whole) && !/hash_hmac|openssl_verify|JWT::decode|hash_equals|verif/i.test(whole) && !readsTimesOnly(whole)) hit('jwt-not-verified', line, 'likely', 'The token is taken apart, and nothing checks its signature');
     answers(s, i);
   });
   // $_SESSION['user_id'] = $user['id'], right after the password was right

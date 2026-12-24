@@ -36,7 +36,7 @@ export default {
     for (const file of project.files.filter(reads)) guard.run(file.path, () => {
       const code = withoutComments(file.text, file.lang);
       const calls = (name) => callsIn(code, name).filter((c) => c.inside.length < 4000);
-      const read = { file, code, lang: file.lang, calls, values: valuesIn(code, { elsewhere: elsewhere(file.lang), calls: (name) => calls(new RegExp(`(?:^|\\W)${name.replace(/[$?]/g, '\\$&')}$`)) }) };
+      const read = { file, code, lang: file.lang, calls, values: valuesIn(code, { elsewhere: elsewhere(file.lang), calls: (name) => calls(new RegExp(`(?:^|\\W)(?<!subtle\\.)${name.replace(/[$?]/g, '\\$&')}$`)) }) };
       const hit = (rule, index, certainty, text, { secrets, file: other = file } = {}) => report({ rule, file: other.path, line: other.lineAt(index), certainty, note: text, secrets });
       checkKeys(read, hit);
       checkStart(read, hit);

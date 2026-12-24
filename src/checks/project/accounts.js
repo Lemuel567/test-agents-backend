@@ -28,7 +28,7 @@ export default {
     const files = project.files.filter(usable);
     for (const file of files) {
       if (isServerSide(file, project)) checkLinks(file, report);
-      checkSignIn(file, report);
+      checkSignIn(file, project, report);
     }
     checkEnd(files.filter((f) => isServerSide(f, project)), report);
   },
@@ -81,10 +81,12 @@ function checkEnd(files, report) {
   report({ rule: 'reset-token-no-end', file: first.file.path, line: first.file.lineAt(first.index), certainty: 'likely', note: `Nothing says until when "${first.name}" works` });
 }
 
-function checkSignIn(file, report) {
+function checkSignIn(file, project, report) {
   const text = file.text;
   const link = OUTSIDE.exec(text);
-  if (link && !/[?&]state=|\bstate\s*[:=,}]|['"]state['"]|\bnonce\b|google_one_tap/.test(text)) report({ rule: 'oauth-no-state', file: file.path, line: file.lineAt(link.index), certainty: 'likely', note: `The link to ${link[0].split('/')[0]} has no "state"` });
+  // AuthURL: "https://…" alone sends nobody there. Go's config.AuthCodeURL(state) does.
+  const isUsed = link && (/response_type|redirect_uri|client_id=/.test(text) || !project.ask('makes oauth links with a state', (code) => /\.AuthCodeURL\(|[?&]state=|["']state["']/.test(code)));
+  if (isUsed && !/[?&]state=|\bstate\s*[:=,}]|['"]state['"]|\bnonce\b|google_one_tap/.test(text)) report({ rule: 'oauth-no-state', file: file.path, line: file.lineAt(link.index), certainty: 'likely', note: `The link to ${link[0].split('/')[0]} has no "state"` });
   for (const m of text.matchAll(/\bnew\s+(\w*(?:Google|GitHub|Github|Facebook|Discord|LinkedIn|Spotify|Slack|OAuth2|Twitch)\w*Strategy)\s*\(\s*\{([\s\S]{0,900}?)\}\s*,/g)) {
     if (!/\b(?:state|store|pkce)\s*:/.test(m[2]) && /client_?secret/i.test(m[2])) report({ rule: 'oauth-no-state', file: file.path, line: file.lineAt(m.index), certainty: 'potential', note: `${m[1]} without "state: true"` });
   }

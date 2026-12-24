@@ -134,6 +134,14 @@ function checkWaits(file, code, project, hit) {
 // What the closer look already reported on a line, in other words.
 const SAME = { 'html-from-variable': 'xss-from-input', 'unsafe-deserialization': 'unsafe-deserialization', 'weak-hash': 'fast-password-hash' };
 
+// Report.new(params[:period]) gets one word, where User.new(params[:user]) gets a whole form.
+function isOneValue(call, before, project) {
+  const key = /params\[\s*:?["']?(\w+)/.exec(call)?.[1];
+  const on = /(?<![\w.])((?:[A-Z]\w*::)*[A-Z]\w*)$/.exec(before)?.[1].split('::').at(-1);
+  if (!key || !on || key === on.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase()) return false;
+  return !project.ask(`ruby model ${on}`, (text) => new RegExp(`\\bclass\\s+(?:\\w+::)*${on}\\s*<\\s*(?:ApplicationRecord|ActiveRecord::Base|\\w*Record)\\b`).test(text));
+}
+
 function checkFile(file, seen, report, project) {
   const code = withoutComments(file.text, file.lang);
   const hit = (rule, index, certainty, note, secrets) => {
@@ -146,6 +154,7 @@ function checkFile(file, seen, report, project) {
     const re = new RegExp(pattern.source, `g${pattern.flags.replace('g', '')}`);
     let count = 0;
     for (const m of code.matchAll(re)) {
+      if (rule === 'mass-assignment' && isOneValue(m[0], code.slice(Math.max(0, m.index - 60), m.index), project)) continue;
       if (rule === 'swallowed-error' && /\/\/|\/\*|(?:^|\s)#/.test(file.text.slice(m.index, m.index + m[0].length))) continue; // Someone wrote down why nothing happens here.
       if (rule === 'weak-hash' && /passw/i.test(code.slice(Math.max(0, m.index - 300), m.index + 300))) hit('fast-password-hash', m.index, 'likely');
       else if (!(rule === 'weak-hash' && /etag|cache|checksum|gravatar/i.test(code.slice(Math.max(0, m.index - 200), m.index + 200)))) hit(rule, m.index, certainty, note);

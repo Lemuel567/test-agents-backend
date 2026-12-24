@@ -7,12 +7,12 @@ import { each, isNumberType, textOf, valuesOf } from './trees.js';
 export const AUTH = /SecurityContextHolder|getUserPrincipal\(|getRemoteUser\(|AuthenticationPrincipal|\bPrincipal\s+\w+|\bAuthentication\s+\w+|getSession\([^)]*\)\s*\.getAttribute\(|\bses(?:sion)?\.getAttribute\(|[vV]alidate\w*Session|User\.(?:Identity|FindFirst|Claims|IsInRole|GetUserId)|\bSession\["|[uU]serManager\.GetUser|\bcurrent_?[uU]ser|CurrentUser|\bsession\[|signed_in\?|logged_in\?|authenticate\w*!?|[aA]uthorization\b|\.MustGet\(|\.Get\("\w*(?:user|uid|claims)\w*"\)|\bclaims\b|Unauthorized|UNAUTHORIZED|Auth::|auth\(\)|->user\(\)|\b401\b|\bjwt\b|JWT|(?:[pP]arse|[vV]erify|[eE]xtract|[cC]heck|[gG]et\w*From)Token/;
 const ROLE = /hasRole|hasAuthority|hasAnyRole|hasPermission|is_?[aA]dmin|IsInRole|admin\?|\bROLE_|\brole\b|[gG]etRole|can\?|authorize!|\bauthorize\b|AuthorizeAsync|Gate::|[pP]ermission/;
 // Who is logged in. And softer words, which may also only be read from the record: order.getOwner()
-const SELF = /current_?user|[pP]rincipal|SecurityContext|authentication\.getName|Auth::|->user\(\)|auth\(\)|\bsession\[|\bSession\[|getAttribute\(|getSession|GetSession|my_user|UserFrom|FromContext|FromToken|MustGet\(|\.Value\(|\bclaims\b|Locals\(|GetUserAsync|GetUserId|User\.(?:Identity|Find|Claims)|(?<!\.)\b(?:get|Get)\w*User(?:Id|ID|name)?\(|[A-Z]\w*(?:Context|Holder|Utils?|Util)\.get\w*\(|isOwner|is_owner|\bcan\?|\bauthorize\b/;
+const SELF = /current_?user|[pP]rincipal|SecurityContext|authentication\.getName|Auth::|->user\(\)|auth\(\)|\bsession\[|\bSession\[|getAttribute\(|getSession|GetSession|my_user|UserFrom|FromContext|FromToken|MustGet\(|\.Value\(|\bclaims\b|Locals\(|GetUserAsync|GetUserId|\bUser(?:ID|Id|Name)?\(\s*(?:r|req|ctx|c)\b|User\.(?:Identity|Find|Claims)|(?<!\.)\b(?:get|Get)\w*User(?:Id|ID|name)?\(|[A-Z]\w*(?:Context|Holder|Utils?|Util)\.get\w*\(|isOwner|is_owner|\bcan\?|\bauthorize\b/;
 const OWNER = /user_?id|\bowner|getOwner|\bauthor(?!i[sz])|getAuthor|\buid\b/i;
 const BY_ID = /(?:[fF]ind|[gG]et|[lL]oad|[fF]etch|[sS]elect|[rR]ead|[dD]elete|[rR]emove|[uU]pdate|[wW]here|First|Single)\w*!?\s*\(?[^;\n]{0,90}\b(?:\w*[iI][dD]|\w*I[dD]|slug|pk|uuid)\b/;
 const WRITES = /\.(?:save\w*|persist|merge|insert\w*|Insert\w*|Add(?:Async|Range\w*)?|Update\w*|Remove\w*|SaveChanges\w*|Save|Create\w*|Delete\w*|delete\w*|remove\w*|update\w*|create\w*|destroy\w*|executeUpdate|Exec|store|sync|attach|detach)[!?]?(?=\s*[(\n]|$)|->(?:save|update|delete|create|sync|attach|detach)\(|::(?:create|insert\w*|upsert|destroy|updateOrCreate|firstOrCreate|forceCreate)\(|\b(?:INSERT\s+INTO|UPDATE\s+[\w`"]+\s+SET|DELETE\s+FROM)\b/m;
 const READS = /[rR]epositor|\b\w*[dD]ao\b|[sS]ervice|jdbc|[qQ]uery|\.(?:[fF]ind|[gG]et|[aA]ll|[wW]here|[sS]elect|[fF]irst|[lL]ist|[lL]oad|[fF]etch)\w*|_context|\bdb\b|DB\(|::(?:find|all|where|get|first|paginate)/;
-const SIGNED = /signature|hmac|constructEvent|ConstructEvent|verify\w*(?:Signature|Webhook)|Webhook::/i;
+const SIGNED = /signature|hmac|[sS]ecret[-_]?[tT]oken|webhook_?[sS]ecret|hash_equals|ConstantTimeCompare|secure_compare|FixedTimeEquals|MessageDigest\.isEqual|constructEvent|ConstructEvent|verify\w*(?:Signature|Webhook)|Webhook::/i;
 
 // params[:user_id], r.FormValue("uid"), request.getParameter("userId"), $request->input('user_id')
 const SENT = /\b(?:params|cookies)(?:\.(?:require|fetch|permit|dig))?\s*[[(]\s*[:"'][\w.-]+["']?\s*[\])]|\b(?:getParameter|getHeader|FormValue|PostFormValue|PathValue|PostForm|DefaultQuery|Param|Params|Query|QueryParam|URLParam|ByName|pathParam|queryParam|formParam|input|route|query|post|get(?=\(['"]\w*id))\(\s*(?:r\s*,\s*)?["'][\w.-]+["']\s*\)|(?:Query\(\)|Header|Form)\.Get\(\s*"[\w.-]+"\s*\)|\b(?:Form|Query|QueryString|RouteValues|Headers|Cookies|Request|Vars\(\w+\))\[\s*"[\w.-]+"\s*\]|\$(?:request|_GET|_POST|_REQUEST)(?:->\w+\b(?!\()|\[\s*['"]\w+['"]\s*\])/g;
@@ -26,15 +26,42 @@ export function describe(app, fn, before = []) {
   for (const f of before) reach(app, f, 1, null, seen, all);
   reach(app, fn, 2, null, seen, all);
   const params = fn.params.map((p) => `${p.notes.map((n) => n.name).join(' ')} ${p.type} ${p.name}`).join(', ');
-  const self = SELF.test(all.rest) || /Principal|Authentication|CurrentUser/.test(params);
+  const usesKept = fn.info.lang === 'ruby' && usesPerson(app, fn, before);
+  const self = usesKept || SELF.test(all.rest) || /Principal|Authentication|CurrentUser/.test(params);
   const owner = self || OWNER.test(all.rest);
   const writes = WRITES.test(all.work);
   fn.about = {
-    known: true, auth: AUTH.test(all.text) || AUTH.test(params), role: ROLE.test(all.text) || ROLE.test(params), owner, self,
+    known: true, auth: usesKept || AUTH.test(all.text) || AUTH.test(params), role: ROLE.test(all.text) || ROLE.test(params), owner, self,
     byId: BY_ID.test(all.text), writes, reads: READS.test(all.text), signed: SIGNED.test(all.text),
     byForm: writes && !self && FORM_ID.test(codeOf(fn)),
   };
   return fn.about;
+}
+
+// Some Rails apps keep the person who is logged in in @user. A method that runs before every page puts them there, and that says nothing
+// about this page. It counts when the page itself, or a check of its own controller, does something with @user.
+function usesPerson(app, fn, before) {
+  const kept = keptIn(app);
+  if (!kept) return false;
+  const own = { text: '', rest: '', work: '' };
+  const seen = new Set([kept.by]);
+  for (const f of before) if (f.info === fn.info) reach(app, f, 1, null, seen, own);
+  reach(app, fn, 2, null, seen, own);
+  return new RegExp(`@${kept.name}\\b(?!\\s*=[^=])`).test(own.rest);
+}
+
+function keptIn(app) {
+  if (app.keptIn !== undefined) return app.keptIn;
+  app.keptIn = null;
+  for (const info of app.infos) {
+    if (info.lang !== 'ruby' || !/controllers\//.test(info.file.path)) continue;
+    for (const f of info.functions) {
+      const code = /authenticat|current|log_?in|logged|session/i.test(f.name) ? codeOf(f) : '';
+      const name = /\bsession\s*\[|\bcookies\b|\btoken\b|authorization/i.test(code) ? /@(\w+)\s*(?:\|\|)?=(?!=)/.exec(code)?.[1] : null;
+      if (name && /user|account|member|person|customer/i.test(name)) return (app.keptIn = { name, by: f });
+    }
+  }
+  return null;
 }
 
 // Collects the text of a function and of the app's own functions it calls.

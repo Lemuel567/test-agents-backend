@@ -58,7 +58,7 @@ function simplify(expression, inputs, answerOf) {
     let changed = false;
     for (const c of callsIn(text, /./)) {
       const base = c.name.split('.')[0];
-      if (CLEAN.test(c.name) || /(^|\.)(isdigit|startswith|endswith|count|index|find)$/.test(c.name)) {
+      if (CLEAN.test(c.name) || /(^|\.)(isdigit|startswith|endswith|count|index|find|urlencode)$/.test(c.name)) {
         text = `${text.slice(0, c.index)} SAFE ${text.slice(c.end)}`;
         changed = true;
         break;

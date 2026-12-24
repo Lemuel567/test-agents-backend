@@ -173,11 +173,13 @@ function checkNext(project, report) {
 function findHiddenFocus(file, report) {
   const sheets = file.lang === 'css' ? [{ css: file.text, from: 0 }] : /^(html|vue|svelte|astro|template|php)$/.test(file.lang) ? [...file.text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => ({ css: m[1], from: m.index + m[0].indexOf('>') + 1 })) : [];
   for (const { css, from } of sheets) {
-    const clean = css.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+    const clean = css.replace(/\/\*[\s\S]*?\*\/|(?<![:\w\"'(/])\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
     if (!/outline(-style|-width)?\s*:\s*(none|0)\b/.test(clean) || /:focus-visible[^{]*\{[^}]*(outline(?!\s*:\s*(none|0))|box-shadow|border|ring)/.test(clean)) continue;
     const blocks = [...clean.matchAll(/(?<![^{}])([^{}]+)\{([^{}]*)\}/g)];
     for (const m of blocks) {
-      const selector = m[1].trim();
+      const selector = m[1].split(';').at(-1).trim(); // In SCSS, the lines of the outer block stand before it.
+      const outer = selector.startsWith('&') ? clean.slice(Math.max(0, m.index - 300), m.index + m[0].indexOf(selector)).split('}').at(-1) : '';
+      if (/^a:not\(\[href\]\)/.test(selector) || /(?:^|[\s,;{])a:not\(\[href\]\)[^{};]*\{[^{}]*$/.test(outer)) continue; // Not a link, so the keyboard never gets there.
       if (!/outline(-style|-width)?\s*:\s*(none|0)\b/.test(m[2])) continue;
       const isFocus = /:focus(?!-within)/.test(selector);
       const isControl = /(^|[\s,>+~])(\*|a|button|input|select|textarea|:root|html|body)(?=[\s,:.[]|$)/.test(selector);
@@ -186,7 +188,7 @@ function findHiddenFocus(file, report) {
       // The same selector may get another style further on.
       const name = selector.split(',')[0].replace(/:focus.*$/, '').trim().split(/\s+/).at(-1);
       if (name && blocks.some((o) => o.index !== m.index && /:focus/.test(o[1]) && (o[1].includes(name) || /^\s*(\*|:focus)/.test(o[1])) && /box-shadow\s*:(?!\s*none)|border(-\w+)?\s*:(?!\s*(?:none|0))|outline\s*:(?!\s*(?:none|0))|background/.test(o[2]))) continue;
-      report({ rule: 'focus-hidden', file: file.path, line: file.lineAt(from + m.index + m[1].length - m[1].trimStart().length), certainty: isFocus ? 'confirmed' : 'likely', note: selector.replace(/\s+/g, ' ').slice(0, 80) });
+      report({ rule: 'focus-hidden', file: file.path, line: file.lineAt(from + m.index + m[1].lastIndexOf(selector)), certainty: isFocus ? 'confirmed' : 'likely', note: selector.replace(/\s+/g, ' ').slice(0, 80) });
     }
   }
   if (/\.(jsx|tsx|vue|svelte|astro|html|php|ejs|hbs|erb)$/.test(file.path)) {

@@ -79,7 +79,7 @@ function readCluster(file, hit) {
         if (!tag || tag === 'latest') hit('docker-latest', i, 'confirmed', tag ? m[1] : `${m[1]} has no version`);
       });
       each(/^[ \t]*-\s+name:\s*["']?(\w+)["']?\s*\n\s+value:\s*["']?([^\s"'{}$]+)["']?\s*$/gm, (m, i) => {
-        if (SECRET_FIELD.test(m[1].toLowerCase()) && looksLikeSecret(m[2], m[1])) hit('hardcoded-secret', i, 'confirmed', `${m[1]} is written out`, [m[2]]);
+        if (SECRET_FIELD.test(m[1].toLowerCase()) && looksLikeSecret(m[2], m[1].replace(/^.*_(?=[A-Za-z])/, ''))) hit('hardcoded-secret', i, 'confirmed', `${m[1]} is written out`, [m[2]]);
       });
       if (/^(Deployment|StatefulSet|DaemonSet)$/.test(kind) && /^[ \t]*containers:/m.test(part) && !/\{\{|\blimits:/.test(part)) each(/^kind:/gm, (m, i) => hit('cluster-no-limits', i, 'likely', `${kind} ${/^\s{2}name:\s*["']?([\w.-]+)/m.exec(part)?.[1] ?? ''}`.trim()));
     }

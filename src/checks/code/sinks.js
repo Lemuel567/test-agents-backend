@@ -37,7 +37,7 @@ const REDIRECTS = {
   ruby: [[/^(?:redirect_to|redirect)\(\)$/, 0]],
 };
 REDIRECTS.kotlin = REDIRECTS.java;
-const REDIRECT_CHECKED = /IsLocalUrl|LocalRedirect|getHost\(\)|\.Host\b|\.host\b|startsWith\(\s*"\/|StartsWith\(\s*"\/|HasPrefix\([^)]*"\/|start_with\?\(?\s*['"]\/|url_from|only_path|url\.Parse/;
+const REDIRECT_CHECKED = /[iI]s_?(?:Local|Relative|Safe|Allowed|Valid|Internal|Trusted)\w*(?:Url|URL|Path|Redirect|Host|Link)\w*\(|IsLocalUrl|LocalRedirect|getHost\(\)|\.Host\b|\.host\b|startsWith\(\s*"\/|StartsWith\(\s*"\/|HasPrefix\([^)]*"\/|start_with\?\(?\s*['"]\/|url_from|only_path|url\.Parse/;
 
 const ADDRESSES = {
   java: [[/^new (?:java\.net\.)?UR[LI]\(\)$|^URI\.create\(\)$/, 0, /open(?:Stream|Connection)|getContent\(|ImageIO|HttpClient|HttpRequest|restTemplate|IOUtils|copyURLToFile|readFrom/], [/(?:^|\.)(?:getForObject|getForEntity|postForObject|postForEntity|exchange)\(\)$|^Jsoup\.connect\(\)$|^new Http(?:Get|Post|Put|Delete)\(\)$|(?:^|\.)uri\(\)$/, 0], [/\.url\(\)$/, 0, /okhttp|Request\.Builder/]],
@@ -164,7 +164,7 @@ export function checkSinks(s, env, hit) {
       if (x.cast && isNumberType(x.cast)) return false;
       if (x.kind === 'name' && !x.args && !x.steps.length && isNumberType(env.typeOf(x.name))) return false;
       if (/(?:^|\.)(?:join|Join|repeat|placeholders?|size|length|\w+Name|\w*TABLE\w*|quote\w*|sanitize\w*|to_i|toString\(\)\.length)(?:\(\))?$|^(?:this\.)?\w*(?:[tT]able|[cC]olumns?|[sS]chema|[lL]imit|[oO]ffset|[pP]refix)\w*$/.test(pathOf(x))) return false;
-      const known = x.kind === 'name' && !x.args && !x.steps.length ? new RegExp(`\\b${x.name.replace(/\W/g, '')}\\s*=\\s*["'?][^"'\\n]*["']\\s*[;\\n]`).test(text) : false;
+      const known = x.kind === 'name' && !x.args && !x.steps.length ? new RegExp(`\\b${x.name.replace(/\W/g, '')}\\s*=\\s*(?:["'?][^"'\\n]*["']|\\d[\\d_]*(?:\\.\\w+)*|(?:Time|Date|DateTime)\\.(?:now|current|today)(?:\\.\\w+)*)\\s*[;\\n]`).test(text) : false; // Also 90.days.ago
       return !known;
     });
   }

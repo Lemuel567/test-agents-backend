@@ -1,5 +1,5 @@
 // Docker, Docker Compose and GitHub Actions files.
-import { isSecretSetting, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { isDefaultSecret, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 
 export const DATABASE_PORTS = { 5432: 'PostgreSQL', 3306: 'MySQL', 27017: 'MongoDB', 6379: 'Redis', 9200: 'Elasticsearch', 1433: 'SQL Server', 11211: 'Memcached', 5984: 'CouchDB', 9042: 'Cassandra', 26257: 'CockroachDB', 8086: 'InfluxDB' };
 export const isCompose = (f) => /(^|\/)(docker-)?compose[\w.-]*\.ya?ml$/i.test(f.path);
@@ -86,7 +86,8 @@ function readDockerfile(file, hit, setsUser) {
         if (SECRET_FIELD.test(m[1].toLowerCase()) && looksLikeSecret(value, m[1])) hit('docker-secret', line, 'confirmed', `${m[1]} is written out`, [value]);
       }
     }
-    if (/^(COPY|ADD)$/.test(word) && /(^|\s|\/)\.env(\.(local|production|prod))?(\s|$)/.test(rest)) hit('docker-secret', line, 'confirmed', 'The .env file is copied into the image');
+    // The last word is the place it is copied to.
+    if (/^(COPY|ADD)$/.test(word) && rest.replace(/[[\]",]/g, ' ').trim().split(/\s+/).slice(0, -1).some((w) => /(^|\/)\.env(\.(local|production|prod))?$/.test(w))) hit('docker-secret', line, 'confirmed', 'The .env file is copied into the image');
   }
   if (!from) return;
   // The user stays the same as in the part that it builds on.
@@ -112,7 +113,7 @@ function readCompose(file, hit) {
     if (port && DATABASE_PORTS[port[3]]) hit('compose-open-database', line, isLocal ? 'potential' : 'likely', `${DATABASE_PORTS[port[3]]} on port ${port[2] ?? port[3]}`);
     // JWT_SECRET: ${JWT_SECRET:-dev}
     const spare = /\$\{(\w+):?-([^}\n]{3,200})\}/.exec(text);
-    if (spare && isSecretSetting(spare[1]) && !(/PASS/i.test(spare[1]) && PRACTICE.test(spare[2]))) hit('default-secret', line, isLocal ? 'potential' : 'likely', `Used when ${spare[1]} is missing`, [spare[2]]);
+    if (spare && isDefaultSecret(spare[1], spare[2]) && !(/PASS/i.test(spare[1]) && PRACTICE.test(spare[2]))) hit('default-secret', line, isLocal ? 'potential' : 'likely', `Used when ${spare[1]} is missing`, [spare[2]]);
     const setting = /^\s*(?:-\s*)?["']?([A-Za-z_][\w.]*)["']?\s*[:=]\s*(["']?)([^"'#\s]{4,})\2\s*$/.exec(text);
     if (setting && SECRET_FIELD.test(setting[1].toLowerCase()) && looksLikeSecret(setting[3], setting[1]) && !PRACTICE.test(setting[3])) hit('docker-secret', line, isLocal ? 'potential' : 'likely', `${setting[1]} is written out`, [setting[3]]);
   });
