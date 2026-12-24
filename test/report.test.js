@@ -23,6 +23,35 @@ test('a flawed app gets a clear verdict, a clean one a good score', async () => 
   assert.equal(field(good, 'security').score, 100);
 });
 
+test('no field scores better than its worst flaw allows', () => {
+  const scoreWith = (...hits) => field(buildReport({ name: 'Shop', hits: hits.map(([rule, certainty = 'confirmed']) => ({ rule, certainty, check: 'x' })), runs: [{ id: 'x', surface: 'X', fields: ['security', 'setup'], status: 'checked' }], project: makeProject({}) }), 'security').score;
+  assert.equal(scoreWith(), 100);
+  assert.equal(scoreWith(['sql-injection']), 39);
+  assert.equal(scoreWith(['sql-injection', 'likely']), 39);
+  assert.ok(scoreWith(['sql-injection', 'potential']) > 80);
+  assert.equal(scoreWith(['csrf-off']) <= 89, true);
+});
+
+test('an app without tests gets no good score for its tests', async () => {
+  const lines = (n) => Array.from({ length: n }, (_, i) => `export const add${i} = (a) => a + ${i};`).join('\n');
+  const tested = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\nimport { add1 } from './sum.js';\ntest('adds', () => assert.equal(add1(1), 2));\n";
+  const testing = async (files) => field(await reportOn(files), 'testing');
+  assert.equal((await testing({ 'sum.js': lines(150) })).score, 20);
+  assert.equal((await testing({ 'sum.js': lines(60) })).score, 50);
+  const tiny = await testing({ 'sum.js': lines(8) });
+  assert.deepEqual([tiny.score, tiny.status, tiny.why], [null, 'not-checked', 'There is no program code, or too little of it to ask for tests.']);
+  assert.ok((await testing({ 'sum.js': lines(150), 'sum.test.js': tested })).score > 90);
+});
+
+test('one page that is not made for phones does not decide about the whole app', async () => {
+  const page = (head) => `<!DOCTYPE html><html lang="en"><head><title>Shop</title>${head}</head><body><h1>Shop</h1></body></html>`;
+  const ready = page('<meta name="viewport" content="width=device-width, initial-scale=1">');
+  const web = async (files) => field(await reportOn(files), 'web').score;
+  assert.equal(await web({ 'index.html': page(''), 'about.html': page('') }), 60);
+  const most = await web({ 'index.html': ready, 'about.html': ready, 'old.html': page('') });
+  assert.ok(most > 60 && most < 90, String(most));
+});
+
 test('secrets never reach the report', async () => {
   const report = await reportOn({ 'pay.js': `export const key = '${KEY}';\n`, 'config.yml': `database:\n  password: ${PASSWORD}\n` });
   assert.ok(report.findings.some((f) => f.rule === 'leaked-key'));

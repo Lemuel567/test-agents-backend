@@ -18,6 +18,7 @@ test('every rule says what is wrong, why it matters and how to fix it', () => {
     assert.ok(FIELD_IDS.includes(rule.field), `${id}: unknown field ${rule.field}`);
     assert.ok(SEVERITIES.includes(rule.severity), `${id}: unknown severity ${rule.severity}`);
     for (const part of ['title', 'why', 'fix']) assert.ok(rule[part]?.length > 9, `${id} has no ${part}`);
+    if ('atMost' in rule) assert.ok(rule.atMost > 0 && rule.atMost < 90, `${id}: the best score for its field`);
     if (rule.cvss) assert.ok(cvssScore(rule.cvss) > 0, `${id}: wrong CVSS`);
     if (rule.field === 'security' && rule.severity !== 'info') assert.match(rule.cwe ?? '', /^CWE-\d+$/, `${id} has no CWE`);
     // CWE-1333 is on none of the OWASP lists.

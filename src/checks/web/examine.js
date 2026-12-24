@@ -71,6 +71,17 @@ function hasName(el) {
   return search(el) || ['v-text', 'v-html', '[innertext]', '[textcontent]', 'x-text', 'data-i18n'].some((k) => k in el.attrs);
 }
 
+// One page that is not set up for phones says little about the others. When all of them are like that, the app does not work on a phone.
+export function phonePages(report) {
+  const missing = [];
+  let count = 0;
+  return {
+    report: (hit) => void (hit.rule === 'no-viewport' ? missing.push(hit) : report(hit)),
+    count: (page) => void (page.isFull && page.hasHead && count++),
+    finish: () => missing.forEach((hit) => report({ ...hit, ...(missing.length >= count && { atMost: 60 }) })),
+  };
+}
+
 // `hit(rule, element or line, certainty, note)`. path: where the page is, because its name says what it is for.
 export function examinePage(page, hit, { isLive = false, isTemplate = false, isSpa = false, hasIconFile = false, isInApp = false, path = '' } = {}) {
   const { elements } = page;

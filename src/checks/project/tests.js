@@ -21,28 +21,43 @@ function isRealTest(file) {
   return /\b(it|test|describe|suite)(\.\w+)*\s*\(|\btest ['"]|def test_|@[tT]est\b|#\[Test\b|\[(Fact|Test|TestMethod|TestCase|Theory)\b[\]\(,]|\bTestCase\b|func (?:Test|Example|Benchmark)\w*\(|function test\w+\(|RSpec\.describe|\bit ['"]|unittest|pytest|testWidgets\(|Deno\.test/.test(file.text);
 }
 
+const countLines = (files) => files.reduce((n, f) => n + f.lines.filter((l) => l.trim()).length, 0);
+const partsOf = (project) => project.ask('code-and-tests', () => {
+  const code = project.files.filter((f) => f.isCode && !f.isTest && !f.isExample && !/\.config\.|\.d\.ts$/.test(f.name));
+  return { code, lines: countLines(code), tests: project.files.filter(isRealTest) };
+});
+
+// A small app is quickly tried by hand.
+const SMALL = {
+  title: 'There are no automated tests', severity: 'low', atMost: 50,
+  why: 'The app is still small, so you can try everything by hand. As it grows, you will not notice any more what a change breaks.',
+  fix: 'Write one or two for the most important thing it does, and add more as it grows.',
+};
+
+const EMPTY_SCRIPT = /no test specified|echo\s+["']?error/i;
+const emptyScripts = (project) => project.packages.filter((p) => typeof p.json.scripts?.test === 'string' && EMPTY_SCRIPT.test(p.json.scripts.test));
+
 export default {
   id: 'tests',
   surface: 'Automated tests',
   fields: ['testing'],
-  notApplicable: 'No program code was found.',
-  applies: (project) => project.files.some((f) => f.isCode),
+  notApplicable: 'There is no program code, or too little of it to ask for tests.',
+  applies: (project) => {
+    const { lines, tests } = partsOf(project);
+    return lines >= 30 || tests.length > 0 || emptyScripts(project).length > 0;
+  },
 
-  async run({ project, report }) {
-    const code = project.files.filter((f) => f.isCode && !f.isTest && !f.isExample && !/\.config\.|\.d\.ts$/.test(f.name));
-    const tests = project.files.filter(isRealTest);
-    const lines = code.reduce((n, f) => n + f.lines.filter((l) => l.trim()).length, 0);
+  async run({ project, report, cannot }) {
+    const { code, lines, tests } = partsOf(project);
     if (!tests.length) {
-      if (lines > 100 && unreadIn(project).noneShare < 0.1) report({ rule: 'no-tests', certainty: 'confirmed' });
+      if (unreadIn(project).noneShare >= 0.1) cannot('No automated tests were found, but part of the app is in a language that is not read.');
+      else if (lines > 100) report({ rule: 'no-tests', certainty: 'confirmed' });
+      else report({ rule: 'no-tests', certainty: 'confirmed', ...SMALL });
     } else if (code.length >= 12) {
-      const tested = tests.reduce((n, f) => n + f.lines.filter((l) => l.trim()).length, 0);
-      if (tests.length < code.length * 0.08 && tested < lines * 0.1) report({ rule: 'few-tests', certainty: 'confirmed', note: `${tests.length} test ${tests.length === 1 ? 'file' : 'files'} for ${code.length} code files` });
+      if (tests.length < code.length * 0.08 && countLines(tests) < lines * 0.1) report({ rule: 'few-tests', certainty: 'confirmed', note: `${tests.length} test ${tests.length === 1 ? 'file' : 'files'} for ${code.length} code files` });
     }
 
-    for (const p of project.packages) {
-      const script = p.json.scripts?.test;
-      if (typeof script === 'string' && /no test specified|echo\s+["']?error/i.test(script)) report({ rule: 'placeholder-test-script', file: p.file.path, line: p.file.lines.findIndex((l) => /"test"\s*:/.test(l)) + 1, certainty: 'confirmed' });
-    }
+    for (const p of emptyScripts(project)) report({ rule: 'placeholder-test-script', file: p.file.path, line: p.file.lines.findIndex((l) => /"test"\s*:/.test(l)) + 1, certainty: 'confirmed' });
     if (tests.length && ![...project.paths].some((p) => CI.test(p)) && !project.packages.some((p) => /husky|lefthook|simple-git-hooks/.test(JSON.stringify(p.json)))) report({ rule: 'no-ci', certainty: project.origin === 'github' ? 'confirmed' : 'likely' });
 
     for (const file of tests) {

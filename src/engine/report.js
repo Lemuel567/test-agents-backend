@@ -10,6 +10,8 @@ export const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 const CERTAINTIES = ['confirmed', 'likely', 'potential'];
 const WEIGHT = { critical: 0.45, high: 0.25, medium: 0.1, low: 0.03, info: 0 };
 const TRUST = { confirmed: 1, likely: 0.8, potential: 0.35 };
+// The best score that a field or a whole app can still get with such a flaw.
+const AT_MOST = { critical: 39, high: 69, medium: 89 };
 const MAX_PLACES = 50;
 const WITH_CODE = 12;
 
@@ -32,7 +34,7 @@ export function buildFindings(hits, project) {
       title: maskSecrets(own.title ?? rule.title), why: own.why ?? rule.why, fix: own.fix ?? rule.fix, example: own.fix ? null : rule.example ?? null,
       cwe: rule.cwe ?? null, owasp: rule.cwe ? owaspFor(rule.cwe) : null, wcag: rule.wcag ?? null,
       cvss: vector ? { vector, score: own.score ?? cvssScore(vector) } : null,
-      links: own.links ?? [], total: list.length,
+      links: own.links ?? [], total: list.length, atMost: list.find((h) => h.atMost)?.atMost ?? rule.atMost ?? null,
       places: list.slice(0, MAX_PLACES).map((h, i) => placeOf(h, project, i < WITH_CODE)),
     };
   });
@@ -62,11 +64,13 @@ function placeOf(hit, project, withCode) {
 
 function scoreOf(findings) {
   let score = 1;
+  let most = 100;
   for (const f of findings) {
     const spread = 1 + Math.min(0.5, Math.log10(Math.max(1, f.total)) * 0.25);
     score *= 1 - Math.min(0.9, WEIGHT[f.severity] * TRUST[f.certainty] * spread);
+    if (f.certainty !== 'potential') most = Math.min(most, AT_MOST[f.severity] ?? 100, f.atMost ?? 100);
   }
-  return Math.round(score * 100);
+  return Math.min(most, Math.round(score * 100));
 }
 
 function verdictOf(findings, fields) {
@@ -83,9 +87,9 @@ function verdictOf(findings, fields) {
   // Finding little is no good sign when most of the app was not read.
   const security = fields.find((f) => f.id === 'security');
   if (security?.score === null && !critical && !high) return { level: 'unknown', score: null, title: 'Too little could be checked', text: `${security.why ?? 'See the notes for the reason.'}${findings.length ? ` ${findings.length} ${findings.length === 1 ? 'thing was' : 'things were'} found in the rest.` : ''}` };
-  if (critical) return { level: 'stop', score: Math.min(score, 39), title: 'Not safe to use yet', text: `${say(critical, 'critical')}${high ? ` and ${say(high, 'high-risk')}` : ''} found. Fix ${critical === 1 ? 'the critical one' : 'the critical ones'} before anyone uses this app.${byHand}` };
-  if (high) return { level: 'fix', score: Math.min(score, 69), title: 'Fix the high-risk flaws first', text: `${say(high, 'high-risk')}${medium ? ` and ${say(medium, 'medium')}` : ''} found. Start at the top of the list.${byHand}` };
-  if (medium) return { level: 'improve', score: Math.min(score, 89), title: 'In fair shape, with things to improve', text: `No high-risk flaws were confirmed. ${say(medium, 'medium')} ${medium === 1 ? 'is' : 'are'} worth fixing.${byHand}` };
+  if (critical) return { level: 'stop', score: Math.min(score, AT_MOST.critical), title: 'Not safe to use yet', text: `${say(critical, 'critical')}${high ? ` and ${say(high, 'high-risk')}` : ''} found. Fix ${critical === 1 ? 'the critical one' : 'the critical ones'} before anyone uses this app.${byHand}` };
+  if (high) return { level: 'fix', score: Math.min(score, AT_MOST.high), title: 'Fix the high-risk flaws first', text: `${say(high, 'high-risk')}${medium ? ` and ${say(medium, 'medium')}` : ''} found. Start at the top of the list.${byHand}` };
+  if (medium) return { level: 'improve', score: Math.min(score, AT_MOST.medium), title: 'In fair shape, with things to improve', text: `No high-risk flaws were confirmed. ${say(medium, 'medium')} ${medium === 1 ? 'is' : 'are'} worth fixing.${byHand}` };
   if (findings.length) return { level: 'good', score, title: 'In good shape', text: 'Only small things were found, or things to check by hand.' };
   return { level: 'good', score, title: 'No flaws found', text: 'Nothing was found in what could be checked. That does not prove there are none.' };
 }

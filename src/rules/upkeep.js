@@ -120,13 +120,13 @@ export default {
 
   // --- Automated tests ---
   'no-tests': {
-    field: 'testing', severity: 'medium',
+    field: 'testing', severity: 'medium', atMost: 20,
     title: 'There are no automated tests',
     why: 'The only way to find out that something broke is for a user to run into it.',
     fix: 'Start with a few tests for the most important things, such as logging in and saving data.',
   },
   'few-tests': {
-    field: 'testing', severity: 'low',
+    field: 'testing', severity: 'low', atMost: 60,
     title: 'Only a small part of the app has tests',
     why: 'Most changes can break something without any test noticing.',
     fix: 'Add a test whenever you fix a bug, and cover the features that matter most.',
@@ -166,19 +166,19 @@ export default {
 
   // --- Docs and setup ---
   'no-readme': {
-    field: 'setup', severity: 'medium',
+    field: 'setup', severity: 'medium', atMost: 60,
     title: 'There is no README',
     why: 'Nobody else can tell what the app is or how to start it. In a few months, neither can you.',
     fix: 'Add a README.md that says what the app does, how to install it and how to run it.',
   },
   'template-readme': {
-    field: 'setup', severity: 'low',
+    field: 'setup', severity: 'low', atMost: 70,
     title: 'The README is still the one from the starter template',
     why: 'It describes the tool you started from, not your app.',
     fix: 'Say what the app does and how to run it.',
   },
   'thin-readme': {
-    field: 'setup', severity: 'low',
+    field: 'setup', severity: 'low', atMost: 80,
     title: 'The README does not explain how to run the app',
     why: 'Someone new has to guess the steps.',
     fix: 'List the commands to install and start it, and any settings it needs.',

@@ -98,7 +98,7 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 
 ## What is in a report
 
-- **A score for each field,** and one for the whole app
+- **A score for each field,** and one for the whole app. No score is better than the worst flaw allows: at most 39 with a critical flaw, 69 with a high one and 89 with a medium one. An app without any tests gets at most 20 for its tests.
 - **Flaws that make each other worse.** Endless tries at a login are bad. Together with short passwords they are much worse.
 - **Every flaw,** with the lines of code, a fix, and a button that copies it as a task for a developer or an AI coding helper
 - **Things to try yourself.** Some flaws only show up when a person uses the app, such as paying less than an order costs. The report lists tests that fit the app, with the steps and what should happen.

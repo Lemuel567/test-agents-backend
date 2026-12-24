@@ -1,7 +1,7 @@
 // HTML pages, templates and stylesheets inside the app.
 import { handedOver } from '../hand-over.js';
 import { replaceParts } from '../text/reading.js';
-import { examinePage, parsePage, withoutTemplateCode } from './examine.js';
+import { examinePage, parsePage, phonePages, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
 const IS_MAIL = /(^|\/)(e?mails?|newsletters?|mjml|notifications?)[\w-]*(\/|\.)/i;
@@ -56,9 +56,10 @@ export default {
     const pages = project.files.filter((f) => PAGE_LANGS.test(f.lang) && !f.isTest);
     const hasIconFile = [...project.paths].some((p) => /(^|\/)(favicon|icon|apple-icon|apple-touch-icon)[\w.-]*\.(ico|png|svg|tsx?|jsx?)$/i.test(p));
     const inApp = pagesInApps(project);
+    const onPhones = phonePages(report);
     let hasTop = false;
     for (const file of pages) {
-      const hit = (rule, where, certainty, note) => report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note });
+      const hit = (rule, where, certainty, note) => onPhones.report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note });
       findRawHtml(file, project, report);
       if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|razor|liquid)$/.test(file.path)) continue;
       const isTemplate = file.lang !== 'html' || /\{\{|\{%|<%/.test(file.text);
@@ -68,10 +69,12 @@ export default {
       const page = parsePage(source, file.text);
       const isSpa = /<(div|main)\s+id=["'](root|app|__next|___gatsby|q-app|svelte)["']|<app-root|<div id="?mount/i.test(source);
       examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file), path: file.path });
+      onPhones.count(page);
       if (page.isFull && page.hasHead) hasTop = true;
       if (isSpa && !/<h1[\s>]|(component|as|variant)=["']h1["']|level=\{1\}|createElement\(\s*['"]h1/.test(project.codeText)) hit('no-main-heading', 1, 'likely', 'No h1 was found in the whole app');
       if (file.lang === 'html' && !isTemplate) findBrokenLinks(page, file, project, hit);
     }
+    onPhones.finish();
     if (!hasTop && project.hasPackage('next')) checkNext(project, report);
     for (const file of project.files) if (!file.isTest) findHiddenFocus(file, report);
     findTrackers(project, report);
