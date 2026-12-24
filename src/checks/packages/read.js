@@ -32,7 +32,7 @@ function readNpmLock(file) {
       const at = key.lastIndexOf('node_modules/');
       if (at < 0 || !p || p.link) continue;
       const name = p.name ?? key.slice(at + 13);
-      if (p.version) packages.push({ name, version: p.version, dev: Boolean(p.dev || p.devOptional), line: line(key), nested: key.indexOf('node_modules/') !== at });
+      if (p.version) packages.push({ name, version: p.version, dev: Boolean(p.dev || p.devOptional), line: line(key), nested: key.indexOf('node_modules/') !== at, licence: p.license });
       for (const child of Object.keys({ ...p.dependencies, ...p.optionalDependencies })) needs(name, child);
     }
   } else {
@@ -191,7 +191,7 @@ export function npmPackages(project) {
       const pkg = p.nested ? null : normal.get(p.name) ?? dev.get(p.name);
       const isDev = p.dev === true || (!fromNormal.has(p.name) && fromDev.has(p.name));
       const via = (isDev ? fromDev : fromNormal).get(p.name) ?? fromNormal.get(p.name) ?? fromDev.get(p.name) ?? p.name;
-      add({ name: p.name, version: p.version, exact: true, dev: isDev, direct: Boolean(pkg), via, file: pkg ? pkg.file.path : lock.file.path, line: pkg ? lineOf(pkg.file, `"${p.name}"`) : p.line });
+      add({ name: p.name, version: p.version, licence: p.licence, exact: true, dev: isDev, direct: Boolean(pkg), via, file: pkg ? pkg.file.path : lock.file.path, line: pkg ? lineOf(pkg.file, `"${p.name}"`) : p.line });
     }
   }
   return [...out.values()].filter((p) => semver.valid(p.version));

@@ -1,4 +1,5 @@
 // Reliability flaws the standard rules do not cover.
+import { untoldFields } from '../web/autofill.js';
 import { ancestor, calleeName, enclosingFunction, insideTry, isFunction, pathOf, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
 
 const QUERY = /^(prisma)$/;
@@ -200,16 +201,46 @@ export function reactRules({ src, hit, taint }) {
 }
 
 // Form fields without a label. The standard rules only look at labels without a field.
-export function labelRules({ src, hit, text }) {
+export function labelRules({ src, hit, text, file }) {
   const attribute = (el, name) => el.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === name);
   // Names imported from well-known icon packages.
   const iconPackages = new Map();
   for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"](?:lucide-react|react-icons\/\w+|@heroicons\/[\w/]+|@tabler\/icons-react|react-feather|phosphor-react|@phosphor-icons\/react)['"]/g)) {
     for (const part of m[1].split(',')) iconPackages.set(part.trim().split(/\s+as\s+/).at(-1), true);
   }
+  // Fields of well-known packages hand autoComplete on to the real field. So do the ones that shadcn/ui puts into an app.
+  const handsOn = new Set();
+  for (const m of text.matchAll(/\bimport\s+(?:(\w+)|\{([^{}]{0,3000})\})\s*from\s*['"]([^'"\n]{1,200})['"]/g)) {
+    if (/^(?:\.|[~#]|@\/)/.test(m[3]) && !/components\/ui\//.test(m[3])) continue;
+    for (const part of (m[1] ?? m[2]).split(',')) if (/^(?:Input|TextField|Field|InputText|TextInput|Form)$/.test(part.trim())) handsOn.add(part.trim());
+  }
+  const forms = new Map();
+  const collect = (node) => {
+    const tag = src.getText(node.name);
+    if (tag !== 'input' && !handsOn.has(tag) && !(tag === 'Form.Control' && handsOn.has('Form'))) return;
+    const names = ['name', 'id', 'placeholder'].map((n) => staticString(attribute(node, n)?.value)).filter(Boolean);
+    const value = attribute(node, 'value')?.value?.expression;
+    if (value) names.push(src.getText(value));
+    for (const a of node.attributes) {
+      if (a.type !== 'JSXSpreadAttribute') continue;
+      const registered = /^(?:\w+\.)?register\(\s*['"`]([\w.]+)/.exec(src.getText(a.argument))?.[1]; // react-hook-form
+      if (!registered) return;
+      names.push(registered);
+    }
+    if (attribute(node, 'readOnly') || attribute(node, 'disabled') || attribute(node, 'role')) return;
+    const form = ancestor(node, (n) => n.type === 'JSXElement' && /^(?:form|Form)$/.test(src.getText(n.openingElement.name)), isFunction) ?? ancestor(node, isFunction) ?? src.ast;
+    (forms.get(form) ?? forms.set(form, []).get(form)).push({ type: staticString(attribute(node, 'type')?.value) ?? '', names, isTold: Boolean(attribute(node, 'autoComplete')), at: node });
+  };
   return {
+    'Program:exit'() {
+      for (const [form, fields] of forms) {
+        const said = src.getText(form).slice(0, 6000).replace(/\s+/g, ' ');
+        for (const { at, word } of untoldFields(fields, file.path, said)) hit('no-autofill', at, 'likely', `It needs autoComplete="${word}"`);
+      }
+    },
     'JSXOpeningElement'(node) {
       const tag = node.name.name;
+      collect(node);
       if (!/^(input|select|textarea)$/.test(tag ?? '')) return;
       if (node.attributes.some((a) => a.type === 'JSXSpreadAttribute')) return;
       const type = staticString(attribute(node, 'type')?.value) ?? '';

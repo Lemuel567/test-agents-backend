@@ -23,7 +23,7 @@ export const FIELDS = [
     name: 'Third-party packages',
     question: 'Are the packages, languages and databases the app relies on safe and up to date?',
     weight: 1.5,
-    limits: ['Problems in a package that nobody has reported publicly yet.'],
+    limits: ['Problems in a package that nobody has reported publicly yet.', 'What a licence means for your plans. If you earn money with the app, ask a lawyer.'],
   },
   {
     id: 'reliability',

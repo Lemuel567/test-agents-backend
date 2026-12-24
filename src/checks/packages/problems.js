@@ -2,6 +2,7 @@
 import semver from 'semver';
 import { cvssScore, severityForScore } from '../../engine/cvss.js';
 import { reportProblems } from './findings.js';
+import { licenceHit, pythonLicence } from './licences.js';
 import { npmRegistry } from './npm.js';
 import { otherLists } from './others.js';
 import { pageLibraries } from './page-libraries.js';
@@ -50,6 +51,11 @@ async function lookUpNpm(project, { problems, report, note, signal, services, fa
   if (listed.some((p) => !p.exact)) note('Some packages have no lock file, so the newest version that your list allows was looked up. The one you have installed may be older.');
   const { problems: found, hasAnswer } = await problemsOf(packages);
   problems.push(...found);
+  // Libraries in pages are sent to everybody who opens them.
+  await eachOf(packages.slice(listed.length, listed.length + 60), 12, async (p) => {
+    const strict = licenceHit(project, 'npm', { ...p, isInPage: true }, (await detailsOf(p.name, p.version))?.license);
+    if (strict) report(strict);
+  }, () => failed.add('The npm registry'));
 
   // How well kept the packages on the list are.
   const isPrivate = project.all.some((f) => f.name === '.npmrc' && /registry\s*=/.test(f.text) && !/registry\.npmjs\.org/.test(f.text));
@@ -60,8 +66,11 @@ async function lookUpNpm(project, { problems, report, note, signal, services, fa
       notFound.add(p);
       return;
     }
-    const message = (await detailsOf(p.name, p.version))?.deprecated;
+    const details = await detailsOf(p.name, p.version);
+    const message = details?.deprecated;
     if (message && typeof message === 'string') report({ rule: 'deprecated-package', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name}: ${plain(message, 140)}` });
+    const strict = !p.licence && licenceHit(project, 'npm', p, details?.license ?? details?.licenses);
+    if (strict) report(strict);
     const { latest } = tags;
     if (semver.valid(latest) && semver.major(latest) > semver.major(p.version)) report({ rule: 'outdated-package', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name} ${p.version} → ${latest}` });
   }, () => failed.add('The npm registry'));
@@ -123,6 +132,8 @@ async function lookUpPython(project, { problems, report, note, signal, services,
       return;
     }
     if ((info.info?.classifiers ?? []).some((c) => /Inactive/.test(c))) report({ rule: 'deprecated-package', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name}: marked as inactive by its authors` });
+    const strict = licenceHit(project, 'PyPI', p, pythonLicence(info.info));
+    if (strict) report(strict);
     const latest = semver.coerce(info.info?.version);
     const used = semver.coerce(p.version);
     if (used && latest && semver.major(latest) > semver.major(used) && semver.major(used) < 2000) report({ rule: 'outdated-package', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name} ${p.version} → ${plain(info.info.version, 20)}` });

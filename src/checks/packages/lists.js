@@ -1,5 +1,6 @@
-// The package lists themselves: lock files and versions that are too loose.
-import { npmProjects, pythonPackages } from './read.js';
+// The package lists themselves: lock files, versions that are too loose, and licences.
+import { reportListedLicences } from './licences.js';
+import { npmPackages, npmProjects, pythonPackages } from './read.js';
 
 const LOCKS = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'];
 
@@ -23,6 +24,7 @@ export default {
         report({ rule: 'loose-version', file: file.path, line: file.lines.findIndex((l) => l.includes(`"${name}"`)) + 1, certainty: lock ? 'potential' : 'confirmed', note: `${name}: ${range.trim() || 'no version'}` });
       }
     }
+    reportListedLicences(project, npmPackages(project), report);
     const hasPythonLock = project.all.some((f) => /(^|\/)(poetry\.lock|uv\.lock|pdm\.lock|Pipfile\.lock)$/.test(f.path));
     if (!hasPythonLock) for (const p of pythonPackages(project)) if (p.loose) report({ rule: 'loose-version', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name}: no version` });
     const others = [[/(^|\/)composer\.json$/, 'composer.lock'], [/(^|\/)Gemfile$/, 'Gemfile.lock']];

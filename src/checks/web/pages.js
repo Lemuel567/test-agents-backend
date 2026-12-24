@@ -67,7 +67,7 @@ export default {
       if (file.lang === 'svelte' || file.lang === 'astro') source = onlyMarkup(source.replace(/^---[\s\S]*?\n---/, (m) => m.replace(/[^\n]/g, ' ')), true);
       const page = parsePage(source, file.text);
       const isSpa = /<(div|main)\s+id=["'](root|app|__next|___gatsby|q-app|svelte)["']|<app-root|<div id="?mount/i.test(source);
-      examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file) });
+      examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file), path: file.path });
       if (page.isFull && page.hasHead) hasTop = true;
       if (isSpa && !/<h1[\s>]|(component|as|variant)=["']h1["']|level=\{1\}|createElement\(\s*['"]h1/.test(project.codeText)) hit('no-main-heading', 1, 'likely', 'No h1 was found in the whole app');
       if (file.lang === 'html' && !isTemplate) findBrokenLinks(page, file, project, hit);

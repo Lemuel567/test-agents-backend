@@ -1,5 +1,6 @@
 // Card numbers, bank accounts and identity numbers that go into the database as plain text, and copies of databases among the code.
 import { isExamplePath, isSampleData, isTestPath } from '../../engine/files.js';
+import { reportStuckAccounts } from './leaving.js';
 
 const FIELD = String.raw`(?:ssn|social_?security(?:_?(?:number|no|num))?|(?:credit_?|debit_?|bank_?)?card_?(?:number|no|num)|ccn|cvv2?|cvc2?|card_?(?:cvv|cvc)|passport_?(?:number|no|num)|national_?id(?:_?(?:number|no|num))?|ghana_?card(?:_?(?:number|no|num))?|bank_?acc(?:ount)?(?:_?(?:number|no|num))?|(?:bank_?)?account_?(?:number|no|num)|routing_?(?:number|no|num)|iban|tax_?id(?:_?(?:number|no|num))?|driver_?s?_?licen[cs]e(?:_?(?:number|no|num))?|atm_?pin|card_?pin)`;
 const ENCRYPTS = /encrypt|cipher|pgcrypto|pgp_sym|fernet|\bkms\b|\bvault\b|tokeni[sz]e/i;
@@ -55,6 +56,7 @@ export default {
 
   async run({ project, report }) {
     for (const copy of findCopies(project)) report({ rule: 'database-copy-included', ...copy });
+    reportStuckAccounts(project, report);
     for (const file of project.files) {
       if (file.isTest || (!file.isCode && !/^(schema|sql)$/.test(file.lang)) || /(^|\/)(seed(er)?s?|fixtures?)(\/|\.)/i.test(file.path)) continue;
       let text = null;

@@ -158,7 +158,9 @@ test('the name of a column is no secret, and a setting inside a search pattern i
   assert.equal(await loose("export const NAMES = [[/x/, 'insecureHTTPParser: true']];\n"), false);
   assert.equal(await loose("require('http').createServer({ insecureHTTPParser: true }, app).listen(3000);\n"), true);
   assert.equal(await loose("const FLAG = /\\b(?:node|tsx)\\b.{0,200}--insecure-http-parser/;\n"), false);
+  assert.equal(await loose("const FLAGS = [[/\\b(?:node|NODE_OPTIONS)\\b[^\\n]*/, '--insecure-http-parser']];\n"), false);
   assert.equal(await loose("require('child_process').spawn('node', ['--insecure-http-parser', 'server.js']);\n"), true);
+  assert.equal(await loose("process.env.NODE_OPTIONS = '--insecure-http-parser';\n"), true);
 });
 
 test("@Controller('auth') and @ApiBearerAuth() ask nobody for a login", async () => {

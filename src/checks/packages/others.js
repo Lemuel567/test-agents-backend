@@ -20,7 +20,7 @@ function composer(file, project) {
   const list = [...listIn(lock.packages), ...listIn(lock['packages-dev']).map((p) => ({ ...p, dev: true }))].filter((p) => p?.name);
   const packages = list.map((p) => {
     for (const child of Object.keys(p.require ?? {})) if (child.includes('/')) needs(parents, p.name, child);
-    return { name: p.name, version: String(p.version ?? '').replace(/^v/, ''), dev: Boolean(p.dev), line: line(p.name), abandoned: p.abandoned };
+    return { name: p.name, version: String(p.version ?? '').replace(/^v/, ''), dev: Boolean(p.dev), line: line(p.name), abandoned: p.abandoned, licence: p.license };
   });
   return { packages, parents, normal: Object.keys(own.require ?? {}), dev: Object.keys(own['require-dev'] ?? {}) };
 }

@@ -1,6 +1,7 @@
 // Looks at one HTML page or template. Used for files in the app and for pages of a live site.
 import { parse, parseFragment } from 'parse5';
 import { replaceParts } from '../text/reading.js';
+import { untoldFields } from './autofill.js';
 
 const CLICKS = /^(onclick|@click(\..*)?|v-on:click(\..*)?|\(click\)|on:click(\|.*)?|ng-click|x-on:click(\..*)?)$/;
 const DEFAULT_TITLES = /^(document|untitled( document)?|react app|vite app|vite \+ \w+(?: \+ \w+)?|next\.js|create next app|new page|page title|title|home( ?page)?|index|welcome|my app|app|test|website|web page|angular|svelte ?app|nuxt)$/i;
@@ -70,8 +71,8 @@ function hasName(el) {
   return search(el) || ['v-text', 'v-html', '[innertext]', '[textcontent]', 'x-text', 'data-i18n'].some((k) => k in el.attrs);
 }
 
-// `hit(rule, element or line, certainty, note)`
-export function examinePage(page, hit, { isLive = false, isTemplate = false, isSpa = false, hasIconFile = false, isInApp = false } = {}) {
+// `hit(rule, element or line, certainty, note)`. path: where the page is, because its name says what it is for.
+export function examinePage(page, hit, { isLive = false, isTemplate = false, isSpa = false, hasIconFile = false, isInApp = false, path = '' } = {}) {
   const { elements } = page;
   const byTag = (tag) => elements.filter((e) => e.tag === tag);
   const labels = new Set(byTag('label').flatMap((l) => [l.attrs.for, l.attrs[':for'], l.attrs['v-bind:for'], l.attrs['[for]'], l.attrs['th:for']]).filter(Boolean));
@@ -111,8 +112,26 @@ export function examinePage(page, hit, { isLive = false, isTemplate = false, isS
     if (tag === 'form') examineForm(el, hit);
   }
 
+  findUntoldFields(page, path, hit);
+
   if (!page.isFull || !page.hasHead) return;
   examineHead(page, hit, { isLive, isSpa, hasIconFile, isInApp });
+}
+
+// The ways in which templates and frameworks name a field
+const NAMES = ['name', 'id', 'asp-for', 'th:field', 'formcontrolname', 'v-model', 'v-model.trim', '[(ngmodel)]', 'ng-model', 'x-model', 'wire:model', 'bind:value', 'placeholder'];
+function findUntoldFields({ elements }, path, hit) {
+  const forms = new Map();
+  for (const el of elements) {
+    if (el.tag !== 'input' || spreads(el) || 'readonly' in el.attrs || 'disabled' in el.attrs) continue;
+    let form = el.parent;
+    while (form && form.tag !== 'form') form = form.parent;
+    (forms.get(form) ?? forms.set(form, []).get(form)).push({ type: (el.attrs.type ?? '').toLowerCase(), names: NAMES.map((n) => el.attrs[n]).filter(Boolean), isTold: has(el, 'autocomplete'), at: el });
+  }
+  for (const [form, fields] of forms) {
+    const said = form ? [...['id', 'class', 'name', 'action'].map((a) => form.attrs[a] ?? ''), textOf(form.node).slice(0, 3000), ...fields.flatMap((f) => f.names)] : [];
+    for (const { at, word } of untoldFields(fields, path, said.join(' ').replace(/\s+/g, ' '))) hit('no-autofill', at, 'likely', `It needs autocomplete="${word}"`);
+  }
 }
 
 function examineForm(form, hit) {

@@ -303,6 +303,13 @@ export default {
     fix: 'Add a short privacy page and link to it from the sign-up form.',
   },
 
+  'no-account-deletion': {
+    field: 'privacy', severity: 'low',
+    title: 'People cannot delete their account',
+    why: 'Privacy laws such as the GDPR in Europe let people ask for it. Without a button, somebody has to find and delete everything by hand each time.',
+    fix: 'Add "Delete my account" to the settings. Ask for the password again, then delete the account with everything that belongs to it, except what the law makes you keep.',
+  },
+
   // --- Third-party packages ---
   'vulnerable-package': {
     field: 'dependencies', severity: 'high', cwe: 'CWE-1395',
@@ -373,6 +380,12 @@ export default {
     why: 'A new major version, or a harmful one, would be installed without anyone noticing.',
     fix: 'Write the version you tested with.',
     example: '"express": "^5.1.0"',
+  },
+  'strict-licence': {
+    field: 'dependencies', severity: 'low',
+    title: 'The licence of a package asks for something in return',
+    why: 'Some licences want the source code of the whole app, others want money.',
+    fix: 'Read the licence, and use another package if it does not fit your plans.',
   },
   'two-lockfiles': {
     field: 'dependencies', severity: 'low',

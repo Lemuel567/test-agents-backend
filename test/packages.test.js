@@ -11,6 +11,8 @@ import { makeProject, rulesOf, runCheck } from './helpers.js';
 const NPM = {
   'left-lib': { versions: { '1.0.0': { version: '1.0.0', deprecated: 'use right-lib' } }, 'dist-tags': { latest: '3.1.0' } },
   'fine-lib': { versions: { '2.0.0': { version: '2.0.0' } }, 'dist-tags': { latest: '2.0.0' } },
+  'strict-lib': { versions: { '1.0.0': { version: '1.0.0', license: 'AGPL-3.0-only' } }, 'dist-tags': { latest: '1.0.0' } },
+  '@fancyapps/fancybox': { versions: { '3.5.7': { version: '3.5.7', license: 'GPL-3.0' } }, 'dist-tags': { latest: '3.5.7' } },
   'moved-lib': { versions: { '1.0.0': { version: '1.0.0' }, '1.4.0': { version: '1.4.0' }, '2.0.0': { version: '2.0.0' } }, 'dist-tags': { latest: '2.0.0' } },
 };
 const RECORDS = {
@@ -45,6 +47,7 @@ before(async () => {
     }
     if (req.url === '/pypi/pypi/flask/0.12/json') return send({ info: { version: '0.12' }, vulnerabilities: [{ id: 'PYSEC-2024-1', aliases: ['CVE-2024-1'], fixed_in: ['1.0'], details: 'Text' }, { id: 'GHSA-aaaa-bbbb-cccc', aliases: ['CVE-2024-1'], fixed_in: ['1.0'], details: 'Text' }] });
     if (req.url === '/pypi/pypi/flask/json') return send({ info: { version: '3.1.0', classifiers: [] } });
+    if (/^\/pypi\/pypi\/(readpdf\/1\.0\/|readpdf\/)json$/.test(req.url)) return send({ info: { version: '1.0', license: 'Dual Licensed - GNU AFFERO GPL 3.0 or a Commercial License', classifiers: [] }, vulnerabilities: [] });
     if (req.url.startsWith('/pypi/')) return send({}, 404);
     if (req.url === '/osv/v1/querybatch') return send({ results: JSON.parse(body).queries.map((q) => (q.package.name === 'acme/photos' ? { vulns: [{ id: 'GHSA-aaaa-bbbb-cccc' }, { id: 'PYSEC-2024-1' }] } : {})) });
     const id = /^\/files\/[^/]+\/([\w-]+)\.json$/.exec(req.url)?.[1];
@@ -182,4 +185,15 @@ test('lock files and loose versions', async () => {
   assert.deepEqual(rulesOf(await run({ 'package.json': '{"dependencies":{"a":"^1.0.0"}}', 'package-lock.json': '{"packages":{}}', 'yarn.lock': '' })), ['two-lockfiles']);
   assert.deepEqual(rulesOf(await run({ 'requirements.txt': 'flask\n' })), ['loose-version']);
   assert.deepEqual(rulesOf(await run({ 'composer.json': '{"require":{"a/b":"^1.0"}}' })), ['no-lockfile']);
+});
+
+test('licences that the lists do not name are looked up', async () => {
+  const { hits } = await lookUp({
+    'package.json': '{ "dependencies": { "strict-lib": "1.0.0", "fine-lib": "2.0.0" } }',
+    'server.js': "import { open } from 'strict-lib';\nopen();\n",
+    'requirements.txt': 'readpdf==1.0\n',
+    'index.html': '<!DOCTYPE html><html lang="en"><head><title>Photos</title></head><body><script src="https://cdn.jsdelivr.net/npm/@fancyapps/fancybox@3.5.7/dist/jquery.fancybox.min.js"></script></body></html>',
+  });
+  const strict = hits.filter((h) => h.rule === 'strict-licence').map((h) => `${h.file} ${h.severity} ${h.note}`).sort();
+  assert.deepEqual(strict, ['index.html low @fancyapps/fancybox 3.5.7', 'package.json medium strict-lib 1.0.0', 'requirements.txt medium readpdf 1.0']);
 });

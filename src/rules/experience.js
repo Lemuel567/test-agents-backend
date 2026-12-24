@@ -102,6 +102,13 @@ export default {
     fix: 'Give each field a label.',
     example: '<label for="email">Email</label><input id="email" type="email">',
   },
+  'no-autofill': {
+    field: 'accessibility', severity: 'low', wcag: '1.3.5',
+    title: 'The browser cannot fill in the form for people',
+    why: 'Browsers and password managers can type in a name, an email address or a password. They have to know which field is which. This helps most the people who type slowly or forget easily.',
+    fix: 'Tell the browser in each field what belongs in it.',
+    example: '<input type="email" name="email" autocomplete="email">\n<input type="password" name="password" autocomplete="current-password">',
+  },
   'control-no-name': {
     field: 'accessibility', severity: 'medium', wcag: '4.1.2',
     title: 'Buttons or links have no readable name',

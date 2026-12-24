@@ -62,7 +62,7 @@ export default {
       // Previews in chat apps are made from the page as it was sent, before any script runs.
       const sent = parsePage(page.html).elements;
       const hasPreview = sent.some((e) => e.tag === 'meta' && /^(og:title|og:image|twitter:card)$/i.test(e.attrs.property ?? e.attrs.name ?? ''));
-      examinePage(parsed, (rule, ...rest) => rule !== 'no-link-preview' && hit(rule, ...rest), { isLive: true, isSpa: isEmpty, hasIconFile });
+      examinePage(parsed, (rule, ...rest) => rule !== 'no-link-preview' && hit(rule, ...rest), { isLive: true, isSpa: isEmpty, hasIconFile, path: new URL(page.url).pathname });
       if (!hasPreview) hit('no-link-preview', 1, 'confirmed');
       privacy ||= /privacy|datenschutz|confidentialit/i.test(html);
       if (/<input[^>]+type=["']?(email|tel|password)/i.test(html)) signUp ??= page.url;

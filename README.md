@@ -92,7 +92,7 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 - **APIs,** including GraphQL: every address, and whether it asks for a login
 - **Servers and cloud accounts:** Docker, Kubernetes, Terraform, CloudFormation, nginx, Apache and GitHub Actions
 
-**Packages.** The packages of JavaScript, Python, PHP, Java, Kotlin, .NET, Go, Ruby, Rust, Dart and Swift apps are looked up in public databases of known security problems. So are well-known libraries that pages load by themselves, such as an old jQuery, also on a live site.
+**Packages.** The packages of JavaScript, Python, PHP, Java, Kotlin, .NET, Go, Ruby, Rust, Dart and Swift apps are looked up in public databases of known security problems. So are well-known libraries that pages load by themselves, such as an old jQuery, also on a live site. The report also names packages whose licence can ask for the source code of your app, or for money.
 
 **How sure it is.** Every finding says so: *Confirmed*, *Likely* or *Check by hand*. Mark one as "Not a problem" and it stays out of the score, also in later reports of the same app.
 

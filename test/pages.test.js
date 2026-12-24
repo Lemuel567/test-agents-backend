@@ -25,9 +25,9 @@ const FLAWS = [
   ['aria-misuse', '<div role="buton">Hi</div>'],
   ['heading-order', '<h2>A</h2><h4>B</h4>'],
   ['duplicate-id', '<p id="a">1</p><p id="a">2</p>'],
-  ['password-in-address', '<form method="get" action="/login"><label>P <input type="password"></label></form>'],
-  ['password-in-address', '<form action="/login"><label>P <input type="password"></label></form>'],
-  ['password-over-http', '<form method="post" action="http://shop.example/login"><label>P <input type="password"></label></form>'],
+  ['password-in-address', '<form method="get" action="/login"><label>P <input type="password" autocomplete="current-password"></label></form>'],
+  ['password-in-address', '<form action="/login"><label>P <input type="password" autocomplete="current-password"></label></form>'],
+  ['password-over-http', '<form method="post" action="http://shop.example/login"><label>P <input type="password" autocomplete="current-password"></label></form>'],
   ['site-mixed-content', '<img alt="x" src="http://shop.example/a.png">'],
   ['script-no-integrity', '<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.min.js"></script>'],
   ['broken-link', '<a href="about.html">About</a>'],
@@ -72,7 +72,7 @@ test('trackers need a consent question, sign-up forms need a privacy page', asyn
   const tracker = "<script>gtag('config', 'G-AB12CD34EF')</script>";
   assert.deepEqual(rulesOf(await run({ 'index.html': page(tracker) })), ['trackers']);
   assert.deepEqual(await run({ 'index.html': page(`${tracker}<div class="cookie-banner"></div>`) }), []);
-  const form = '<form method="post"><h2>Sign up</h2><label>Mail <input type="email"></label></form>';
+  const form = '<form method="post"><h2>Sign up</h2><label>Mail <input type="email" autocomplete="email"></label></form>';
   assert.deepEqual(rulesOf(await run({ 'index.html': page(form) })), ['no-privacy-page']);
   assert.deepEqual(await run({ 'index.html': page(`${form}<a href="privacy.html">Privacy policy</a>`), 'privacy.html': page('') }), []);
 });

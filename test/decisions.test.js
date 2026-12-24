@@ -62,6 +62,9 @@ const SETTINGS = {
   'loose-http-reading': [
     ['server.js', "http.createServer({ insecureHTTPParser: true }, app).listen(8080);", "http.createServer({ insecureHTTPParser: false }, app).listen(8080);"],
     ['start.sh', '#!/bin/sh\nnode --insecure-http-parser server.js\n', '#!/bin/sh\nnode server.js\n'],
+    ['package.json', '{\n  "scripts": { "start": "node --insecure-http-parser server.js" }\n}\n', '{\n  "scripts": { "start": "node server.js" }\n}\n'],
+    ['Dockerfile', 'FROM node:24\nENV NODE_OPTIONS=--insecure-http-parser\nCMD ["node", "server.js"]\n', 'FROM node:24\nCMD ["node", "server.js"]\n'],
+    ['Dockerfile', 'FROM node:24\nCMD ["node", "--insecure-http-parser", "server.js"]\n', 'FROM node:24\nCMD ["node", "server.js"]\n'],
     ['start.sh', '#!/bin/sh\nexport NODE_OPTIONS="--insecure-http-parser"\nnode server.js\n', '#!/bin/sh\n# Never start this with --insecure-http-parser\nnode server.js\n'],
     ['haproxy.cfg', 'defaults\n    mode http\n    option accept-invalid-http-request\n', 'defaults\n    mode http\n    # option accept-invalid-http-request\n'],
     ['gunicorn.conf.py', "bind = '0.0.0.0:8000'\npermit_obsolete_folding = True\n", "bind = '0.0.0.0:8000'\npermit_obsolete_folding = False\n"],
