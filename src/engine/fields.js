@@ -21,7 +21,7 @@ export const FIELDS = [
   {
     id: 'dependencies',
     name: 'Third-party packages',
-    question: 'Are the packages the app relies on safe and up to date?',
+    question: 'Are the packages, languages and databases the app relies on safe and up to date?',
     weight: 1.5,
     limits: ['Problems in a package that nobody has reported publicly yet.'],
   },

@@ -2,10 +2,10 @@
 import { isSecretSetting, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 
 export const DATABASE_PORTS = { 5432: 'PostgreSQL', 3306: 'MySQL', 27017: 'MongoDB', 6379: 'Redis', 9200: 'Elasticsearch', 1433: 'SQL Server', 11211: 'Memcached', 5984: 'CouchDB', 9042: 'Cassandra', 26257: 'CockroachDB', 8086: 'InfluxDB' };
-const isCompose = (f) => /(^|\/)(docker-)?compose[\w.-]*\.ya?ml$/i.test(f.path);
+export const isCompose = (f) => /(^|\/)(docker-)?compose[\w.-]*\.ya?ml$/i.test(f.path);
 // Passwords that everyone uses for the database on their own computer.
 const PRACTICE = /^(postgres|mysql|mongo|root|admin|rootpassword|password\w*|example|changeme|dev\w*|test\w*)$/i;
-const isWorkflow = (f) => /(^|\/)\.github\/(workflows|actions)\/.*\.ya?ml$/i.test(f.path);
+export const isWorkflow = (f) => /(^|\/)\.github\/(workflows|actions)\/.*\.ya?ml$/i.test(f.path);
 
 export default {
   id: 'containers',
@@ -15,10 +15,12 @@ export default {
   applies: (project) => project.files.some((f) => f.lang === 'docker' || isCompose(f) || isWorkflow(f)),
 
   async run({ project, report }) {
+    // Kubernetes and Docker Compose can choose the user as well.
+    const setsUser = project.files.some((f) => f.lang === 'yaml' && !f.isTest && (/^[ \t-]*(?:runAsNonRoot:[ \t]*true|runAsUser:[ \t]*[1-9])/m.test(f.text) || (isCompose(f) && /^[ \t]+user:[ \t]*["']?(?!root\b|0\b)[\w$]/m.test(f.text))));
     for (const file of project.files) {
       if (file.isTest) continue;
       const hit = (rule, line, certainty, note, secrets) => report({ rule, file: file.path, line, certainty, note, secrets });
-      if (file.lang === 'docker') readDockerfile(file, hit);
+      if (file.lang === 'docker') readDockerfile(file, hit, setsUser);
       else if (isCompose(file)) readCompose(file, hit);
       else if (isWorkflow(file)) readWorkflow(file, hit);
     }
@@ -44,24 +46,40 @@ function instructions(file) {
   return out;
 }
 
-function readDockerfile(file, hit) {
-  const list = instructions(file);
-  const stages = new Set();
+// "postgres:${VERSION:-17}" with its settings filled in. A name that nobody explains becomes "$".
+export const fillIn = (text, valueOf) => text.replace(/\$\{?(\w+)(?::?-([^}]*))?\}?/g, (_, name, fallback) => valueOf(name) ?? fallback ?? '$');
+
+// The FROM lines of a Dockerfile, with its settings (ARG) filled in: { line, image, base, isGuess }.
+// base: the earlier part of the file that it builds on, if any. isGuess: a setting came from another file.
+export function imagesIn(file, list = instructions(file), settings = new Map()) {
   const args = new Map();
-  let from = null;
-  let user = null;
+  const parts = new Map();
+  const out = [];
   for (const { line, word, rest } of list) {
-    if (word === 'ARG') args.set(rest.split('=')[0].trim(), rest.split('=')[1]?.trim());
+    if (word === 'ARG') args.set(rest.split('=')[0].trim(), rest.split('=')[1]?.trim().replace(/^["']|["']$/g, ''));
+    if (word !== 'FROM') continue;
+    const m = /^(?:--\S+\s+)*(\S+)(?:\s+as\s+(\S+))?/i.exec(rest);
+    const own = fillIn(m?.[1] ?? '', (name) => args.get(name));
+    const image = own.includes('$') ? fillIn(m[1], (name) => args.get(name) ?? settings.get(name)) : own;
+    const found = { line, image, base: parts.get(image) ?? null, isGuess: image !== own };
+    out.push(found);
+    if (m?.[2]) parts.set(m[2], found);
+  }
+  return out;
+}
+
+function readDockerfile(file, hit, setsUser) {
+  const list = instructions(file);
+  const images = new Map(imagesIn(file, list).map((x) => [x.line, x]));
+  let from = null;
+  for (const { line, word, rest } of list) {
     if (word === 'FROM') {
-      const m = /^(?:--\S+\s+)*(\S+)(?:\s+as\s+(\S+))?/i.exec(rest);
-      const image = (m?.[1] ?? '').replace(/\$\{?(\w+)(?::-([^}]*))?\}?/g, (_, name, fallback) => args.get(name) ?? fallback ?? '$');
-      from = { line, image, isStage: stages.has(image) };
-      user = null;
-      if (m?.[2]) stages.add(m[2]);
+      from = images.get(line);
+      const { image, base } = from;
       const tag = /@sha256:/.test(image) ? 'pinned' : /:([^/:]+)$/.exec(image)?.[1];
-      if (!from.isStage && image !== 'scratch' && !image.includes('$') && (!tag || tag === 'latest')) hit('docker-latest', line, 'confirmed', tag ? image : `${image} has no version`);
+      if (!base && image !== 'scratch' && !image.includes('$') && (!tag || tag === 'latest')) hit('docker-latest', line, 'confirmed', tag ? image : `${image} has no version`);
     }
-    if (word === 'USER') user = rest.split(/[:\s]/)[0];
+    if (word === 'USER' && from) from.user = rest.split(/[:\s]/)[0];
     if (word === 'ENV' || word === 'ARG') {
       for (const m of rest.matchAll(/([A-Za-z_]\w*)(?:=|\s+)("[^"]*"|'[^']*'|\S+)/g)) {
         const value = m[2].replace(/^["']|["']$/g, '');
@@ -71,8 +89,13 @@ function readDockerfile(file, hit) {
     if (/^(COPY|ADD)$/.test(word) && /(^|\s|\/)\.env(\.(local|production|prod))?(\s|$)/.test(rest)) hit('docker-secret', line, 'confirmed', 'The .env file is copied into the image');
   }
   if (!from) return;
-  const last = user ?? '';
-  if ((!last || /^(root|0)$/.test(last)) && !/nonroot|unprivileged|rootless/i.test(from.image) && !from.isStage) hit('docker-root', from.line, last ? 'confirmed' : 'likely', last ? undefined : 'No USER line was found');
+  // The user stays the same as in the part that it builds on.
+  let set = from;
+  while (!set.user && set.base) set = set.base;
+  const last = set.user ?? '';
+  if ((last && !/^(root|0)$/.test(last)) || /nonroot|unprivileged|rootless/i.test(set.image)) return;
+  if (setsUser) hit('docker-root', from.line, 'potential', 'Another file of the app chooses the user for its containers. Check that it does so for this one too');
+  else hit('docker-root', from.line, last ? 'confirmed' : 'likely', last ? undefined : 'No USER line was found');
 }
 
 function readCompose(file, hit) {

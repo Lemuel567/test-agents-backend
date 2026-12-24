@@ -227,7 +227,9 @@ export function pythonPackages(project) {
     f.lines.forEach((l, i) => {
       const m = /^\s*([A-Za-z][\w.-]*)(?:\[[^\]]*\])?\s*(?:(===?|>=|<=|~=|>|<|!=)\s*([\w.*!+-]+))?/.exec(l.replace(/\s+#.*$/, ''));
       if (!m || /^\s*(-|#|https?:|git\+)/.test(l) || / @ /.test(l)) return;
-      out.push({ name: pyName(m[1]), version: /^===?$/.test(m[2] ?? '') && !/\*/.test(m[3]) ? m[3] : null, loose: !m[2], exact: true, direct: true, file: f.path, line: i + 1 });
+      const version = /^===?$/.test(m[2] ?? '') && !/\*/.test(m[3]) ? m[3] : null;
+      const range = !version && m[2] ? /[\w.*!+<>=~, -]*/.exec(l.slice(l.indexOf(m[2])))[0].trim() : null;
+      out.push({ name: pyName(m[1]), version, range, loose: !m[2], exact: true, direct: true, file: f.path, line: i + 1 });
     });
   }
   const seen = new Set();

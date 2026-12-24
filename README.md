@@ -64,7 +64,7 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 |---|---|
 | Security | Could someone break in, steal data or take over accounts? |
 | Privacy | Is people's personal data handled carefully? |
-| Third-party packages | Are the packages the app relies on safe and up to date? |
+| Third-party packages | Are the packages, languages and databases the app relies on safe and up to date? |
 | Bugs and reliability | Will it crash, hang or do the wrong thing? |
 | Speed | Is it fast, and will it stay fast with more users? |
 | Accessibility | Can everyone use it, including people with disabilities? |
@@ -192,3 +192,5 @@ The tests need no internet. The browser tests are skipped when no browser is ins
 | `src/routes`, `src/app.js` | The server and its addresses |
 
 To add a check, describe the flaw in `src/rules`, report it from a file in `src/checks`, and add a test with one flawed and one clean example. A test fails when a rule is incomplete or never used.
+
+The dates on which versions of languages, frameworks, databases and systems stop getting security updates are in `src/checks/packages/ends.js`. Add the new versions once or twice a year. A version that is missing there is never reported as old.

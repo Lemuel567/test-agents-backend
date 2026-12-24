@@ -316,6 +316,12 @@ export default {
     why: 'The public databases list it as harmful. Packages like this steal passwords, keys or money from every computer they are installed on.',
     fix: 'Remove it now. Harmful packages often copy the name of a known one, so look for the package you meant. Then change every password and key that was on the computers and servers where it was installed.',
   },
+  'version-without-updates': {
+    field: 'dependencies', severity: 'medium', cwe: 'CWE-1104',
+    title: 'The app runs on a version that gets no more security updates',
+    why: 'New security holes in it are still found and published, but nobody closes them any more. Attackers look for such versions.',
+    fix: 'Move to a version that still gets updates. Change it in every place where the version is written, then test the app.',
+  },
   'deprecated-package': {
     field: 'dependencies', severity: 'low', cwe: 'CWE-1104',
     title: 'A package is no longer supported by its authors',

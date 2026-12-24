@@ -23,6 +23,7 @@ import docs from './project/docs.js';
 import privateData from './project/private-data.js';
 import packageLists from './packages/lists.js';
 import packageProblems from './packages/problems.js';
+import versions from './packages/versions.js';
 import pages from './web/pages.js';
 import siteConnection from './site/connection.js';
 import siteHeaders from './site/headers.js';
@@ -57,6 +58,7 @@ export const CODE_CHECKS = [
   { check: tests, step: 'Looking at the tests', share: 2 },
   { check: docs, step: 'Checking the docs and setup', share: 2 },
   { check: packageLists, step: 'Reading the package lists', share: 1 },
+  { check: versions, step: 'Looking for versions without security updates', share: 1 },
   { check: packageProblems, step: 'Looking up known problems in the packages', share: 12 },
 ];
 

@@ -90,6 +90,14 @@ test('private keys and open Firebase rules', async () => {
 test('Dockerfiles', async () => {
   assert.deepEqual(await list(containers, { Dockerfile: `FROM node\nENV API_SECRET=${random}\nCOPY .env ./\nCMD ["node", "a.js"]\n` }), ['docker-latest Dockerfile:1 confirmed', 'docker-root Dockerfile:1 likely', 'docker-secret Dockerfile:2 confirmed', 'docker-secret Dockerfile:3 confirmed']);
   assert.deepEqual(await list(containers, { Dockerfile: 'ARG V=22\nFROM node:${V}-alpine AS build\nRUN npm ci\nFROM node:22-alpine\nCOPY --from=build /app /app\nUSER node\nCMD ["node", "a.js"]\n' }), []);
+  // The user of an earlier part stays, and so does the lack of one.
+  assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24 AS base\nUSER node\nFROM base\nCMD ["node", "a.js"]\n' }), []);
+  assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24 AS base\nFROM base\nCMD ["node", "a.js"]\n' }), ['docker-root Dockerfile:2 likely']);
+  assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24 AS base\nUSER node\nFROM base\nUSER root\n' }), ['docker-root Dockerfile:3 confirmed']);
+  // Kubernetes and Compose can choose the user too.
+  assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24\n', 'k8s/app.yaml': 'kind: Deployment\nspec:\n  securityContext:\n    runAsNonRoot: true\n' }), ['docker-root Dockerfile:1 potential']);
+  assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24\n', 'compose.yml': 'services:\n  app:\n    build: .\n    user: "1000:1000"\n' }), ['docker-root Dockerfile:1 potential']);
+  assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24\n', 'compose.yml': 'services:\n  app:\n    build: .\n    user: root\n' }), ['docker-root Dockerfile:1 likely']);
 });
 
 test('Compose files', async () => {
