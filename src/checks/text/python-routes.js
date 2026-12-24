@@ -50,7 +50,7 @@ function describe(code, params = '') {
     role: /role|is_admin|is_staff|is_superuser|permission/i.test(code),
     owner: signed || /current_user|user_id|owner|author|g\.user|request\.user|get_jwt_identity|session\[/.test(code),
     byId: /\.(get|get_or_404|filter|filter_by|find_one|execute)\([^)]{0,300}?\b(\w*id|pk)\b|get_object_or_404\([^)]{0,300}?\b(\w*id|pk)\b/i.test(code),
-    writes: WRITES.test(code),
+    writes: WRITES.test(code), asksMethod: /\brequest\.method\b/.test(code),
     reads: /\.(query|all|filter\w*|execute|select|find\w*|get|get_\w+(?=\()|list_\w+(?=\()|fetch\w*|objects|scalars?)\b|_or_404\(|\b(service|repo\w*|crud|db|dao|manager)\b/i.test(code),
   };
 }

@@ -562,6 +562,12 @@ export default {
     why: 'Another website could submit forms in your app as a visitor who is logged in, without them noticing.',
     fix: 'Keep the protection on. For an API that uses tokens instead of cookies, switching it off is fine.',
   },
+  'change-by-link': {
+    field, severity: 'medium', cwe: 'CWE-352', cvss: V('AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:L'),
+    title: 'Opening a link is enough to change or delete data',
+    why: 'Other websites can open such a link in the name of a visitor who is logged in, for example as a hidden picture. Programs that load links ahead of time do it too.',
+    fix: 'Change data only when a form or script asks for it with POST, PUT or DELETE, and check a one-time code. Keep links for looking at things.',
+  },
   xxe: {
     field, severity: 'high', cwe: 'CWE-611', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N'),
     title: 'XML files can pull in private files',

@@ -2,12 +2,16 @@
 import { readApp } from '../code/index.js';
 import { ROLE_NAME } from '../js/facts.js';
 import { GUARD_NAME } from '../js/gates.js';
-import { checkLogins, HARMLESS, hasLogin, loads, loginOf, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SECRET_IN_PATH, SIGN_UP, spacedPath } from './logins.js';
+import { phpPages } from './php-pages.js';
+import { checkLogins, COOKIE_LOGIN, HARMLESS, hasLogin, loads, loginOf, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SECRET_IN_PATH, SIGN_UP, spacedPath } from './logins.js';
 
 const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?)(\/|$)/i;
 const OPEN_BY_DESIGN = /(^|\/)(products?|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?)(\/|$)/i;
 const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notification|callback)/i;
-const ADMIN_PATH = /(^|\/)(admin\w*|back-?office|superuser)(\/|$)/i;
+// GET /orders/delete/:id. A cart or a cookie banner does no harm.
+const CHANGE_PATH = /(^|[/_.-])(delete|del|remove|destroy|erase|purge|cancel|approve|reject|decline|ban|unban|block|unblock|promote|demote|transfer|refund|deactivate|disable|enable|archive|publish|unpublish|toggle|make-?_?admin|(?:update|change|set)-?_?(?:status|role))([/_.:<{[?-]|$)/i;
+const SMALL_CHANGE = /cart|basket|wish|compare|cookie|filter|session|notification|theme|subscri|preview/i;
+const ADMIN_PATH = /(^|\/)(admin[\w-]*|back-?office|superuser)(\/|\.php$|$)/i;
 // In .NET, [Authorize] alone only asks for a login. So does @PreAuthorize("isAuthenticated()") in Spring.
 const LOGIN_ONLY = /^Authorize(?:\((?:AuthenticationSchemes\s*=.*)?\))?$|^RequireAuthorization\(\)$|^PreAuthorize\(['"]?is(?:Fully)?Authenticated\(\)['"]?\)$|\bpermission_classes\W+(?:permissions\.)?IsAuthenticated(?:OrReadOnly)?\W*$/;
 // passport.authenticate('jwt') names a way to log in.
@@ -44,27 +48,35 @@ export default {
   surface: 'Server addresses (API)',
   fields: ['security', 'reliability'],
   notApplicable: 'No server addresses were found in the code.',
-  applies: (project) => (project.pythonRoutes?.length ?? 0) > 0 || [...(project.facts?.values() ?? [])].some((f) => f.routes.length) || readApp(project).routes.length > 0,
+  applies: (project) => (project.pythonRoutes?.length ?? 0) > 0 || [...(project.facts?.values() ?? [])].some((f) => f.routes.length) || readApp(project).routes.length > 0 || phpPages(project).length > 0,
 
   async run({ project, report }) {
-    const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes)];
+    const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes), ...phpPages(project)];
     project.routes = routes;
-    const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || [...(project.facts?.values() ?? [])].some((f) => f.uses.some((u) => u.guards.length)) || hasLogin(project) || Boolean(loginOf(routes));
+    const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || [...(project.facts?.values() ?? [])].some((f) => f.uses.some((u) => u.guards.length)) || hasLogin(project) || Boolean(loginOf(routes)) || routes.some((r) => r.logsIn);
     const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || SECRET_IN_PATH.test(r.path) || (HARMLESS.test(r.path) && r.method !== 'DELETE') || (r.method === 'GET' && (OPEN_TO_READ.test(spacedPath(r.path)) || r.isOpen || PUBLIC_PERSON.test(r.path)));
 
     const staysUp = /\bprocess\s*\.\s*(?:on|once|addListener)\s*\(\s*['"`](?:unhandledRejection|uncaughtException)/.test(project.codeText);
+    const cookies = COOKIE_LOGIN.test(project.codeText);
+    // Opening the address is enough to change something. With a list of methods, one handler may answer the form as well.
+    const isLink = (r) => (r.method === 'GET' || (r.method === 'ALL' && r.handler.asksMethod === false)) && !r.isPage && r.handler.writes && r.handler.known !== false && CHANGE_PATH.test(spacedPath(r.path)) && !SMALL_CHANGE.test(r.path) && !SECRET_IN_PATH.test(r.path)
+      && !(r.handler.asksMethod !== false && routes.some((o) => o !== r && o.path === r.path && o.file === r.file && o.line === r.line && o.method !== 'GET'));
     for (const r of routes) {
       const where = { file: r.file, line: r.line };
+      const places = r.places?.length ? r.places : [where];
       const name = `${r.method} ${r.path}`;
+      // "/view-orders.php" → "/view/orders"
+      const words = r.isPage ? spacedPath(r.path).replace(/[-_]/g, '/') : r.path;
       const guarded = r.guards.length > 0 || r.handler.auth;
-      const changes = /^(PUT|PATCH|DELETE)$/.test(r.method) || (r.method === 'POST' && r.handler.writes) || (r.method === 'ALL' && r.handler.writes);
+      const changes = /^(PUT|PATCH|DELETE)$/.test(r.method) || ((/^(POST|ALL)$/.test(r.method) || r.isPage) && r.handler.writes) || isLink(r);
 
       if (r.crash) report({ rule: 'async-route-crash', ...where, certainty: 'confirmed', note: name, ...(staysUp ? HANGS : {}) });
       if (!guarded && !isPublic(r) && !(r.method === 'POST' && SIGN_UP.test(r.path)) && r.handler.known !== false) {
-        if (changes && withLogin) report({ rule: 'no-login-check', ...where, certainty: r.reached && !r.central ? 'likely' : 'potential', note: name });
-        else if (changes) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: `${name}. The app has no login at all, so anyone who can reach it can change this data` });
-        else if (withLogin && r.method === 'GET' && PRIVATE_PATH.test(r.path) && !OPEN_BY_DESIGN.test(r.path) && (r.handler.reads || r.handler.byId)) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: name });
+        if (changes && withLogin) for (const place of places) report({ rule: 'no-login-check', ...place, certainty: r.reached && !r.central && !r.isDoubtful ? 'likely' : 'potential', note: name, ...r.hint });
+        else if (changes) for (const place of places) report({ rule: 'no-login-check', ...place, certainty: 'potential', note: `${name}. The app has no login at all, so anyone who can reach it can change this data`, ...r.hint });
+        else if (withLogin && r.method === 'GET' && PRIVATE_PATH.test(words) && !OPEN_BY_DESIGN.test(words) && (r.handler.reads || r.handler.byId)) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: name, ...r.hint });
       }
+      if (r.byLink || (guarded && cookies && isLink(r))) report({ rule: 'change-by-link', ...(r.byLink ?? where), certainty: 'likely', note: `GET ${r.path}` });
       const admin = r.guards.some(asksRole) || r.handler.role;
       r.forAdmins = r.guards.some(asksRole) || ADMIN_PATH.test(r.path);
       if (guarded && !admin && ADMIN_PATH.test(r.path) && !isPublic(r) && !r.central) report({ rule: 'admin-no-role-check', ...where, certainty: r.handler.known === false ? 'potential' : 'likely', note: name });
@@ -72,7 +84,7 @@ export default {
       // The record's owner is read, but nothing looks at who is logged in.
       const onlyReads = checksOwner && r.handler.self === false && r.isFollowed && !(r.method === 'POST' && OPEN_BY_DESIGN.test(r.path));
       const byId = r.handler.byId || (/^(PUT|PATCH|DELETE)$/.test(r.method) && r.handler.writes && /[:<{[](\w+:)?\w*(id|slug|uuid|pk)\b/i.test(r.path) && !PUBLIC_PATH.test(spacedPath(r.path)) && !/(^|\/)sessions?\//i.test(r.path)); // PUT /orders/{id}. DELETE /sessions/:id logs out.
-      if (guarded && !admin && !ADMIN_PATH.test(r.path) && byId && (!checksOwner || onlyReads) && /[:<{[]/.test(r.path) && !(r.method === 'GET' && PUBLIC_PERSON.test(r.path)) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(r.path) && !PRIVATE_PATH.test(r.path))) {
+      if (guarded && !admin && !ADMIN_PATH.test(r.path) && byId && (!checksOwner || onlyReads) && (r.isPage || /[:<{[]/.test(r.path)) && !(r.method === 'GET' && PUBLIC_PERSON.test(r.path)) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(words) && !PRIVATE_PATH.test(words))) {
         report({ rule: 'no-owner-check', ...where, certainty: changes && r.handler.writes && !onlyReads ? 'likely' : 'potential', note: name });
       }
     }

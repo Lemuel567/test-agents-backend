@@ -29,7 +29,9 @@ const GOOGLE = { title: "Google Play's rule about deleting accounts", url: 'http
 
 // The place where people sign up, when nothing in the app deletes an account: { file, line, note } or null.
 export function stuckAccounts(project) {
-  const isSignUp = (e) => SIGN_UP_ADDRESS.test(e.path) || (/users?|accounts?|members?|customers?/i.test(e.path) && SIGN_UP_NAME.test(project.byPath.get(e.file)?.lines[e.line - 1] ?? ''));
+  // Signing up for an event makes no account.
+  const withoutAccount = new Set((project.phpPages ?? []).filter((p) => !p.makesAccount).map((p) => p.file));
+  const isSignUp = (e) => !withoutAccount.has(e.file) && (SIGN_UP_ADDRESS.test(e.path) || (/users?|accounts?|members?|customers?/i.test(e.path) && SIGN_UP_NAME.test(project.byPath.get(e.file)?.lines[e.line - 1] ?? '')));
   const address = project.endpoints?.find((e) => !/^GET$/i.test(e.method) && isSignUp(e) && !isAside(project, e.file));
   const code = project.files.filter((f) => !f.isTest && !f.isExample);
   const place = address ? { file: address.file, line: address.line, note: `People make an account here: ${address.method} ${address.path}` } : inCode(code);

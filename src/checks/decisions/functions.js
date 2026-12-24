@@ -1,6 +1,7 @@
 // The functions of an app in every language, in one form, for checks that only read their text.
 import { readApp } from '../code/index.js';
 import { codeOf, startOf } from '../code/text.js';
+import { phpPages } from '../project/php-pages.js';
 import { textsIn, withoutComments } from '../text/reading.js';
 import { asksAdmin, isLoggedIn } from './words.js';
 
@@ -141,6 +142,7 @@ function inPhp(project) {
     };
     return { text, lineAt };
   };
+  const pages = new Map(phpPages(project).map((r) => [r.file, r]));
   for (const info of project.phpFiles ?? []) {
     if (info.file.isExample) continue;
     const functions = [...info.functions.values()];
@@ -148,7 +150,8 @@ function inPhp(project) {
     const rest = info.list.filter((s, i) => !functions.some((fn) => i >= fn.start && i <= fn.end));
     const page = join(rest);
     if (/\$_(?:POST|GET|REQUEST|COOKIE|SESSION)\b|php:\/\/input/.test(page.text) && !/\bRoute::/.test(page.text)) {
-      const auth = /\$_SESSION\b/.test(page.text);
+      const known = pages.get(info.file.path)?.handler;
+      const auth = known?.known ? known.auth : /\$_SESSION\b/.test(page.text);
       out.push(make(info.file, { ...page, isPage: true, routes: [{ method: 'ALL', path: `/${info.file.path}`, guards: [], handler: { auth } }] }));
     }
   }

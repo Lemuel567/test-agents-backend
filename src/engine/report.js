@@ -31,7 +31,7 @@ export function buildFindings(hits, project) {
     const vector = own.cvss !== undefined ? own.cvss : own.severity ? null : rule.cvss ?? null;
     return {
       key, rule: list[0].rule, check: list[0].check, field: rule.field, severity: own.severity ?? rule.severity, certainty: list[0].certainty,
-      title: maskSecrets(own.title ?? rule.title), why: own.why ?? rule.why, fix: own.fix ?? rule.fix, example: own.fix ? null : rule.example ?? null,
+      title: maskSecrets(own.title ?? rule.title), why: own.why ?? rule.why, fix: own.fix ?? rule.fix, example: own.example ?? (own.fix ? null : rule.example ?? null),
       cwe: rule.cwe ?? null, owasp: rule.cwe ? owaspFor(rule.cwe) : null, wcag: rule.wcag ?? null,
       cvss: vector ? { vector, score: own.score ?? cvssScore(vector) } : null,
       links: own.links ?? [], total: list.length, atMost: list.find((h) => h.atMost)?.atMost ?? rule.atMost ?? null,

@@ -14,8 +14,8 @@ export const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
 export const SIGN_UP_NAME = /(^|[/_-])(register|registration|sign-?up)([/_-]|$)/i;
 const LOGIN_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|auth|authenticate|token|session)s?\/?$/i;
 
-// "/mobileRegister" → "/mobile-Register"
-export const spacedPath = (path) => path.replace(/([a-z\d])([A-Z])/g, '$1-$2');
+// "/mobileRegister" → "/mobile-Register", "/login.php" → "/login"
+export const spacedPath = (path) => path.replace(/([a-z\d])([A-Z])/g, '$1-$2').replace(/\.php$/i, '');
 
 // Anything that slows down people who send too many requests.
 export const LIMITER = /rate-?_?limit|ratelimit|slow-?down|throttl|limiter|tooManyRequests|TooManyRequests|status\(429\)|slowapi|flask_limiter|bucket4j|rack-?attack|httprate|tollbooth|golang\.org\/x\/time\/rate/i;
@@ -23,6 +23,8 @@ export const LIMITER = /rate-?_?limit|ratelimit|slow-?down|throttl|limiter|tooMa
 const LOCKOUT = /brute|login_?attempts?|failed_?(?:logins\b|attempts?|access|(?:login|password)_?(?:count|attempt|tries))|(?:count|number|num|max)_?(?:of_?)?failed|login_?(?:fail\w*_?(?:count|attempt)|tries|retries)|lock(?:ed)?_?until|lockout(?!OnFailure|Enabled|End)|PasswordSignInAsync\([^;]*,\s*(?:lockoutOnFailure\s*:\s*)?true\s*\)|AccessFailedAsync|:lockable|django-?axes/i;
 
 const SESSIONS = /^(express-session|cookie-session)$/;
+// The browser sends the login along by itself, also when another website opens the address.
+export const COOKIE_LOGIN = /express-session|cookie-session|cookie-parser|passport|\breq(?:uest)?\.cookies\b|flask_login|\bsession\[|login_required|contrib\.auth|SessionMiddleware|\$_SESSION|getSession\(|formLogin|SignInManager|AddCookie\(|FormsAuthentication|gorilla\/sessions|gin-contrib\/sessions|has_secure_password|before_action|authenticate_user!|Auth::(?:check|user|id|attempt)\(|->middleware\(['"\[ ]*auth\b(?!:)|createCookieSessionStorage|next-auth|iron-session/i;
 const HAS_LOGIN = /jsonwebtoken|@fastify\/(?:jwt|auth|secure-session)|hono\/jwt|koa-jwt|fast-jwt|remix-auth|supabase\.auth|firebase\/auth|jose['"]|passport|express-session|cookie-session|flask_login|flask_jwt|next-auth|lucia|@clerk|OAuth2PasswordBearer|login_required|iron-session|better-auth|springframework\.security|HttpSecurity|org\.apache\.shiro|io\.jsonwebtoken|com\.auth0\.jwt|\bgetSession\([^)]*\)\s*\.setAttribute\(\s*"\w*(?:user|login|auth)|AddAuthentication|SignInManager|FormsAuthentication|golang-jwt|dgrijalva\/jwt|gorilla\/sessions|gin-contrib\/sessions|has_secure_password|authenticate_user|\bsession\[:\w*user\w*\]\s*=|Auth::(?:attempt|login)|auth\(\)->attempt/i;
 const LOGIN_PACKAGE = /spring-boot-starter-security|spring-security|\bdevise\b|sorcery|golang-jwt|gorilla\/sessions|laravel\/(?:sanctum|passport|breeze|fortify)|AspNetCore\.(?:Authentication|Identity)|shiro/i;
 
@@ -40,7 +42,11 @@ export function isLimited(project) {
   return [project.codeText, project.packageText, lists].some((text) => LIMITER.test(text) || LOCKOUT.test(text));
 }
 
-export const loginOf = (routes) => routes.find((r) => /^(POST|ALL)$/.test(r.method) && LOGIN_PATH.test(spacedPath(r.path)) && !/refresh|log-?out|csrf/i.test(r.path));
+export function loginOf(routes) {
+  const byPath = (r) => /^(POST|ALL)$/.test(r.method) && LOGIN_PATH.test(spacedPath(r.path)) && !/refresh|log-?out|csrf/i.test(r.path);
+  const pages = routes.filter((r) => r.logsIn); // PHP pages that check a password
+  return pages.find(byPath) ?? pages[0] ?? routes.find(byPath);
+}
 
 function checkGuesses(project, routes, report) {
   const login = loginOf(routes);
@@ -101,4 +107,4 @@ function checkOtherForms(project, routes, report) {
 }
 
 // Pages with a form that sends data.
-const hasForms = (project) => project.files.some((f) => /^(html|template)$/.test(f.lang) && !f.isTest && /<form\b[^>]*\bmethod\s*=\s*["']?post/i.test(f.text)) || project.files.some((f) => f.lang === 'template' && /Html\.BeginForm|form_with|<form\b[^>]*asp-action/.test(f.text));
+const hasForms = (project) => project.files.some((f) => /^(html|template)$/.test(f.lang) && !f.isTest && /<form\b[^>]{0,500}\bmethod\s*=\s*["']?post/i.test(f.text)) || project.files.some((f) => f.lang === 'template' && /Html\.BeginForm|form_with|<form\b[^>]*asp-action/.test(f.text));
