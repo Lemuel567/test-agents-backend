@@ -84,6 +84,7 @@ function argumentOf(own, lang) {
   return seq;
 }
 
+const NONE = Object.freeze([]);
 // A list of values with the signs between them: [{ op }, value, { op }, value]
 export function parse(items, lang) {
   const seq = [];
@@ -94,14 +95,14 @@ export function parse(items, lang) {
     if (w.t === 'op') {
       if (w.v === '@' && items[i + 1]?.t === 'id') i++;
       const isPrefix = (w.v === '&' || w.v === '*') && (!seq.length || seq.at(-1).op) && lang === 'go';
-      if (!isPrefix) seq.push({ op: w.v, s: w.s });
-      else if (w.v === '&') seq.push({ op: 'ref', s: w.s });
+      if (!isPrefix) seq.push({ op: w.v, s: w.s, steps: NONE });
+      else if (w.v === '&') seq.push({ op: 'ref', s: w.s, steps: NONE });
       i++;
     } else if (w.t === 'label') {
-      seq.push({ op: 'label', name: w.v, s: w.s });
+      seq.push({ op: 'label', name: w.v, s: w.s, steps: NONE });
       i++;
     } else if (w.t === 'id' && words.test(w.v) && !(lang === 'ruby' && items[i - 1]?.v === '.')) {
-      seq.push({ op: w.v, word: true, s: w.s });
+      seq.push({ op: w.v, word: true, s: w.s, steps: NONE });
       i++;
     } else i = value(items, i, seq, lang);
   }
@@ -180,7 +181,7 @@ function value(items, at, seq, lang) {
         v.e = next.e;
         i = called(items, i + 2, step, v, lang, seq);
         if (next.t === 'label') { // a ? b.c: d
-          seq.push(v, { op: ':', s: next.e });
+          seq.push(v, { op: ':', s: next.e, steps: NONE });
           return i;
         }
       } else if (next?.t === 'group') { // Go: x.(string)
@@ -267,7 +268,7 @@ export function pathOf(v, n = v.steps.length) {
   v.paths[n] = own;
   return own;
 }
-const base = (v) => (v.kind === 'name' ? v.name + (v.args ? '()' : '') : v.kind === 'new' ? `new ${v.name}()` : v.kind === 'text' ? '""' : v.kind === 'group' ? `${v.name}` : v.name);
+const base = (v) => (v.op !== undefined ? '' : v.kind === 'name' ? v.name + (v.args ? '()' : '') : v.kind === 'new' ? `new ${v.name}()` : v.kind === 'text' ? '""' : v.kind === 'group' ? `${v.name}` : v.name);
 const stepText = (s) => (s.index ? '[]' : s.name === 'as' ? '' : `.${s.name}${s.args ? '()' : ''}`);
 
 export const textOf = (info, v) => info.text.slice(v.s, v.e);

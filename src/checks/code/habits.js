@@ -148,7 +148,8 @@ export function checkShared(app, info, hit) {
   const seen = new Set();
   for (const cls of info.classes) {
     const names = cls.notes.map((n) => n.name);
-    const isShared = lang === 'csharp' ? new RegExp(`AddSingleton<[^>]*\\b${cls.name}\\b`).test(project.codeText)
+    const own = cls.name.replace(/\W/g, '') || '(?!)'; // Matches nothing when the name is missing
+    const isShared = lang === 'csharp' ? new RegExp(`AddSingleton<[^>]*\\b${own}\\b`).test(project.codeText)
       : (names.some((n) => ONE_FOR_ALL.test(n)) || cls.bases.some((b) => /HttpServlet$|HttpJspBase$/.test(b)) || (lang === 'kotlin' && cls.kind === 'object' && app.routes.length > 0)) && !names.some((n) => OWN_COPY.test(n));
     for (const [name, field] of cls.fields) {
       if (!isShared && !(field.isStatic && app.serverLangs.has(lang))) continue;
@@ -157,7 +158,7 @@ export function checkShared(app, info, hit) {
         if (m.name === cls.name || m.isBlock || RUNS_ONCE.test(m.name) || (m.name.toLowerCase() === `set${name.toLowerCase().replace(/^_/, '')}` && m.params.length === 1 && !m.route) || m.notes.some((n) => /^(PostConstruct|Autowired|Scheduled|EventListener|Bean)$/.test(n.name))) continue;
         const text = codeOf(m);
         const plain = name.replace(/\W/g, '');
-        const set = new RegExp(`(?<![\\w.])((?:this|${cls.name})\\.)?${plain}\\s*(?:=(?!=)|\\+=)\\s*([^;\\n]*)`).exec(text);
+        const set = new RegExp(`(?<![\\w.])((?:this|${own})\\.)?${plain}\\s*(?:=(?!=)|\\+=)\\s*([^;\\n]*)`).exec(text);
         if (!set || seen.has(name) || (!set[1] && (m.params.some((p) => p.name === name) || new RegExp(`[\\w>\\]]\\s+${plain}\\s*[=;,)]`).test(text.replace(/\b(?:return|else)\s/g, ''))))) continue;
         if (/^(?:null|""|0|false|true)\s*$/.test(set[2])) continue;
         seen.add(name);

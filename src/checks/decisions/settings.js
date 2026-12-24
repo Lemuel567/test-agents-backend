@@ -71,7 +71,7 @@ function checkUnsigned(file, report) {
 }
 
 // --- Logins that last for a year or longer ---
-const DAY = { s: 1 / 86400, sec: 1 / 86400, second: 1 / 86400, seconds: 1 / 86400, m: 1 / 1440, min: 1 / 1440, minutes: 1 / 1440, h: 1 / 24, hr: 1 / 24, hrs: 1 / 24, hour: 1 / 24, hours: 1 / 24, d: 1, day: 1, days: 1, w: 7, week: 7, weeks: 7, mon: 30, month: 30, months: 30, y: 365, yr: 365, yrs: 365, year: 365, years: 365 };
+const DAY = { __proto__: null, s: 1 / 86400, sec: 1 / 86400, second: 1 / 86400, seconds: 1 / 86400, m: 1 / 1440, min: 1 / 1440, minutes: 1 / 1440, h: 1 / 24, hr: 1 / 24, hrs: 1 / 24, hour: 1 / 24, hours: 1 / 24, d: 1, day: 1, days: 1, w: 7, week: 7, weeks: 7, mon: 30, month: 30, months: 30, y: 365, yr: 365, yrs: 365, year: 365, years: 365 };
 const OTHER_TOKEN = /refresh|remember|api_?key|invite|share|unsubscribe|device|csrf|theme|locale|lang|consent|download|widget|embed|service_?account|cache/i;
 
 function checkLongLogin(file, report) {

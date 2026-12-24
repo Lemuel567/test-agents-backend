@@ -1,7 +1,8 @@
 // What a Docker image holds: "node:22-bookworm" is Node.js 22 on Debian 12.
-export const NODE_NAMES = { argon: '4', boron: '6', carbon: '8', dubnium: '10', erbium: '12', fermium: '14', gallium: '16', hydrogen: '18', iron: '20', jod: '22', krypton: '24' };
+export const NODE_NAMES = { __proto__: null, argon: '4', boron: '6', carbon: '8', dubnium: '10', erbium: '12', fermium: '14', gallium: '16', hydrogen: '18', iron: '20', jod: '22', krypton: '24' };
 const FROM_WHERE = /^(?:(?:docker\.io|registry\.hub\.docker\.com|mirror\.gcr\.io|public\.ecr\.aws\/docker)\/)?(?:(?:library|cimg|circleci|bitnami|bitnamilegacy|amd64|arm64v8|arm32v7|i386)\/)?/;
 const IMAGES = {
+  __proto__: null,
   node: 'Node.js', nodejs: 'Node.js', python: 'Python', php: 'PHP', 'php-fpm': 'PHP', ruby: 'Ruby', golang: 'Go', go: 'Go',
   'eclipse-temurin': 'Java', amazoncorretto: 'Java', ibmjava: 'Java', sapmachine: 'Java', 'azul/zulu-openjdk': 'Java', 'azul/zulu-openjdk-alpine': 'Java',
   tomcat: 'Tomcat', nginx: 'nginx', 'nginxinc/nginx-unprivileged': 'nginx', httpd: 'Apache HTTP Server',
@@ -10,6 +11,7 @@ const IMAGES = {
   redis: 'Redis', elasticsearch: 'Elasticsearch', 'docker.elastic.co/elasticsearch/elasticsearch': 'Elasticsearch', drupal: 'Drupal',
 };
 const SYSTEM_NAMES = {
+  __proto__: null,
   wheezy: ['Debian', '7'], jessie: ['Debian', '8'], stretch: ['Debian', '9'], buster: ['Debian', '10'], bullseye: ['Debian', '11'], bookworm: ['Debian', '12'], trixie: ['Debian', '13'],
   trusty: ['Ubuntu', '14.04'], xenial: ['Ubuntu', '16.04'], bionic: ['Ubuntu', '18.04'], focal: ['Ubuntu', '20.04'], jammy: ['Ubuntu', '22.04'], noble: ['Ubuntu', '24.04'],
 };

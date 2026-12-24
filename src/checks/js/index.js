@@ -100,7 +100,29 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart }) {
   }];
 }
 
+const linter = new Linter({ configType: 'flat' });
 const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], calls: [], passedOn: [], functions: [] });
+
+// Reads one script. When a rule cannot handle the code, it is left out, so that the others still do their work.
+function verify(code, options, filename, start) {
+  const list = config(options);
+  const print = console.error;
+  console.error = () => {}; // A library prints a message for each part of a page that it does not know, and then goes on without it.
+  try {
+    let rules = list[0].rules;
+    for (;;) {
+      start();
+      try {
+        return linter.verify(code, rules === list[0].rules ? list : [{ ...list[0], rules }], { filename, allowInlineConfig: false });
+      } catch (err) {
+        if (!(err?.ruleId in rules) || err.ruleId === 'sentinel/all') throw err;
+        rules = Object.fromEntries(Object.entries(rules).filter(([id]) => id !== err.ruleId));
+      }
+    }
+  } finally {
+    console.error = print;
+  }
+}
 
 const configs = new Map();
 function config(options) {
@@ -142,7 +164,6 @@ export default {
   applies: (project) => project.files.some((f) => scriptsIn(f, { quick: true })),
 
   async run({ project, report, note, progress }) {
-    const linter = new Linter({ configType: 'flat' });
     const files = project.files.filter((f) => scriptsIn(f, { quick: true }));
     const facts = new Map();
     const waiting = [];
@@ -176,11 +197,13 @@ export default {
         let messages = [];
         let failure = null;
         for (const attempt of attempts(file, script)) {
-          hits.length = 0;
-          Object.assign(fileFacts, noFacts());
-          current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, graphql, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
+          const start = () => {
+            hits.length = 0;
+            Object.assign(fileFacts, noFacts());
+            current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, graphql, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
+          };
           const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
-          messages = linter.verify(script.code, config({ ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart) }), { filename: name, allowInlineConfig: false });
+          messages = verify(script.code, { ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart) }, name, start);
           const fatal = messages.find((m) => m.fatal);
           if (!fatal) {
             failure = null;

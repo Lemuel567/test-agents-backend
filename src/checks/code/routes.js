@@ -29,7 +29,7 @@ const noteArgs = (note, lang) => argumentsOf(note.items, lang);
 const noteText = (note) => (note.items.length ? `${note.name}(${note.items.map((w) => (w.t === 'str' ? `'${plainOf(w)}'` : w.v)).join('')})` : note.name);
 
 // --- Spring, JAX-RS, Micronaut, servlets, Ktor, Javalin and Spark ---
-const VERBS = { GetMapping: 'GET', PostMapping: 'POST', PutMapping: 'PUT', PatchMapping: 'PATCH', DeleteMapping: 'DELETE', GET: 'GET', POST: 'POST', PUT: 'PUT', PATCH: 'PATCH', DELETE: 'DELETE', Get: 'GET', Post: 'POST', Put: 'PUT', Patch: 'PATCH', Delete: 'DELETE' };
+const VERBS = { __proto__: null, GetMapping: 'GET', PostMapping: 'POST', PutMapping: 'PUT', PatchMapping: 'PATCH', DeleteMapping: 'DELETE', GET: 'GET', POST: 'POST', PUT: 'PUT', PATCH: 'PATCH', DELETE: 'DELETE', Get: 'GET', Post: 'POST', Put: 'PUT', Patch: 'PATCH', Delete: 'DELETE' };
 const JAVA_GUARD = /^(PreAuthorize|PostAuthorize|Secured|RolesAllowed|Authenticated|RequiresAuthentication|RequiresRoles|RequiresPermissions|RequiresUser|SaCheck\w+|LoginRequired|NeedLogin|Auth\w*)$/;
 
 function javaRoutes(app, project, add) {

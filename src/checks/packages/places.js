@@ -8,8 +8,8 @@ import { json } from './basics.js';
 import { pythonPackages } from './python.js';
 import { npmPackages } from './read.js';
 
-const LANGUAGES = { node: 'Node.js', nodejs: 'Node.js', python: 'Python', ruby: 'Ruby', php: 'PHP', java: 'Java', go: 'Go', golang: 'Go', dotnet: '.NET', dotnetcore: '.NET', 'dotnet-core': '.NET' };
-const VERSION_FILES = { '.nvmrc': 'Node.js', '.node-version': 'Node.js', '.python-version': 'Python', '.ruby-version': 'Ruby', '.php-version': 'PHP', '.java-version': 'Java', '.go-version': 'Go' };
+const LANGUAGES = { __proto__: null, node: 'Node.js', nodejs: 'Node.js', python: 'Python', ruby: 'Ruby', php: 'PHP', java: 'Java', go: 'Go', golang: 'Go', dotnet: '.NET', dotnetcore: '.NET', 'dotnet-core': '.NET' };
+const VERSION_FILES = { __proto__: null, '.nvmrc': 'Node.js', '.node-version': 'Node.js', '.python-version': 'Python', '.ruby-version': 'Ruby', '.php-version': 'PHP', '.java-version': 'Java', '.go-version': 'Go' };
 export const FRAMEWORKS = {
   npm: { '@angular/core': 'Angular', angular: 'AngularJS', vue: 'Vue', nuxt: 'Nuxt', next: 'Next.js', electron: 'Electron', bootstrap: 'Bootstrap', 'react-native': 'React Native' },
   PyPI: { django: 'Django' },

@@ -14,6 +14,7 @@ const NOT_RELEASED = /(^|\/)src\/(debug|profile|mock|dev|staging|test\w*|android
 const LOCAL = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)|\.local$/;
 
 const FAR_REACHING = {
+  __proto__: null,
   READ_SMS: 'read text messages', RECEIVE_SMS: 'read text messages', SEND_SMS: 'send text messages',
   READ_CALL_LOG: 'see who was called', WRITE_CALL_LOG: 'change the list of calls', PROCESS_OUTGOING_CALLS: 'see who is being called',
   MANAGE_EXTERNAL_STORAGE: 'open every file on the phone', ACCESS_BACKGROUND_LOCATION: 'follow the location while the app is closed',

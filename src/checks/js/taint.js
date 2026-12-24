@@ -3,10 +3,10 @@ import { calleeName, codeOf, enclosingFunction, functionName, isFunction, keyNam
 
 const REQUEST = /^_?(req|request)$/;
 const REQUEST_TYPE = /^(Request|NextRequest|FastifyRequest|NextApiRequest|IncomingMessage|HttpRequest|ExpressRequest|AuthRequest|AuthenticatedRequest|RequestWithUser)$/;
-const PARTS = { body: 'body', rawBody: 'body', query: 'query', params: 'params', cookies: 'cookie', signedCookies: null, headers: 'header', url: 'url', originalUrl: 'url', nextUrl: 'url', path: 'url', hostname: 'header' };
-const LAMBDA = { body: 'body', queryStringParameters: 'query', multiValueQueryStringParameters: 'query', pathParameters: 'params', headers: 'header', rawQueryString: 'query', rawPath: 'url' };
-const NEST = { Body: 'body', Query: 'query', Param: 'params', Headers: 'header' };
-const READERS = { json: 'body', formData: 'body', text: 'body', get: 'header', header: 'header', param: 'params', query: 'query', queries: 'query', parseBody: 'body' };
+const PARTS = { __proto__: null, body: 'body', rawBody: 'body', query: 'query', params: 'params', cookies: 'cookie', signedCookies: null, headers: 'header', url: 'url', originalUrl: 'url', nextUrl: 'url', path: 'url', hostname: 'header' };
+const LAMBDA = { __proto__: null, body: 'body', queryStringParameters: 'query', multiValueQueryStringParameters: 'query', pathParameters: 'params', headers: 'header', rawQueryString: 'query', rawPath: 'url' };
+const NEST = { __proto__: null, Body: 'body', Query: 'query', Param: 'params', Headers: 'header' };
+const READERS = { __proto__: null, json: 'body', formData: 'body', text: 'body', get: 'header', header: 'header', param: 'params', query: 'query', queries: 'query', parseBody: 'body' };
 
 const TO_SAFE = /^(Number|parseInt|parseFloat|BigInt|Boolean|Symbol|isNaN|isFinite|ObjectId|hash|hashSync|compare|compareSync|verify|sign|randomUUID|randomBytes|createHash|digest|includes|startsWith|endsWith|indexOf|lastIndexOf|test|has|every|some|localeCompare|getTime|charCodeAt|codePointAt|toFixed)$/;
 const CLEANERS = /escape|saniti[sz]e|purify|encodeuri|htmlentities|stripTags|validator|slugify|^xss$|^esc$|^clean|^h$|nl2br/i;
