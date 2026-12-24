@@ -2,6 +2,7 @@
 import { readApp } from '../code/index.js';
 import { ROLE_NAME } from '../js/facts.js';
 import { GUARD_NAME } from '../js/gates.js';
+import { cloudAddresses } from './cloud-functions.js';
 import { phpPages } from './php-pages.js';
 import { checkLogins, COOKIE_LOGIN, HARMLESS, hasLogin, loads, loginOf, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SECRET_IN_PATH, SIGN_UP, spacedPath } from './logins.js';
 
@@ -48,7 +49,7 @@ export default {
   surface: 'Server addresses (API)',
   fields: ['security', 'reliability'],
   notApplicable: 'No server addresses were found in the code.',
-  applies: (project) => (project.pythonRoutes?.length ?? 0) > 0 || [...(project.facts?.values() ?? [])].some((f) => f.routes.length) || readApp(project).routes.length > 0 || phpPages(project).length > 0,
+  applies: (project) => (project.pythonRoutes?.length ?? 0) > 0 || [...(project.facts?.values() ?? [])].some((f) => f.routes.length) || cloudAddresses(project).length > 0 || readApp(project).routes.length > 0 || phpPages(project).length > 0,
 
   async run({ project, report }) {
     const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes), ...phpPages(project)];
@@ -71,7 +72,7 @@ export default {
       const changes = /^(PUT|PATCH|DELETE)$/.test(r.method) || ((/^(POST|ALL)$/.test(r.method) || r.isPage) && r.handler.writes) || isLink(r);
 
       if (r.crash) report({ rule: 'async-route-crash', ...where, certainty: 'confirmed', note: name, ...(staysUp ? HANGS : {}) });
-      if (!guarded && !isPublic(r) && !(r.method === 'POST' && SIGN_UP.test(r.path)) && r.handler.known !== false) {
+      if (!guarded && !isPublic(r) && !(/^(?:POST|PUT)$/.test(r.method) && SIGN_UP.test(r.path)) && r.handler.known !== false) {
         if (changes && withLogin) for (const place of places) report({ rule: 'no-login-check', ...place, certainty: r.reached && !r.central && !r.isDoubtful ? 'likely' : 'potential', note: name, ...r.hint });
         else if (changes) for (const place of places) report({ rule: 'no-login-check', ...place, certainty: 'potential', note: `${name}. The app has no login at all, so anyone who can reach it can change this data`, ...r.hint });
         else if (withLogin && r.method === 'GET' && PRIVATE_PATH.test(words) && !OPEN_BY_DESIGN.test(words) && (r.handler.reads || r.handler.byId)) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: name, ...r.hint });
@@ -116,6 +117,9 @@ function javascriptRoutes(project) {
     || [...facts.keys()].some((p) => /(^|\/)(hooks\.server|server\/middleware\/[^/]+)\.\w+$/.test(p) && /auth|session|token|locals\.user/i.test(textOf(p)) && /\b(?:redirect|sendRedirect|redirectTo\w*)\(|\b40[13]\b/.test(textOf(p)))
     || /useGlobalGuards\(|APP_GUARD/.test(project.codeText);
 
+  // hapi: server.auth.default('jwt') stands in front of every address that says nothing else.
+  const hapiLogin = /\.auth\.default\(\s*(?:['"`][\w-]+|\{(?![^{}]{0,200}\bmode\s*:\s*['"`](?:try|optional)))/.test(project.codeText) ? 'auth.default' : null;
+
   // Whether something in app.use(...) is a file with routes rather than a check.
   const isRouterFile = (path, t) => {
     const to = t.module ? project.resolveImport(path, t.module) : null;
@@ -126,6 +130,7 @@ function javascriptRoutes(project) {
   // Checks from other files count when their code looks at the login, and not when they let everyone through.
   for (const [path, f] of facts) {
     for (const r of [...f.routes, ...f.uses]) {
+      if (r.byDefault && hapiLogin && !r.guards.length) r.guards.push(hapiLogin);
       for (const t of r.others ?? []) {
         const to = project.resolveImport(path, t.module);
         const does = to && !facts.get(to.path)?.routes.length ? facts.get(to.path)?.exports[t.name] : null;
@@ -219,6 +224,12 @@ function javascriptRoutes(project) {
         });
       }
     }
+  }
+  // AWS Lambda: the list in serverless.yml says which function answers.
+  for (const { to, name, guards, line, file: list, ...address } of cloudAddresses(project)) {
+    const path = ['.js', '.ts', '.mjs', '.cjs', '.mts', '.tsx', '/index.js', '/index.ts'].map((end) => to + end).find((p) => facts.has(p));
+    const found = path && facts.get(path).exports[name];
+    if (found?.line) out.push({ ...address, file: path, line: found.line, guards, handler: { ...found, file: path, auth: found.auth || asksOthers(project, facts, path, found) }, reached: true, hint: { note: `${address.method} ${address.path}, as ${list} says in line ${line}` } });
   }
   return dedupe(out);
 }

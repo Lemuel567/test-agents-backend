@@ -17,21 +17,39 @@ export function checkDoors(fns, { project, report }) {
     if (!fn.isAction || !CHANGES.test(fn.bare) || FOR_ALL.test(spaced(fn.name)) || ASKS_LOGIN.test(fn.text) || isLoggedIn(fn.text) || asksAdmin(fn.text)) continue;
     hit(fn.file.path, fn.lineAt(0), `The server action ${fn.name || 'on this page'} changes data. Any browser can call it`, true);
   }
+  const usesTrpc = /@trpc\/server|\bpublicProcedure\b/.test(project.codeText);
+  const open = usesTrpc ? openProcedures(project) : null;
   for (const file of project.files) {
     if (!/^(?:javascript|typescript)$/.test(file.lang) || file.isTest || file.isExample) continue;
-    if (/\bpublicProcedure\b/.test(file.text)) checkProcedures(file, hit);
+    if (/\w*[pP]rocedure\b/.test(file.text) && usesTrpc) checkProcedures(file, open, hit);
     if (/\bonCall\s*[(<]/.test(file.text) && /firebase-functions|functions\.https/.test(file.text)) checkCallable(file, fns, hit);
   }
 }
 
+// t.procedure asks nobody for a login. Neither does a name for it: export const baseProcedure = t.procedure.use(timing)
+const HARMLESS_STEP = /\.use\(\s*(?:\w*(?:log|tim|trac|limit|sentry|metric|perf|error)\w*)\s*\)/gi;
+function openProcedures(project) {
+  const open = new Set(['publicProcedure']);
+  const named = [...project.codeText.matchAll(/\b(?:const|let|var)\s+(\w{1,60})\s*(?::[^=\n]{1,80})?=\s*(?:\w{1,60}\.)?(\w{0,60}[pP]rocedure)\b([^;]{0,300})/g)];
+  for (let round = 0; round < 3; round++) {
+    for (const [, name, from, rest] of named) {
+      const own = rest.split(/\n[ \t]*\n|\n(?:export|const|let|var|function)\b/)[0].replace(HARMLESS_STEP, '');
+      if ((from === 'procedure' || open.has(from)) && !/\.use\(/.test(own)) open.add(name);
+    }
+  }
+  return open;
+}
+
 // remove: publicProcedure.input(…).mutation(({ ctx, input }) => ctx.db.user.delete(…))
-function checkProcedures(file, hit) {
-  const starts = [...file.text.matchAll(/([A-Za-z_$][\w$]*)\s*:\s*(\w*[pP]rocedure)\b/g)];
+function checkProcedures(file, open, hit) {
+  const starts = [...file.text.matchAll(/([A-Za-z_$][\w$]*)\s*:\s*(\w{1,60}\s*\.\s*procedure|\w{0,60}[pP]rocedure)\b/g)];
   starts.forEach((m, i) => {
-    if (m[2] !== 'publicProcedure') return;
+    const kind = m[2].replace(/\s/g, '');
+    if (!kind.endsWith('.procedure') && !open.has(kind)) return;
     const code = file.text.slice(m.index, starts[i + 1]?.index ?? m.index + 6000);
     if (!/\.mutation\s*\(/.test(code) || !CHANGES.test(code) || FOR_ALL.test(spaced(m[1])) || ASKS_LOGIN.test(code)) return;
-    hit(file.path, file.lineAt(m.index), `${m[1]} changes data and is a publicProcedure`, DELETES.test(code) || /\bupdate/i.test(code));
+    if (/\.use\(/.test(code.split('.mutation')[0].replace(HARMLESS_STEP, ''))) return; // A check of its own
+    hit(file.path, file.lineAt(m.index), kind === 'publicProcedure' ? `${m[1]} changes data and is a publicProcedure` : `${m[1]} changes data, and nothing in ${kind} asks for a login`, DELETES.test(code) || /\bupdate/i.test(code));
   });
 }
 

@@ -2,16 +2,17 @@
 import { calleeName, codeOf, functionName, getProp, insideTry, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
 import { routesOfFile } from './file-routes.js';
 import { createGates, letsAllThrough, LOGIN_CHECK, nameOf } from './gates.js';
+import { createReader } from './one-function.js';
 import { createRouters, METHODS } from './routers.js';
 import { SCHEMA } from './taint.js';
 
 export const ROLE_NAME = /admin|role|permission|authorize|restrict|policy|can[A-Z]|acl|moderator|\bmods?\b|staff|superuser|owner(?!less)|belongs_?to/i;
 const OWNER = /\b(?:req|request|ctx)\.(?:user|session|auth|userId)\b|owner|createdBy|created_by|author|userId|user_id|user\.id|user\._id|session\.user|currentUser|belongsTo/i;
 const SELF = /\b(?:req|request|ctx|context)\.(?:user|session|auth|userId|currentUser)\b|session\.user|currentUser|locals\.user/i;
-const DB = /\.(?:find|get|update|delete|remove|fetch|load|create|insert)\w*\(|\.(?:destroy|query|execute|save|upsert|aggregate|run|all|exec)\(/;
+const DB = /\bnew\s+(?:Get|Query|Scan|Put|Update|Delete|Batch|Transact)\w*Command\(|\.(?:find|get|update|delete|remove|fetch|load|create|insert)\w*\(|\.(?:destroy|query|execute|save|upsert|aggregate|run|all|exec)\(/;
 const BY_FORM = /\b(?:_?id|user_?id|uid|account_?id)\b['"]?\s*:\s*(?:(?:String|Number|parseInt)\(\s*)?(?:req|request)\.(?:body|query)\.\w*id\w*|(?:findBy(?:Pk|Id)|findOneBy|deleteById|updateById)\w*\(\s*(?:(?:String|Number|parseInt)\(\s*)?(?:req|request)\.(?:body|query)\.\w*id\w*/i;
 const BY_FORM_ALL = new RegExp(BY_FORM.source, 'gi');
-const WRITES = /\.(?:save|create\w*|insert\w*|update\w*|delete\w*|destroy|remove|findByIdAnd\w+|findOneAnd\w+|bulkWrite|upsert|unlink\w*|writeFile\w*)\(|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
+const WRITES = /\bnew\s+(?:Put|Update|Delete|BatchWrite|TransactWrite)\w*Command\(|\benv\.\w+\.put\(|\.put\(\s*\{\s*TableName|(?<!\w*(?:req|res|request|response|socket|stream|connection|server|session))\.destroy\(|\.create(?!ReadStream|Server|Hash|Hmac|Element|Gzip|Interface|Transport|Cipher|Decipher|Connection|Client|Context|Sign|Verify|Url)\w*\(|\.(?:save|insert\w*|update\w*|delete\w*|remove|findByIdAnd\w+|findOneAnd\w+|bulkWrite|upsert|unlink\w*|writeFile\w*)\(|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
 
 export function describe(src, fn) {
   const [start] = fn.range;
@@ -49,11 +50,12 @@ export function describe(src, fn) {
   };
 }
 
-export function factRules({ src, taint, facts, file }) {
+export function factRules({ src, taint, facts, file, project }) {
   const { importOf, findVariable } = taint;
   const { guardNames, known } = createGates({ src, taint });
   const { isRouter, isMadeHere, isRequest, routerName, pluginRouter, otherWay, prefixIn, fieldText, hooksOf } = createRouters({ src, taint });
-  const byFile = routesOfFile(file.path);
+  const byFile = routesOfFile(file.path, project);
+  const isHapi = project.hasPackage('@hapi/hapi', 'hapi');
 
   // Functions that look at the request for this one, such as const user = await whoIs(req, res)
   function helpersOf(fn) {
@@ -71,6 +73,10 @@ export function factRules({ src, taint, facts, file }) {
   }
   const isHono = /\bfrom\s+['"]hono\b/.test(src.text);
   const about = (fn) => ({ ...describe(src, fn), helpers: helpersOf(fn), passes: letsAllThrough(src, fn) });
+
+  const reader = createReader({ src, taint, about, targetOf, helpersOf, project, file });
+  // From servers in which one function answers everything
+  const addAddress = ({ asksMethod, handler, ...a }) => facts.routes.push({ ...a, router: '', handler: handler.info ? { ...handler, info: { ...handler.info, asksMethod } } : handler, next: true });
 
   const importing = (source, node, names = []) => {
     if (typeof source === 'string' && source) facts.imports.push({ source, line: node.loc.start.line, names });
@@ -247,6 +253,7 @@ export function factRules({ src, taint, facts, file }) {
       } else if (node.declaration.type === 'ObjectExpression') exportObject(node.declaration);
       else exported('default', node.declaration);
       addFileRoute('default', node.declaration);
+      if (file.lang !== 'vue') reader.fromDefault(node.declaration).forEach(addAddress);
     },
     'ImportExpression'(node) {
       importing(staticString(node.source), node);
@@ -290,13 +297,15 @@ export function factRules({ src, taint, facts, file }) {
         const { targets = [], alias, ...use } = other.use;
         const plugins = targets.map((t) => [pluginRouter(t), t]).map(([router, t]) => (router === null ? { ...targetOf(t), text: src.getText(t).slice(0, 60) } : { text: router }));
         addUse(receiverOf(node), node.loc.start.line, { ...use, targets: alias ? [{ text: alias }] : plugins });
-      } else if (other?.route) {
+      } else if (other?.route && !isHapi) {
         const { methods, path, handlers, hasSchema } = other.route;
         for (const method of methods.length ? methods.slice(0, 7) : ['all']) if (METHODS.test(method.toLowerCase())) addRoute(node, method.toLowerCase(), path, routerName(receiverOf(node)), handlers, hasSchema);
       }
       addPrefix(node);
+      reader.fromCall(node).forEach(addAddress);
     },
     'NewExpression': addPrefix,
+    ...(isHapi && { 'ObjectExpression': addHapi }),
     'AssignmentExpression'(node) {
       const path = pathOf(node.left);
       if (!path) return;
@@ -305,8 +314,11 @@ export function factRules({ src, taint, facts, file }) {
         if (path[2]) exported(path[2], right);
         else if (right.type === 'ObjectExpression') exportObject(right);
         else exported('default', right);
-      } else if (path[0] === 'exports' && path[1]) exported(path[1], right);
-      else if (path[0] === 'this' && path.length === 2 && isFunction(right)) facts.exports[path[1]] ??= about(right);
+        addFileRoute(path[2] ?? 'default', right);
+      } else if (path[0] === 'exports' && path[1]) {
+        exported(path[1], right);
+        addFileRoute(path[1], right);
+      } else if (path[0] === 'this' && path.length === 2 && isFunction(right)) facts.exports[path[1]] ??= about(right);
     },
     // class OrderController { remove = catchAsync(async (req, res) => { … }) }
     'PropertyDefinition'(node) {
@@ -345,18 +357,35 @@ export function factRules({ src, taint, facts, file }) {
     if (found) facts.prefixes.push(found);
   }
 
+  // hapi: { method: 'DELETE', path: '/orders/{id}', options: { auth: 'jwt', handler } }, wherever the list of them is
+  function addHapi(node) {
+    const [method, path] = ['method', 'path'].map((k) => getProp(node, k)?.value);
+    const options = unwrap((getProp(node, 'options') ?? getProp(node, 'config'))?.value);
+    const handler = getProp(node, 'handler') ?? getProp(options, 'handler');
+    const at = staticString(path);
+    const verbs = unwrap(method)?.type === 'ArrayExpression' ? unwrap(method).elements.map(staticString) : [staticString(method)];
+    if (!handler || !at?.startsWith('/') || verbs.includes(null)) return;
+    const auth = unwrap(getProp(options, 'auth')?.value);
+    const text = auth ? src.getText(auth).slice(0, 400) : '';
+    const role = /\bscope\s*:\s*\[?\s*['"`]([\w:+!-]+)/.exec(text)?.[1];
+    const guards = text === 'false' ? ['public on purpose'] : !auth || /\bmode\s*:\s*['"`](?:try|optional)/.test(text) ? [] : [`auth(${staticString(auth) ?? /\bstrateg(?:y|ies)\s*:\s*\[?\s*['"`]([\w-]+)/.exec(text)?.[1] ?? 'default'})`, ...(role ? [`scope('${role}')`] : [])];
+    const pre = unwrap(getProp(options, 'pre')?.value)?.elements?.map((e) => (unwrap(e)?.type === 'ObjectExpression' ? getProp(unwrap(e), 'method')?.value : e)).filter(Boolean) ?? [];
+    for (const verb of verbs) {
+      if (/^(?:options|head)$/i.test(verb)) continue;
+      facts.routes.push({ method: verb === '*' ? 'ALL' : verb.toUpperCase(), path: at, router: '', line: node.loc.start.line, guards: [...guards, ...guardNames(pre)], others: otherChecks(pre), byDefault: !auth, handler: targetOf(handler.value), next: true });
+    }
+  }
+
   // A file that is an address by itself, as in Next.js, SvelteKit, Nuxt, Remix and Astro.
   function addFileRoute(name, node) {
     const method = name && node ? byFile?.methodOf(name) : null;
     if (!method || (byFile.needs && !byFile.needs.test(src.getText(node).slice(0, 200)))) return;
-    let fn = unwrap(node);
-    for (let i = 0; i < 4 && fn && !isFunction(fn); i++) { // withAuth(async (req) => { … }), or a function with a name
-      const def = fn.type === 'Identifier' ? findVariable(fn)?.defs[0] : null;
-      fn = def ? (def.type === 'FunctionName' ? def.node : unwrap(def.node?.init)) : unwrap(fn.arguments?.find((a) => /Function|^CallExpression$|^Identifier$/.test(unwrap(a).type)));
-    }
+    const fn = reader.functionIn(node); // Also in withAuth(async (req) => { … })
     if (!isFunction(fn)) return;
     const around = unwrap(node).type === 'CallExpression' ? guardNames([unwrap(node).callee]) : [];
-    facts.routes.push({ method, path: byFile.path, router: '', line: fn.loc.start.line, guards: around, handler: { info: about(fn) }, next: true });
+    // One function for every method may ask for a login in one of them only.
+    if (method === 'ALL') for (const a of reader.addressesOf(fn, byFile.path)) addAddress({ ...a, guards: [...around, ...a.guards] });
+    else facts.routes.push({ method, path: byFile.path, router: '', line: fn.loc.start.line, guards: around, handler: { info: about(fn) }, next: true });
   }
 
   function exportObject(object) {

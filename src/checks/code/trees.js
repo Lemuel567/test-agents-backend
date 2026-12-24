@@ -2,7 +2,7 @@
 import { plainOf } from './words.js';
 
 const PLAIN_WORDS = {
-  php: /^(return|function|fn|use|if|else|elseif|while|for|foreach|switch|case|default|do|try|catch|finally|static|public|private|protected|as|echo|print|new|throw|break|continue|abstract|final)$/,
+  php: /^(return|function|fn|use|if|else|elseif|while|for|foreach|switch|case|default|do|try|catch|finally|static|public|private|protected|as|echo|print|throw|break|continue|abstract|final)$/,
   java: /^(return|await|throw|in|instanceof|if|else|while|for|switch|case|default|do|try|catch|finally|final|static|public|private|protected|synchronized|assert|yield|break|continue|throws)$/,
   kotlin: /^(return|throw|in|is|as|if|else|while|for|when|do|try|catch|finally|va[lr]|fun|private|public|internal|override|by|break|continue|suspend|lateinit)$/,
   csharp: /^(return|await|throw|in|is|as|if|else|while|for|foreach|switch|case|default|do|try|catch|finally|var|const|static|public|private|protected|internal|using|out|ref|not|and|or|when|yield|lock|async|readonly|break|continue)$/,
@@ -146,7 +146,7 @@ function value(items, at, seq, lang) {
     v.kind = 'new';
     i++;
     const name = [];
-    while (items[i]?.t === 'id' || (items[i]?.t === 'op' && items[i].v === '.')) name.push(items[i++].v);
+    while (items[i]?.t === 'id' || (items[i]?.t === 'op' && (items[i].v === '.' || (lang === 'php' && items[i].v === '\\')))) name.push(items[i++].v);
     v.name = name.join('');
     i = skipAngles(items, i);
     if (items[i]?.v === '?') i++;

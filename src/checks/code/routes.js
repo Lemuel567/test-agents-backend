@@ -1,18 +1,20 @@
-// The addresses that Java, Kotlin, C#, Go, Ruby and Laravel apps answer, and which checks stand in front of each.
+// The addresses that Java, Kotlin, C#, Go, Ruby and PHP apps answer, and which checks stand in front of each.
 import { AUTH, describe } from './about.js';
 import { blockFunction, joined, pathsIn } from './paths.js';
+import { codeIgniterRoutes } from './routes-codeigniter.js';
 import { goRoutes } from './routes-go.js';
-import { laravelRoutes } from './routes-laravel.js';
+import { phpRoutes } from './routes-php.js';
 import { railsRoutes } from './routes-ruby.js';
+import { symfonyRoutes } from './routes-symfony.js';
 import { argumentsOf, each, pathOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
 
 export function routesOf(app, project) {
   const out = [];
-  // `before` holds functions that run in front of this one, such as set_article in Rails.
-  const add = (fn, { answersText, isBlock, before, ...route }) => {
+  // before: functions that run in front of this one, such as set_article in Rails. more: what else is known about it.
+  const add = (fn, { answersText, isBlock, before, more, ...route }) => {
     if (fn) fn.route ??= { answersText, isBlock };
-    const handler = fn ? describe(app, fn, before) : { known: false };
+    const handler = { ...(fn ? describe(app, fn, before) : { known: false }), ...more };
     const byGuard = (route.guards ?? []).some((g) => /#\w+|owner/i.test(g)); // @PreAuthorize("@orders.isOwner(#id)")
     out.push({ guards: [], central: false, reached: true, crash: false, isFollowed: true, ...route, of: fn, path: joined(route.path), handler: byGuard ? { ...handler, owner: true, self: true } : handler });
   };
@@ -21,7 +23,9 @@ export function routesOf(app, project) {
   if (langs.has('csharp')) dotnetRoutes(app, project, add);
   if (langs.has('go')) goRoutes(app, add);
   if (langs.has('ruby')) railsRoutes(app, project, add);
-  laravelRoutes(project, add);
+  phpRoutes(project, add);
+  symfonyRoutes(project, add);
+  codeIgniterRoutes(project, add);
   return out;
 }
 

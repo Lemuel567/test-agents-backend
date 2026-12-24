@@ -25,15 +25,15 @@ const STORED_PASSWORD = /(?:\[\s*['"]\w*(?:pass|pwd)\w*['"]\s*\]|->\w*(?:pass|pw
 const SENT_KEY = /\$_(?:GET|POST|REQUEST|SERVER)\s*\[\s*['"](?!\w*(?:csrf|xsrf))\w*(?:key|secret|token|signature|pin)['"]\s*\]/i;
 
 // is_logged_in(), isAdmin(), Auth::check()
-const ASKS = /(?:^|::|->)(?:(?:is|has|check|verify|require|ensure|must|force|need|only|assert|validate|confirm|protect)_?\w*(?:log(?:ged)?_?(?:in|on)?|auth\w*|sign(?:ed)?_?in|admin|user|session|access|permission|role|member)\w*|(?:user|admin|auth|session|login|logged|member)\w*_?(?:check|guard|required|only|logged_?in|authenticated|exists)|logged_?in\w*|authenticate|authorize|guard|protect(?:_page)?)$/i;
-const FOR_GUESTS = /guest|anonymous|not_?logged|logged_?out/i;
+export const ASKS = /(?:^|::|->)(?:(?:is|has|check|cek|verify|require|ensure|must|force|need|only|assert|validate|confirm|protect)_?\w*(?:log(?:ged)?_?(?:in|on)?|auth\w*|sign(?:ed)?_?in|admin|user|session|access|permission|role|member)\w*|(?:user|admin|auth|session|login|logged|member)\w*_?(?:check|guard|required|only|logged_?in|authenticated|exists)|logged_?in\w*|authenticate|authorize|guard|protect(?:_page)?)$/i;
+export const FOR_GUESTS = /guest|anonymous|not_?logged|logged_?out/i;
 const TRUE = /^\s*(?:true|1|'1'|"1")\s*$/i;
 const NOTHING = /^\s*(?:null|false|0|''|""|'0'|"0"|array\s*\(\s*\)|\[\s*\]|['"](?:guest|anonymous|visitor)['"])\s*;?\s*$/i;
 
 const ENDS = /^\s*(?:exit|die|throw|wp_die|abort|show_404)\b/i;
 const SENDS_AWAY = /\bheader\s*\(\s*['"]\s*(?:Location|HTTP\/[\d.]+\s+40[13]|Refresh)|\bhttp_response_code\s*\(\s*(?:30|40)\d|(?<![\w$])(?:redirect\w*|go_?to|wp_redirect)\s*\(|(?:->|::)redirect\w*\s*\(|\blocation\s*(?:\.\s*(?:href|replace|assign)\s*)?[=(]|http-equiv\s*=\s*\\?['"]?refresh/i;
 
-const SQL_WRITE = /\b(delete\s+from|update|insert\s+(?:ignore\s+)?into|replace\s+into|truncate(?:\s+table)?|drop\s+table(?:\s+if\s+exists)?)\s+[`"'[]?(?:\{?\$\w+\}?)?([\w.-]*)[`"'\]]?/i;
+export const SQL_WRITE = /\b(delete\s+from|update|insert\s+(?:ignore\s+)?into|replace\s+into|truncate(?:\s+table)?|drop\s+table(?:\s+if\s+exists)?)\s+[`"'[]?(?:\{?\$\w+\}?)?([\w.-]*)[`"'\]]?/i;
 const OTHER_WRITE = /(\$\w+(?:->\w+)*->|\b[A-Z]\w*::)(delete|update|insert|save|create|remove|destroy|store|add)(?:[A-Z_]\w*)?\s*\(|(?<![\w>$:])(unlink|rmdir|move_uploaded_file)\s*\(/;
 const NOT_DATA = /date|time|format|dom|doc|xml|img|image|pdf|mail|session|form|hash|ctx|zip|cart|log|cache|valid|err|msg|message|template|tpl|view|table|excel|sheet|qr|html|menu|node|element|curl|response|request|router|app(?:->|$)/i;
 

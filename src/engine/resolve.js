@@ -130,6 +130,12 @@ export function createResolver(project) {
     }
     if (PROVIDED.test(name) || /^@\//.test(name) || name.startsWith('/')) return { kind: 'unknown' };
     if (ownNames.has(packageName(name))) return { kind: 'own-package', name: packageName(name) };
+    // require('src/orders'), with NODE_PATH set to the folder of the app
+    if (name.includes('/') && !name.startsWith('@')) {
+      const pkg = project.packageFor(from);
+      const found = Object.hasOwn(project.dependenciesOf(pkg), packageName(name)) ? null : find(join(pkg?.dir ?? '', name) ?? '');
+      if (found?.kind === 'file') return found;
+    }
     return { kind: 'package', name: packageName(name) };
   };
 }

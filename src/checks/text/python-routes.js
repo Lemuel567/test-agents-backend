@@ -1,5 +1,6 @@
 // The addresses a Python app answers, and which checks stand in front of each: Flask, FastAPI, Django and connexion.
 import { hasOtherJob } from '../login-names.js';
+import { cloudAddresses } from '../project/cloud-functions.js';
 import { ROUTE } from './python-app.js';
 import { brief, callsIn, splitArguments } from './reading.js';
 
@@ -38,6 +39,7 @@ export function pythonRoutes(app, project) {
   byDecorator(app, project, add);
   byDjango(app, project, add);
   byDescription(app, project, add);
+  byCloud(app, project, add);
   return out;
 }
 
@@ -251,6 +253,14 @@ function ofClass(all, start, { isSet, hasId, everyApi }) {
     ? [...split(methods.filter((m) => /^(GET|POST)$/.test(m)), false), ...split(methods.filter((m) => m !== 'POST'), true)]
     : split(methods, false);
   return { guards, handler, open, sets: sets.filter((s) => s.methods.length) };
+}
+
+// --- AWS Lambda: serverless.yml or a SAM template names the function behind every address ---
+function byCloud({ inFile }, project, add) {
+  for (const { to, name, method, path, guards } of cloudAddresses(project)) {
+    const found = inFile(`${to}.py`, [name]) ?? inFile(`${to}/__init__.py`, [name]);
+    if (found) add(found.info, found.fn, { methods: [method], path, guards, handler: describe(found.fn.code) });
+  }
 }
 
 // --- connexion: an API description names the function behind every address ---

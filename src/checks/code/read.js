@@ -252,11 +252,12 @@ function blockParams(words, i, block) {
 // --- Functions and classes ---
 const HEAD = /^(public|private|protected|internal|static|final|abstract|virtual|override|async|sealed|partial|synchronized|native|extern|unsafe|new|readonly|open|suspend|inline|operator|tailrec|default|strictfp|lateinit|const|data|inner|companion|enum|annotation|value|required|volatile|transient)$/;
 
-// Takes @Notes(…) and [Notes(…)] from the start: { notes: [{ name, items, text }], rest }.
+// Takes @Notes(…), [Notes(…)] and #[Notes(…)] from the start: { notes: [{ name, items, s }], rest }.
 export function noted(items) {
   const notes = [];
   let i = 0;
   for (;;) {
+    if (items[i]?.v === '#' && items[i + 1]?.v === '[') i++; // PHP
     if (items[i]?.v === '@' && items[i + 1]?.t === 'id' && items[i + 1].v !== 'interface') {
       let k = i + 2;
       let name = items[i + 1].v;
@@ -273,7 +274,7 @@ export function noted(items) {
       while (k < list.length) {
         if (list[k].t === 'id') {
           let name = list[k++].v;
-          while (list[k]?.v === '.' && list[k + 1]) {
+          while (/^[.\\]$/.test(list[k]?.v) && list[k + 1]) {
             name = list[k + 1].v;
             k += 2;
           }
@@ -355,7 +356,7 @@ function collect(info) {
     const block = found.block ?? s.items.findLast((w) => w.t === 'block');
     const range = block ? { from: block.from, to: block.to } : { from: i + 1, to: i + 1 };
     if (found.kind === 'class') {
-      const item = { name: found.name, kind: found.word, bases: found.bases ?? [], notes, fields: new Map(), methods: [], line: s.line, info, outer: cls, ...range };
+      const item = { name: found.name, kind: found.word, bases: found.bases ?? [], notes, head: s, fields: new Map(), methods: [], line: s.line, info, outer: cls, ...range };
       for (const p of paramsOf(found.params ?? [], lang)) if (p.name) item.fields.set(p.name, { type: p.type, notes: p.notes, line: s.line });
       info.classes.push(item);
       if (lang === 'go' && found.word === 'struct') for (let k = range.from; k < range.to; k++) goField(item, statements[k]);
@@ -377,9 +378,16 @@ function phpHead(items) {
   if (at < 0 || items.slice(0, at).some((w) => w.t !== 'id') || items[at + 1]?.t !== 'id') return null;
   const block = items.findLast((w) => w.t === 'block');
   const open = items.findIndex((w, i) => i > at && w.t === 'group' && w.v === '(');
-  if (items[at].v === 'function') return open < 0 || !block ? null : { kind: 'function', name: items[at + 1].v, params: items[open].items, block, isPublic: true };
+  const isHidden = items.slice(0, at).some((w) => /^(private|protected)$/.test(w.v));
+  if (items[at].v === 'function') {
+    if (open < 0 || !block) return null;
+    const type = items.slice(open + 1).filter((w) => w.t === 'id').map((w) => w.v).at(-1) ?? ''; // function orders(): ?OrderService
+    return { kind: 'function', name: items[at + 1].v, params: items[open].items, type, block, isPublic: !isHidden };
+  }
   const from = items.findIndex((w) => w.v === 'extends');
-  return { kind: 'class', word: items[at].v, name: items[at + 1].v, bases: from < 0 ? [] : [items.slice(from + 1).filter((w) => w.t === 'id' && !/^implements$/.test(w.v)).at(0)?.v].filter(Boolean) };
+  const until = items.findIndex((w) => w.v === 'implements' || w.t === 'block');
+  const base = from < 0 ? null : items.slice(from + 1, until < from ? undefined : until).filter((w) => w.t === 'id').at(-1)?.v; // extends \App\Base
+  return { kind: 'class', word: items[at].v, name: items[at + 1].v, bases: base ? [base] : [] };
 }
 
 function basesOf(items) {

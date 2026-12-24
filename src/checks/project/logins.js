@@ -24,7 +24,7 @@ const LOCKOUT = /brute|login_?attempts?|failed_?(?:logins\b|attempts?|access|(?:
 
 const SESSIONS = /^(express-session|cookie-session)$/;
 // The browser sends the login along by itself, also when another website opens the address.
-export const COOKIE_LOGIN = /express-session|cookie-session|cookie-parser|passport|\breq(?:uest)?\.cookies\b|flask_login|\bsession\[|login_required|contrib\.auth|SessionMiddleware|\$_SESSION|getSession\(|formLogin|SignInManager|AddCookie\(|FormsAuthentication|gorilla\/sessions|gin-contrib\/sessions|has_secure_password|before_action|authenticate_user!|Auth::(?:check|user|id|attempt)\(|->middleware\(['"\[ ]*auth\b(?!:)|createCookieSessionStorage|next-auth|iron-session/i;
+export const COOKIE_LOGIN = /express-session|cookie-session|cookie-parser|passport|\breq(?:uest)?\.cookies\b|flask_login|\bsession\[|login_required|contrib\.auth|SessionMiddleware|\$_SESSION|getSession\(|formLogin|SignInManager|AddCookie\(|FormsAuthentication|gorilla\/sessions|gin-contrib\/sessions|has_secure_password|before_action|authenticate_user!|Auth::(?:check|user|id|attempt)\(|->middleware\(['"\[ ]*auth\b(?!:)|createCookieSessionStorage|next-auth|iron-session|\bset_userdata\(|\bsession\(\)->set\(|\bAuthenticationUtils\b/i;
 const HAS_LOGIN = /jsonwebtoken|@fastify\/(?:jwt|auth|secure-session)|hono\/jwt|koa-jwt|fast-jwt|remix-auth|supabase\.auth|firebase\/auth|jose['"]|passport|express-session|cookie-session|flask_login|flask_jwt|next-auth|lucia|@clerk|OAuth2PasswordBearer|login_required|iron-session|better-auth|springframework\.security|HttpSecurity|org\.apache\.shiro|io\.jsonwebtoken|com\.auth0\.jwt|\bgetSession\([^)]*\)\s*\.setAttribute\(\s*"\w*(?:user|login|auth)|AddAuthentication|SignInManager|FormsAuthentication|golang-jwt|dgrijalva\/jwt|gorilla\/sessions|gin-contrib\/sessions|has_secure_password|authenticate_user|\bsession\[:\w*user\w*\]\s*=|Auth::(?:attempt|login)|auth\(\)->attempt/i;
 const LOGIN_PACKAGE = /spring-boot-starter-security|spring-security|\bdevise\b|sorcery|golang-jwt|gorilla\/sessions|laravel\/(?:sanctum|passport|breeze|fortify)|AspNetCore\.(?:Authentication|Identity)|shiro/i;
 
@@ -107,4 +107,4 @@ function checkOtherForms(project, routes, report) {
 }
 
 // Pages with a form that sends data.
-const hasForms = (project) => project.files.some((f) => /^(html|template)$/.test(f.lang) && !f.isTest && /<form\b[^>]{0,500}\bmethod\s*=\s*["']?post/i.test(f.text)) || project.files.some((f) => f.lang === 'template' && /Html\.BeginForm|form_with|<form\b[^>]*asp-action/.test(f.text));
+const hasForms = (project) => project.files.some((f) => /^(html|template)$/.test(f.lang) && !f.isTest && /<form\b[^>]{0,500}\bmethod\s*=\s*["']?post/i.test(f.text)) || project.files.some((f) => f.lang === 'template' && /Html\.BeginForm|form_with|<form\b[^<>]*asp-action/.test(f.text));

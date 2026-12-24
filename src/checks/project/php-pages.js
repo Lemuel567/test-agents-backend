@@ -1,6 +1,7 @@
 // Plain PHP without a framework: every file is a page with an address of its own, and nothing stands in front of it.
 // So each page has to ask for the login itself, or include a file that does.
 import { createPhpApp } from '../text/php-input.js';
+import { hasRoles, isForAll, isServing, isSignUp } from './php-changes.js';
 import { createReader, INPUT } from './php-flow.js';
 
 // In these, one file answers every address and the rest cannot be opened by itself.
@@ -13,15 +14,6 @@ const PUBLIC_FOLDER = /(^|\/)(?:public|public_html|htdocs|www|web|html)\/$/;
 // Shows something, or stops
 const DOES_SOMETHING = /(?<![\w$>:])(?:echo|print|printf|exit|die|readfile|header|http_response_code)\b|^\s*=|\$_(?:SESSION|COOKIE)\b/;
 const SHOWS_HTML = /^\s*<(?![?])\S|\?>\s*<(?![?])\S/;
-
-// Everybody may add to these: a contact form, a counter, a first step of an account
-const FOR_ALL = /visit|hits?$|counter|stat(?:s|istic)|(?:^|_|hit|access|error|audit|activity)logs?(?:$|_)|attempt|session|token|reset|cart|basket|wish|contact|message|feedback|enquir|inquir|subscri|newsletter|mail|poll|vote|view|captcha|guest|lead|quer(?:y|ies)|testimonial|review|comment|rating|otp|verif|chat/i;
-const PEOPLE = /user|member|customer|account|client|patient|student|login|regist|people|person|seller|vendor|voter|passenger/i;
-// Only the people who run the site add to these.
-const BY_STAFF = /product|item|categor|menu|doc|staff|employee|teacher|course|subject|admin|room|price|setting|config|department|class|fee|salar|grade|mark|result|stock|brand|notice|news|post|page|event|candidate|party|train|flight|bus|movie|slide|banner|gallery/i;
-const ROLE_COLUMN = /\b(?:\w*role\w*|is_?admin|user_?type|user_?level|privilege\w*)\b/i;
-// $user['role'], $role, "INSERT INTO users (name, role)". Not the role="button" of a page.
-const HAS_ROLES = /\[\s*['"](?:user_?)?(?:role\w*|type|level)['"]\s*\]|\$\w*role\b|\bis_?admin\b|\buser_?type\b|,\s*`?role`?\s*[,)]|`role`/i;
 
 const HINT = {
   group: 'php pages',
@@ -41,9 +33,9 @@ function findPages(project) {
   const reader = createReader(app, infos);
   // Whether visitors can make an account by themselves, and whether accounts differ in what they may do
   const signUp = infos.some((i) => !/admin/i.test(i.file.path) && i.list.some((s) => isSignUp(s.code)));
-  const hasRoles = project.files.some((f) => /^(?:php|sql)$/.test(f.lang) && HAS_ROLES.test(f.text));
+  const withRoles = hasRoles(project);
   const folders = protectedFolders(project);
-  return pagesOf(project, infos, app).map((page) => routeOf(page, reader, { signUp, hasRoles, folders })).filter(Boolean);
+  return pagesOf(project, infos, app).map((page) => routeOf(page, reader, { signUp, withRoles, folders })).filter(Boolean);
 }
 
 // Which files are pages, and at which address: { info, path, isSure }
@@ -126,7 +118,7 @@ function protectedFolders(project) {
   return out;
 }
 
-function routeOf({ info, path, isSure }, reader, { signUp, hasRoles, folders }) {
+function routeOf({ info, path, isSure }, reader, { signUp, withRoles, folders }) {
   const { file, whole } = info;
   const folder = folders.find((f) => file.path.startsWith(f.path));
   if (folder?.isClosed) return null;
@@ -137,7 +129,6 @@ function routeOf({ info, path, isSure }, reader, { signUp, hasRoles, folders }) 
   // A change of the visitor's own records does nothing for somebody without a login.
   const isOpen = (w) => !w.guard && !(w.isOwn && w.kind !== 'insert') && !isForAll(w, isEntry, isAdminPage);
   const open = folder ? [] : page.writes.filter(isOpen);
-  const isServing = (w) => (/^(?:insert|replace)$/.test(w.kind) ? BY_STAFF.test(w.table) || ROLE_COLUMN.test(w.code) : Boolean(w.table));
   // What the page does itself comes before what it only includes, but both get a place in the report.
   const worstOf = (list) => list.find((w) => !w.isOwn && isServing(w)) ?? list[0];
   const worst = worstOf(open.filter((w) => w.info === info)) ?? worstOf(open);
@@ -148,7 +139,7 @@ function routeOf({ info, path, isSure }, reader, { signUp, hasRoles, folders }) 
   const unguarded = page.reads.filter((r) => !r.guard && !r.isOwn);
   const guard = folder ? { role: true } : page.guard ?? (guarded.length && !unguarded.length && !open.length ? { role: guarded.some((x) => x.guard.role) } : null);
   // When only staff has a login, everybody who is logged in may do this.
-  const role = Boolean(guard) && (guard.role || (!signUp && !hasRoles));
+  const role = Boolean(guard) && (guard.role || (!signUp && !withRoles));
   // <a href="orders.php?delete=5">
   const hasCode = /csrf|xsrf|nonce|hash_equals|\$_(?:GET|REQUEST)\s*\[\s*['"]\w*token/i.test(whole); // orders.php?delete=5&token=…
   const linked = !hasCode && (guard || guarded.length) ? page.writes.find((w) => (w.guard || page.guard || folder) && page.input && (w.byLink ?? !page.isPost) && w.table && !/^(?:insert|replace)$/.test(w.kind) && !isForAll(w, isEntry, isAdminPage)) : null;
@@ -162,15 +153,4 @@ function routeOf({ info, path, isSure }, reader, { signUp, hasRoles, folders }) 
     reached: true, central: false, isPage: true, isDoubtful, places: [worst, other].filter(Boolean).map((w) => ({ file: w.info.file.path, line: w.line })),
     logsIn: isEntry && page.isPost && page.passwordIn === info, makesAccount: page.writes.some((w) => isSignUp(w.code)), byLink: linked ? { file: linked.info.file.path, line: linked.line } : null, hint: HINT,
   };
-}
-
-const isSignUp = (code) => /\binsert\s+(?:ignore\s+)?into\b/i.test(code) && /pass|pwd/i.test(code);
-
-// Changes that a visitor without a login makes on purpose
-function isForAll({ kind, table, code }, isEntry, isAdminPage) {
-  if (isSignUp(code)) return !isAdminPage && !ROLE_COLUMN.test(code);
-  if (/^(?:insert|replace)$/.test(kind)) return FOR_ALL.test(table) || (isEntry && PEOPLE.test(table));
-  if (kind === 'update' && isEntry && PEOPLE.test(table)) return true;
-  // The link in a mail: WHERE reset_token = ?
-  return /\bwhere\b[^;]{0,300}\b\w*(?:token|code|hash|otp|key|selector|secret|session)\w*[`"]?\s*=/i.test(code) || FOR_ALL.test(table) || /\b(?:last_?(?:login|seen|activity)|views?|hits?|attempts?|clicks?)[`"]?\s*=/i.test(code);
 }
