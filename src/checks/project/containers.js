@@ -1,8 +1,10 @@
 // Docker, Docker Compose and GitHub Actions files.
-import { looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { isSecretSetting, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 
 export const DATABASE_PORTS = { 5432: 'PostgreSQL', 3306: 'MySQL', 27017: 'MongoDB', 6379: 'Redis', 9200: 'Elasticsearch', 1433: 'SQL Server', 11211: 'Memcached', 5984: 'CouchDB', 9042: 'Cassandra', 26257: 'CockroachDB', 8086: 'InfluxDB' };
 const isCompose = (f) => /(^|\/)(docker-)?compose[\w.-]*\.ya?ml$/i.test(f.path);
+// Passwords that everyone uses for the database on their own computer.
+const PRACTICE = /^(postgres|mysql|mongo|root|admin|rootpassword|password\w*|example|changeme|dev\w*|test\w*)$/i;
 const isWorkflow = (f) => /(^|\/)\.github\/(workflows|actions)\/.*\.ya?ml$/i.test(f.path);
 
 export default {
@@ -85,8 +87,11 @@ function readCompose(file, hit) {
     if (/^\s*-\s*["']?(SYS_ADMIN|ALL)["']?\s*$/.test(text) && lines.slice(Math.max(0, i - 5), i).some((l) => /cap_add/.test(l))) hit('compose-privileged', line, 'likely', `cap_add: ${text.trim().slice(1).trim()}`);
     const port = /^\s*-\s*["']?(?:(0\.0\.0\.0|\[::\]):)?(?:\$\{[^}]*\}|(\d+)):(\d+)(?:\/tcp)?["']?\s*(#.*)?$/.exec(text);
     if (port && DATABASE_PORTS[port[3]]) hit('compose-open-database', line, isLocal ? 'potential' : 'likely', `${DATABASE_PORTS[port[3]]} on port ${port[2] ?? port[3]}`);
+    // JWT_SECRET: ${JWT_SECRET:-dev}
+    const spare = /\$\{(\w+):?-([^}\n]{3,200})\}/.exec(text);
+    if (spare && isSecretSetting(spare[1]) && !(/PASS/i.test(spare[1]) && PRACTICE.test(spare[2]))) hit('default-secret', line, isLocal ? 'potential' : 'likely', `Used when ${spare[1]} is missing`, [spare[2]]);
     const setting = /^\s*(?:-\s*)?["']?([A-Za-z_][\w.]*)["']?\s*[:=]\s*(["']?)([^"'#\s]{4,})\2\s*$/.exec(text);
-    if (setting && SECRET_FIELD.test(setting[1].toLowerCase()) && looksLikeSecret(setting[3], setting[1]) && !/^(postgres|mysql|mongo|root|admin|rootpassword|password\w*|example|changeme|dev\w*|test\w*)$/i.test(setting[3])) hit('docker-secret', line, isLocal ? 'potential' : 'likely', `${setting[1]} is written out`, [setting[3]]);
+    if (setting && SECRET_FIELD.test(setting[1].toLowerCase()) && looksLikeSecret(setting[3], setting[1]) && !PRACTICE.test(setting[3])) hit('docker-secret', line, isLocal ? 'potential' : 'likely', `${setting[1]} is written out`, [setting[3]]);
   });
 }
 

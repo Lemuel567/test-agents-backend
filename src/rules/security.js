@@ -166,6 +166,27 @@ export default {
     fix: 'Use AES-256 in GCM mode, with a new random starting value (IV) for every message.',
     example: "crypto.createCipheriv('aes-256-gcm', key, crypto.randomBytes(12))",
   },
+  'unsealed-encryption': {
+    field, severity: 'medium', cwe: 'CWE-353', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N'),
+    title: 'Encrypted data can be changed without anyone noticing',
+    why: 'This way of encrypting hides the data, but does not protect it against changes. Someone who gets at the hidden text can change parts of it, and in some cases even find out what it says.',
+    fix: 'Use AES-256 in GCM mode, which refuses data that was changed. Otherwise add a signature (HMAC), and check it before you decrypt.',
+    example: "const open = crypto.createDecipheriv('aes-256-gcm', key, iv)\nopen.setAuthTag(tag)",
+  },
+  'old-rsa-padding': {
+    field, severity: 'low', cwe: 'CWE-780', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N'),
+    title: 'RSA is used with an old kind of padding',
+    why: 'With the old padding, PKCS#1 v1.5, a server can give away what was encrypted by the way it answers to broken messages. OAEP was made to solve that.',
+    fix: 'Use RSA with OAEP padding, on the side that encrypts and on the side that decrypts.',
+    example: 'Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")',
+  },
+  'same-salt': {
+    field, severity: 'medium', cwe: 'CWE-760', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N'),
+    title: 'Every password gets the same salt',
+    why: 'A salt makes sure that two people with the same password get a different hash. With one salt for everybody, whoever gets hold of the database can guess all passwords at once.',
+    fix: 'Make a new random salt for every password and keep it next to the hash. bcrypt and Argon2 do this for you.',
+    example: 'const hash = await bcrypt.hash(password, 12) // makes its own salt',
+  },
   'predictable-token': {
     field, severity: 'high', cwe: 'CWE-338', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N'),
     title: 'Secret codes are made with a predictable random generator',
@@ -422,7 +443,7 @@ export default {
     field, severity: 'low', cwe: 'CWE-916', cvss: V('AV:N/AC:H/PR:H/UI:N/S:U/C:L/I:N/A:N'),
     title: 'Password hashing is set too fast',
     why: 'The number of rounds decides how slow guessing is after a leak. Each round fewer makes it twice as fast.',
-    fix: 'Use 12 rounds with bcrypt, and never fewer than 10.',
+    fix: 'Use 12 rounds with bcrypt, and never fewer than 10. PBKDF2 needs at least 600,000 rounds with SHA-256.',
     example: 'const hash = await bcrypt.hash(password, 12)',
   },
   'price-from-browser': {

@@ -13,7 +13,7 @@ const JVM = ['java', 'kotlin', 'scala'];
 const PATTERNS = [
   [JVM, /new\s+ObjectInputStream\s*\(|ObjectInputStream\(/, 'unsafe-deserialization', 'potential', 'ObjectInputStream can run code hidden in the data'],
   [JVM, /MessageDigest\.getInstance\(\s*"(?:MD5|SHA-?1)"/, 'weak-hash', 'potential', 'Uses MD5 or SHA-1'],
-  [JVM, /Cipher\.getInstance\(\s*"(?:(?:DES|DESede|RC2|RC4|ARCFOUR|Blowfish)\b[^"]*|AES|\w+\/ECB\/\w+)"/i, 'weak-encryption', 'confirmed', 'Uses DES, RC4 or ECB mode. "AES" alone also means ECB'],
+  [JVM, /Cipher\.getInstance\(\s*"(?:(?:DES|DESede|RC2|RC4|ARCFOUR|Blowfish)\b[^"]*|AES|(?!RSA\b)\w+\/ECB\/\w+)"/i, 'weak-encryption', 'confirmed', 'Uses DES, RC4 or ECB mode. "AES" alone also means ECB'],
   [['csharp'], /\b(?:DES|TripleDES|RC2)\w*\.Create\(|new\s+(?:DES|TripleDES|RC2)\w*\(|CipherMode\.ECB\b/, 'weak-encryption', 'confirmed', 'Uses DES, RC2 or ECB mode'],
   [['go'], /\bdes\.New(?:TripleDES)?Cipher\(|\brc4\.NewCipher\(/, 'weak-encryption', 'confirmed', 'Uses DES or RC4'],
   [['ruby'], /OpenSSL::Cipher(?:::\w+)?\.new\(\s*['"](?:(?:des|rc2|rc4|bf|cast)\b[^'"]*|[^'"]*-ecb)['"]/i, 'weak-encryption', 'confirmed', 'Uses an old cipher or ECB mode'],

@@ -1,7 +1,7 @@
 // Flaws in Python code. python-input.js works out which values a visitor can choose.
 import { createGuard } from '../guard.js';
 import { PERSON_NAME } from '../names.js';
-import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
+import { isSecretSetting, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { createPythonApp, readPython } from './python-app.js';
 import { followInput, traceInput } from './python-input.js';
 import { pythonRoutes } from './python-routes.js';
@@ -66,8 +66,11 @@ function checkFile(info, trace, project, usesMongo, report) {
     for (const c of callsIn(code, /^(os\.environ\.get|os\.getenv|environ\.get|getenv|config|env)$/)) {
       const key = /^["']([\w-]+)["']$/.exec(c.args[0] ?? '')?.[1];
       const fallback = /^(?:default\s*=\s*)?[rbu]?["']([^"']{3,})["']$/i.exec(c.args[1] ?? '')?.[1];
-      if (key && fallback && /SECRET|JWT|TOKEN|PASSWORD|PRIVATE|API_?KEY/i.test(key) && !/_URL$|EXPIR/i.test(key)) hit('default-secret', line, 'confirmed', `Used when ${key} is missing`, [fallback]);
+      if (key && fallback && isSecretSetting(key)) hit('default-secret', line, 'confirmed', `Used when ${key} is missing`, [fallback]);
     }
+    // os.environ.get("JWT_SECRET") or "dev"
+    const spare = /(?:environ\.get|getenv)\(\s*["'](\w+)["']\s*\)\s*or\s+[rbu]?(["'])([^"'\n]{3,200})\2/.exec(code);
+    if (spare && isSecretSetting(spare[1])) hit('default-secret', line, 'confirmed', `Used when ${spare[1]} is missing`, [spare[3]]);
     if (/\.run\([^)]*\bdebug\s*=\s*True/.test(code) || /\bFastAPI\([^)]*\bdebug\s*=\s*True/.test(code)) hit('debug-mode-on', line, 'confirmed', 'debug=True');
     if (/\b(static_folder|directory)\s*=\s*["']\.?\/?["']|\bsend_from_directory\(\s*["']\.?\/?["']/.test(code)) hit('whole-folder-served', line, 'confirmed');
     if (/^@csrf_exempt\b|\bcsrf_exempt\(/.test(flat)) hit('csrf-off', line, 'confirmed', 'csrf_exempt');

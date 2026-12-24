@@ -1,12 +1,11 @@
 // Flaws that matter wherever the code runs: secrets, logins written into code, predictable codes, fixed addresses.
 import { ancestor, calleeName, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
-import { COLUMN_NAME, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { COLUMN_NAME, isSecretSetting, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { slowPart } from '../slow-pattern.js';
 
 const PASSWORD = /^(user_?|new_?|plain_?|raw_?|stored_?|saved_?|entered_?|input_?|admin_?)?(password|passwd|pwd|pass)$/i;
 const USER_FIELD = /^(user_?name|user|email|login|admin|role)$/i;
 const CODE_NAME = /token|secret|password|passwd|\botp\b|otp$|^otp|\bpin\b|pin_?code|session_?id|api_?key|reset_?code|verif\w*code|auth_?code|invite_?code|nonce|salt/i;
-const FALLBACK_NAME = /SECRET|JWT|TOKEN|PASSWORD|PRIVATE|API_?KEY|SESSION|COOKIE|ENCRYPT/i;
 
 export function commonRules({ src, taint, hit, side, file, text }) {
   const { importOf, findVariable, isFixed, taintOf, named } = taint;
@@ -101,7 +100,7 @@ export function commonRules({ src, taint, hit, side, file, text }) {
       const setting = pathOf(node.left);
       const value = staticString(node.right);
       if (setting?.[0] !== 'process' || setting[1] !== 'env' || !value || value.length < 3) return;
-      if (FALLBACK_NAME.test(setting.at(-1)) && !/PUBLIC|PUBLISHABLE|EXPIR|_URL$|_NAME$|_TTL$|_AGE$/i.test(setting.at(-1)) && !/^\d+[smhd]?$/.test(value)) hit('default-secret', node, 'confirmed', `Used when ${setting.at(-1)} is missing`, [value]);
+      if (isSecretSetting(setting.at(-1)) && !/^(?:\d+[smhd]?|true|false)$/.test(value)) hit('default-secret', node, 'confirmed', `Used when ${setting.at(-1)} is missing`, [value]);
     },
     'BinaryExpression'(node) {
       if (!/^[!=]==?$/.test(node.operator)) return;
@@ -127,10 +126,9 @@ export function commonRules({ src, taint, hit, side, file, text }) {
       const name = calleeName(node);
       const from = importOf(node.callee);
       if (from?.module === 'jsonwebtoken' && /^(sign|verify)$/.test(name)) {
-        const value = staticString(node.arguments[1]) ?? constantValue(node.arguments[1]);
-        if (value) hit('hardcoded-secret', node, 'confirmed', 'The key that protects logins is written out', [value]);
-      } else if (name === 'createHmac' && staticString(node.arguments[1])) hit('hardcoded-secret', node, 'confirmed', 'The signing key is written out', [staticString(node.arguments[1])]);
-      else if (name === 'cookieParser' && staticString(node.arguments[0])) hit('hardcoded-secret', node, 'confirmed', 'The key that protects cookies is written out', [staticString(node.arguments[0])]);
+        const written = staticString(node.arguments[1]) ? node.arguments[1] : constantOf(node.arguments[1]);
+        if (written) hit('hardcoded-secret', written, 'confirmed', 'The key that protects logins is written out', [staticString(written)]);
+      } else if (name === 'cookieParser' && staticString(node.arguments[0])) hit('hardcoded-secret', node, 'confirmed', 'The key that protects cookies is written out', [staticString(node.arguments[0])]);
       if (/^(eval|Function)$/.test(name ?? '') && !receiverOf(node)) checkEval(node, node.arguments.at(-1));
       if (/^(setTimeout|setInterval)$/.test(name ?? '') && !receiverOf(node) && /^(TemplateLiteral|BinaryExpression)$/.test(unwrap(node.arguments[0])?.type)) checkEval(node, node.arguments[0]);
     },
@@ -145,11 +143,12 @@ export function commonRules({ src, taint, hit, side, file, text }) {
     if (slow) hit('slow-pattern', node, side === 'browser' ? 'potential' : 'likely', `The slow part is ${shorten(slow, 60)}${side === 'browser' ? '. In a browser only the page of that visitor freezes' : ''}`);
   }
 
-  function constantValue(node) {
+  // The text that a name is given, as it is written: "abc" for KEY in const KEY = "abc"
+  function constantOf(node) {
     const n = unwrap(node);
     if (n?.type !== 'Identifier') return null;
     const def = findVariable(n)?.defs[0];
-    return def?.type === 'Variable' && def.node.id.type === 'Identifier' ? staticString(def.node.init) : null;
+    return def?.type === 'Variable' && def.node.id.type === 'Identifier' && staticString(def.node.init) ? def.node.init : null;
   }
 
   function checkEval(node, code) {

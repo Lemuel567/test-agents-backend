@@ -1,7 +1,7 @@
 // Flaws in PHP code. php-input.js works out which values a visitor can choose.
 import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
-import { isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
+import { isSecretSetting, isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { readPhp } from './php-code.js';
 import { assignmentIn, createPhpApp, followPhp, passOn } from './php-input.js';
 import { brief, callsIn, CODE_WORD, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
@@ -152,6 +152,12 @@ function checkFile(info, app, project, changed) {
     if (!looksLikeSecret(m[2], m[1])) continue;
     const index = file.text.indexOf(m[0]);
     hit('hardcoded-secret', index < 0 ? 1 : file.lineAt(index), 'likely', `The value of "${m[1]}" is written out`, [m[2]]);
+  }
+  // getenv('JWT_SECRET') ?: 'dev', $_ENV['JWT_SECRET'] ?? 'dev', env('JWT_SECRET', 'dev')
+  for (const m of whole.matchAll(/(?:\bgetenv\(\s*['"](\w+)['"]\s*\)|\$_(?:ENV|SERVER)\[\s*['"](\w+)['"]\s*\])\s*(?:\?\?|\?:)\s*(['"])([^'"\n]{3,200})\3|\benv\(\s*['"](\w+)['"]\s*,\s*(['"])([^'"\n]{3,200})\6\s*\)/g)) {
+    const name = m[1] ?? m[2] ?? m[5];
+    const index = file.text.indexOf(m[0]);
+    if (isSecretSetting(name)) hit('default-secret', index < 0 ? 1 : file.lineAt(index), 'confirmed', `Used when ${name} is missing`, [m[4] ?? m[7]]);
   }
   if (/move_uploaded_file/.test(whole) && !/pathinfo|mime_content_type|finfo_|getimagesize|in_array|allowed|exif_imagetype/i.test(whole)) hit('upload-unrestricted', file.lineAt(Math.max(0, file.text.indexOf('move_uploaded_file'))), 'likely', 'The type of the file is never checked');
   return hits;
