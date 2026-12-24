@@ -77,6 +77,12 @@ test('a field without its most important check gets no score', async () => {
   assert.equal(field(report, 'web').status, 'not-checked');
 });
 
+test('a gap is only named in the field where it matters', async () => {
+  const report = await reportOn({ 'index.php': `<?php\n${Array.from({ length: 30 }, (_, i) => `echo add(${i}, 1);`).join('\n')}\n` });
+  assert.match(field(report, 'architecture').why, /cannot follow which PHP files load each other/);
+  assert.doesNotMatch(`${field(report, 'dependencies').why} ${field(report, 'reliability').why}`, /load each other/);
+});
+
 test('accessibility is only scored when something on a screen was checked', async () => {
   const server = await reportOn({ 'server.js': "import express from 'express';\nexpress().listen(3000);\n" });
   assert.deepEqual([field(server, 'accessibility').status, field(server, 'accessibility').score], ['not-checked', null]);

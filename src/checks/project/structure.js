@@ -65,7 +65,7 @@ export default {
 
     for (const [path, links] of pythonLinks(project)) edges.set(path, links);
     const main = project.languageStats().find((l) => !NOT_PROGRAMS.test(l.name));
-    if (main && !FOLLOWED.test(main.name)) note(`SENTINEL cannot follow which ${main.name} files load each other, so circles and unused files were not looked for there.`, { incomplete: true });
+    if (main && !FOLLOWED.test(main.name)) note(`SENTINEL cannot follow which ${main.name} files load each other, so circles and unused files were not looked for there.`, { incomplete: true, where: ['architecture'] });
 
     project.loadedFiles = loaded;
     if (project.incomplete) note('The app was too large to read completely, so missing and unused files are not reported.');

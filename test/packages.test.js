@@ -6,6 +6,8 @@ import problems from '../src/checks/packages/problems.js';
 import { otherPackages } from '../src/checks/packages/others.js';
 import { pythonPackages } from '../src/checks/packages/python.js';
 import { npmPackages } from '../src/checks/packages/read.js';
+import { buildReport } from '../src/engine/report.js';
+import { scanApp } from '../src/engine/scan.js';
 import { makeProject, rulesOf, runCheck } from './helpers.js';
 
 // A local stand-in for the npm registry, PyPI and the OSV database, so that no test needs the internet.
@@ -71,7 +73,7 @@ after(() => server.close());
 async function lookUp(files, options = {}) {
   asked = [];
   const notes = [];
-  const hits = await runCheck(problems, makeProject(files, { pkg: null, ...options }), { services, note: (text, how) => notes.push({ text, ...how }) });
+  const hits = await runCheck(problems, makeProject(files, { pkg: null, ...options }), { services, note: (text, how) => notes.push({ text, ...how }), cannot: (text) => notes.push({ text, failed: true }) });
   return { hits, notes };
 }
 
@@ -143,11 +145,32 @@ test('a service that is down is reported, not hidden', async () => {
   const files = { 'package.json': '{"dependencies":{"left-lib":"1.0.0"}}', 'requirements.txt': 'flask==0.12\n' };
   try {
     broken = /./;
-    await assert.rejects(lookUp(files), /^Error: (?:The npm registry and PyPI|PyPI and the npm registry) could not be reached, so no package was looked up\.$/);
+    const nothing = await lookUp(files);
+    assert.match(nothing.notes[0].text, /^(?:The npm registry and PyPI|PyPI and the npm registry) could not be reached, so no package was looked up\.$/);
+    assert.deepEqual([nothing.hits.length, nothing.notes.length, nothing.notes[0].failed], [0, 1, true]);
     broken = /^\/npm/;
     const { hits, notes } = await lookUp(files);
     assert.deepEqual(hits.map((h) => h.rule).sort(), ['outdated-package', 'vulnerable-package']);
     assert.deepEqual(notes, [{ text: 'The npm registry could not be reached, so not every package was looked up.', incomplete: true }]);
+  } finally {
+    broken = null;
+  }
+});
+
+test('when most packages could not be looked up, the field gets no score', async () => {
+  const lock = (...names) => JSON.stringify({ packages: names.map((name) => ({ name, version: '1.0.0' })) }, null, 1);
+  const dependencies = async (files) => {
+    const project = makeProject(files, { pkg: null });
+    const { fields } = buildReport({ name: 'Shop', project, ...(await scanApp({ project }, { services })) });
+    return fields.find((f) => f.id === 'dependencies');
+  };
+  try {
+    broken = /^\/osv/;
+    const page = '<script src="https://code.jquery.com/jquery-9.9.9.min.js"></script>';
+    const most = await dependencies({ 'index.html': page, 'composer.json': '{}', 'composer.lock': lock('acme/a', 'acme/b', 'acme/c') });
+    assert.deepEqual([most.score, most.status, most.why], [null, 'partial', 'The OSV database could not be reached, so most packages were not looked up.']);
+    const one = await dependencies({ 'index.html': page, 'composer.json': '{}', 'composer.lock': lock('acme/a') });
+    assert.deepEqual([typeof one.score, one.why], ['number', 'The OSV database could not be reached, so not every package was looked up.']);
   } finally {
     broken = null;
   }

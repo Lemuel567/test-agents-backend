@@ -46,7 +46,7 @@ export default {
   'nosql-injection': {
     field, severity: 'high', cwe: 'CWE-943', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N'),
     title: 'Request data goes into a MongoDB query unchecked',
-    why: 'Someone can send an object such as {"$ne": null} where you expect text. In a login form this can match an account without knowing its password.',
+    why: 'Someone can send a search instruction where you expect plain text. In a login form, this can match an account without knowing its password.',
     fix: 'Turn each value into plain text first, or check the request with a validation library.',
     example: 'User.findOne({ email: String(req.body.email) })',
   },
@@ -74,7 +74,7 @@ export default {
   'path-traversal': {
     field, severity: 'high', cwe: 'CWE-22', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N'),
     title: 'User input decides which file is opened',
-    why: 'With a name like ../../.env someone can step out of the folder you intended and read private files such as passwords and source code.',
+    why: 'With a specially written file name, someone can step out of the folder you intended and read private files, such as passwords and source code.',
     fix: 'Look files up by an ID you control. If you must use a name, keep only its last part and check that the final path is still inside the right folder.',
     example: "const file = path.join(UPLOADS, path.basename(req.params.name))",
   },

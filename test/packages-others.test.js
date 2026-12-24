@@ -395,5 +395,6 @@ test('packages without a version are named, and alone they give no result', asyn
 
 test('when no database answers at all, the check fails instead of looking good', async () => {
   down.add('osv');
-  await assert.rejects(lookUp({ 'go.mod': 'module app\n\nrequire example.com/unrated v1.0.0\n' }), /The OSV database could not be reached, so no package was looked up\./);
+  const { notes } = await lookUp({ 'go.mod': 'module app\n\nrequire example.com/unrated v1.0.0\n' });
+  assert.deepEqual(notes, [{ text: 'The OSV database could not be reached, so no package was looked up.', failed: true }]);
 });

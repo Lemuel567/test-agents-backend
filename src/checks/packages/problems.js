@@ -28,17 +28,24 @@ export default {
     if (!online) throw new Error('Online lookups are switched off.');
     const failed = new Set();
     const problems = [];
-    // Each gives true when a database answered, and false when none did.
-    const answered = await Promise.all([
+    // Each gives how many packages it has to look up, and for how many of them a database answered.
+    const counts = await Promise.all([
       lookUpNpm(project, { problems, report, note, signal, services, failed }),
       lookUpPython(project, { problems, report, note, signal, services, failed }),
-      lookUpOthers(project, { problems, report, note, cannot, signal, services, failed, isOnly: !npmPackages(project).length && !pythonPackages(project).length && !hasInPages(project) }),
+      lookUpOthers(project, { problems, report, note, signal, services, failed }),
     ]);
     reportProblems(problems, report);
+    const sum = (key) => counts.reduce((n, c) => n + c[key], 0);
+    const answered = sum('answered');
+    // With most packages left open, a good score would be misleading.
+    const isThin = answered * 2 < sum('all');
+    const { open } = counts.at(-1);
+    if (open && isThin) cannot(open.text);
+    else if (open) note(open.text, { incomplete: open.isMost });
     if (failed.size) {
       const names = [...failed].map((n, i) => (i ? n.replace(/^The /, 'the ') : n)).join(', ').replace(/, (?!.*, )/, ' and ');
-      if (!answered.includes(true)) throw new Error(`${names} could not be reached, so no package was looked up.`);
-      note(`${names} could not be reached, so not every package was looked up.`, { incomplete: true });
+      if (isThin) cannot(`${names} could not be reached, so ${answered ? 'most packages were not' : 'no package was'} looked up.`);
+      else note(`${names} could not be reached, so not every package was looked up.`, { incomplete: true });
     }
   },
 };
@@ -48,10 +55,11 @@ async function lookUpNpm(project, { problems, report, note, signal, services, fa
   const inPages = pageLibraries(project);
   if (inPages.unknown.length) note(`Library files that do not say their version were not looked up: ${inPages.unknown.slice(0, 4).join(', ')}${inPages.unknown.length > 4 ? ` and ${inPages.unknown.length - 4} more` : ''}.`);
   const packages = [...listed, ...inPages.packages.map((p) => ({ ...p }))];
-  if (!packages.length) return false;
+  if (!packages.length) return { all: 0, answered: 0 };
   const { tagsOf, detailsOf, problemsOf } = npmRegistry({ services, signal, onFail: () => failed.add('The npm registry') });
   if (listed.some((p) => !p.exact)) note('Some packages have no lock file, so the newest version that your list allows was looked up. The one you have installed may be older.');
-  const { problems: found, hasAnswer } = await problemsOf(packages);
+  const { problems: found, answered } = await problemsOf(packages);
+  const counts = { all: packages.length, answered };
   problems.push(...found);
   // Libraries in pages are sent to everybody who opens them.
   await eachOf(packages.slice(listed.length, listed.length + 60), 12, async (p) => {
@@ -76,7 +84,7 @@ async function lookUpNpm(project, { problems, report, note, signal, services, fa
     const { latest } = tags;
     if (semver.valid(latest) && semver.major(latest) > semver.major(p.version)) report({ rule: 'outdated-package', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name} ${p.version} → ${latest}` });
   }, () => failed.add('The npm registry'));
-  if (failed.has('The npm registry')) return hasAnswer;
+  if (failed.has('The npm registry')) return counts;
   const own = new Set(project.packages.map((p) => p.json.name));
   const candidates = [...notFound];
   // Packages without a lock file entry, whose version could not be read, are looked up too.
@@ -93,18 +101,18 @@ async function lookUpNpm(project, { problems, report, note, signal, services, fa
     if (p.name.startsWith('@')) note(`${p.name} is not on the public npm registry. That is normal if it is a private package of yours.`);
     else report({ rule: 'package-not-found', group: p.name, file: p.file, line: p.line, certainty: 'confirmed', title: `The package "${p.name}" does not exist`, note: `${p.name} is not on the npm registry` });
   }
-  return true;
+  return counts;
 }
 
 async function lookUpPython(project, { problems, report, note, signal, services, failed }) {
   const all = pythonPackages(project);
   const pinned = all.filter((p) => p.version);
-  if (!all.length) return false;
-  let answered = false;
+  const counts = { all: pinned.length, answered: 0 };
+  if (!all.length) return counts;
   if (pinned.length > 400) note(`Only 400 of the ${pinned.length} Python packages were looked up.`);
   await eachOf(pinned.slice(0, 400), 12, async (p) => {
     const info = await getJson(`${services.pypi}/pypi/${encodeURIComponent(p.name)}/${encodeURIComponent(p.version)}/json`, { signal });
-    answered = true;
+    counts.answered++;
     if (!info?.vulnerabilities?.length) return;
     // The same problem is often listed under several names.
     const groups = [];
@@ -127,8 +135,9 @@ async function lookUpPython(project, { problems, report, note, signal, services,
 
   const seen = new Set();
   await eachOf(all.filter((p) => p.direct && !seen.has(p.name) && seen.add(p.name)).slice(0, 200), 12, async (p) => {
+    if (!p.version) counts.all++;
     const info = await getJson(`${services.pypi}/pypi/${encodeURIComponent(p.name)}/json`, { signal });
-    answered = true;
+    if (!p.version) counts.answered++;
     if (!info) {
       report({ rule: 'package-not-found', group: p.name, file: p.file, line: p.line, certainty: 'confirmed', title: `The package "${p.name}" does not exist`, note: `${p.name} is not on PyPI` });
       return;
@@ -140,20 +149,20 @@ async function lookUpPython(project, { problems, report, note, signal, services,
     const used = semver.coerce(p.version);
     if (used && latest && semver.major(latest) > semver.major(used) && semver.major(used) < 2000) report({ rule: 'outdated-package', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name} ${p.version} → ${plain(info.info.version, 20)}` });
   }, () => failed.add('PyPI'));
-  return answered;
+  return counts;
 }
 
-async function lookUpOthers(project, { problems, report, note, cannot, isOnly, signal, services, failed }) {
+async function lookUpOthers(project, { problems, report, note, signal, services, failed }) {
   const lists = otherLists(project);
   for (const p of lists.packages) {
     if (p.abandoned && p.direct) report({ rule: 'deprecated-package', file: p.file, line: p.line, certainty: 'confirmed', note: `${p.name}: abandoned by its authors${typeof p.abandoned === 'string' ? `. They suggest ${plain(p.abandoned, 80)}` : ''}` });
   }
   const boot = await fromSpringBoot(lists, { services, signal, failed });
-  if (boot.open.length) {
-    const names = [...new Set(boot.open.map((p) => p.name))];
+  const names = [...new Set(boot.open.map((p) => p.name))]; // Without a version.
+  let open = null;
+  if (names.length) {
     const text = `${names.length} package${names.length === 1 ? ' has' : 's have'} no version in the lists, so ${names.length === 1 ? 'it was' : 'they were'} not looked up: ${names.slice(0, 4).map((n) => plain(n, 80)).join(', ')}${names.length > 4 ? ' and others' : ''}.`;
-    if (isOnly && !lists.packages.length && !boot.packages.length) cannot(text);
-    else note(text, { incomplete: names.length > lists.packages.length });
+    open = { text, isMost: names.length > lists.packages.length };
   }
   if (lists.unknown.length) note(`Copied libraries that do not say their version were not looked up: ${lists.unknown.slice(0, 4).map((n) => plain(n, 80)).join(', ')}${lists.unknown.length > 4 ? ` and ${lists.unknown.length - 4} more` : ''}.`);
   const packages = [...lists.packages, ...boot.packages];
@@ -179,19 +188,19 @@ async function lookUpOthers(project, { problems, report, note, cannot, isOnly, s
   const advice = new Map();
   await Promise.all([...new Set([...byPackage.keys()].map((p) => p.boot).filter(Boolean))].map(async (app) => advice.set(app, await springBootAdvice(app, { services, signal }))));
   for (const [p, list] of byPackage) problems.push({ ecosystem: p.ecosystem, package: { ...p, via: p.via ?? p.name, advice: advice.get(p.boot) }, list });
-  return answered;
+  return { all: packages.length + names.length, answered, open };
 }
 
 // The numbers of the known problems of each package. OSV answers in pages, and an empty page can still have more behind it.
 async function osvIds(packages, { note, signal, services, failed }) {
   const ids = packages.map(() => []);
-  let answered = false;
+  let answered = 0;
   let open = packages.map((p, i) => ({ i, query: { package: { name: p.name, ecosystem: p.ecosystem }, version: p.version } }));
   for (let page = 0; open.length && page < 20; page++) {
     const chunks = [];
     for (let i = 0; i < open.length; i += 500) chunks.push(open.slice(i, i + 500));
     const answers = await eachOf(chunks, 2, (chunk) => getJson(`${services.osv}/v1/querybatch`, { signal, seconds: 45, body: { queries: chunk.map((q) => q.query) } }), () => failed.add('The OSV database'));
-    answered ||= answers.some(Boolean);
+    if (!page) answered = answers.reduce((n, answer, c) => n + (answer ? chunks[c].length : 0), 0);
     open = answers.flatMap((answer, c) => chunks[c].flatMap((q, k) => {
       const result = answer?.results?.[k];
       for (const v of Array.isArray(result?.vulns) ? result.vulns : []) if (typeof v?.id === 'string') ids[q.i].push(v.id);

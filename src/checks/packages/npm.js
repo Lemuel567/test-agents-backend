@@ -48,7 +48,7 @@ export function npmRegistry({ services, signal, onFail = () => {} }) {
     return out;
   }
 
-  // packages: { name, version, exact, range }. Gives { problems, hasAnswer }, with one entry in problems for each package that has any.
+  // packages: { name, version, exact, range }. Gives { problems, answered }: one entry in problems for each package that has any, and how many packages got an answer.
   async function problemsOf(packages) {
     // Where only a range is known, look up the version that a fresh install would bring in.
     await eachOf(packages.filter((p) => !p.exact), 12, async (p) => {
@@ -70,7 +70,7 @@ export function npmRegistry({ services, signal, onFail = () => {} }) {
       });
     }
     await Promise.all([findGoals(problems), judgeHarmful(problems)]);
-    return { problems, hasAnswer: answers.size > 0 };
+    return { problems, answered: packages.filter((p) => answers.has(p.name)).length };
   }
 
   // Some packages were made to do harm. Others are fine, but strangers got something into one version.

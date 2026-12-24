@@ -61,13 +61,14 @@ export async function runChecks(list, subject, context, { onProgress = async () 
           if (!RULES[hit.rule]) throw new Error(`Unknown rule: ${hit.rule}`);
           found.push({ certainty: 'confirmed', ...hit, check: check.id });
         },
-        note: (text, { incomplete = false } = {}) => {
+        // where: the fields in which the gap matters, when it does not matter in all fields of the check.
+        note: (text, { incomplete = false, where = null } = {}) => {
           notes.push(text);
-          if (incomplete) Object.assign(run, { status: 'partial', why: text });
+          if (incomplete) Object.assign(run, { status: 'partial', why: text, where });
         },
         cannot: (text) => {
           notes.push(text);
-          Object.assign(run, { status: 'failed', why: text });
+          Object.assign(run, { status: 'failed', why: text, where: null });
         },
         progress: async (part) => onProgress(at(part), step, check.id),
       });

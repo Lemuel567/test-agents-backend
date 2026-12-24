@@ -128,7 +128,7 @@ export function buildReport({ name, project = null, site = null, hits, runs, not
   const fields = FIELDS.map((field) => {
     const about = runs.filter((r) => r.fields.includes(field.id));
     const did = about.filter((r) => r.status === 'checked' || r.status === 'partial');
-    const failed = about.filter((r) => r.status === 'failed' || r.status === 'partial');
+    const failed = about.filter((r) => (r.status === 'failed' || r.status === 'partial') && (r.where?.includes(field.id) ?? true));
     const whys = [...new Set(failed.map((r) => r.why).filter(Boolean))];
     const nothing = project ? 'Nothing in this app could be checked for this.' : 'Only the live site was given. Send the code too to have this checked.';
     return {

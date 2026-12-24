@@ -106,8 +106,8 @@ export default {
     reportEnded([...frameworks, ...programs], report, now);
     if (libraries.length) {
       if (!online) throw new Error('Online lookups are switched off.');
-      const { problems, hasAnswer } = await npmRegistry({ services, signal }).problemsOf(libraries);
-      if (!hasAnswer) throw new Error('The npm registry could not be reached, so the libraries on the live pages were not looked up.');
+      const { problems, answered } = await npmRegistry({ services, signal }).problemsOf(libraries);
+      if (!answered) throw new Error('The npm registry could not be reached, so the libraries on the live pages were not looked up.');
       reportProblems(problems, report);
     }
     if (!project) note('On a live site, only the versions that it shows can be looked up. Send the code too to have all packages checked.', { incomplete: true });
