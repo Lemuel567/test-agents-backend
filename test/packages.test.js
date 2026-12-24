@@ -4,7 +4,8 @@ import { after, before, test } from 'node:test';
 import lists from '../src/checks/packages/lists.js';
 import problems from '../src/checks/packages/problems.js';
 import { otherPackages } from '../src/checks/packages/others.js';
-import { npmPackages, pythonPackages } from '../src/checks/packages/read.js';
+import { pythonPackages } from '../src/checks/packages/python.js';
+import { npmPackages } from '../src/checks/packages/read.js';
 import { makeProject, rulesOf, runCheck } from './helpers.js';
 
 // A local stand-in for the npm registry, PyPI and the OSV database, so that no test needs the internet.
@@ -13,6 +14,9 @@ const NPM = {
   'fine-lib': { versions: { '2.0.0': { version: '2.0.0' } }, 'dist-tags': { latest: '2.0.0' } },
   'strict-lib': { versions: { '1.0.0': { version: '1.0.0', license: 'AGPL-3.0-only' } }, 'dist-tags': { latest: '1.0.0' } },
   '@fancyapps/fancybox': { versions: { '3.5.7': { version: '3.5.7', license: 'GPL-3.0' } }, 'dist-tags': { latest: '3.5.7' } },
+  'famous-lib': { versions: { '1.4.0': { version: '1.4.0' }, '1.5.0': { version: '1.5.0' } }, 'dist-tags': { latest: '1.5.0' } },
+  'mac-lib': { versions: { '1.2.9': { version: '1.2.9', os: ['darwin'] }, '2.3.3': { version: '2.3.3' } }, 'dist-tags': { latest: '2.3.3' } },
+  'famos-lib': { versions: { '1.0.0': { version: '1.0.0' } }, 'dist-tags': { latest: '0.0.2-security' } },
   'moved-lib': { versions: { '1.0.0': { version: '1.0.0' }, '1.4.0': { version: '1.4.0' }, '2.0.0': { version: '2.0.0' } }, 'dist-tags': { latest: '2.0.0' } },
 };
 const RECORDS = {
@@ -37,6 +41,11 @@ before(async () => {
       if (sent['left-lib']) answer['left-lib'] = [{ id: 1, url: 'https://github.com/advisories/GHSA-1111-2222-3333', title: 'Runs any text\u202e as code', severity: 'critical', vulnerable_versions: '<1.2.0', cvss: { score: 9.8, vectorString: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H' } }];
       if (sent['deep-lib']) answer['deep-lib'] = [{ id: 2, url: 'https://evil.example/x', title: 'Slow pattern', severity: 'high', vulnerable_versions: '>=1.0.0 <1.5.0', cvss: { score: 0, vectorString: null } }];
       if (sent['moved-lib']) answer['moved-lib'] = [{ id: 3, url: 'https://github.com/advisories/GHSA-4444-5555-6666', title: 'Old trouble', severity: 'high', vulnerable_versions: '<1.3.0', cvss: { score: 7.5, vectorString: null } }];
+      const harmful = (name, range) => sent[name] && (answer[name] = [{ id: name, url: 'https://github.com/advisories/GHSA-7777-8888-9999', title: `Malware in ${name}`, severity: 'critical', vulnerable_versions: range, cwe: ['CWE-506'], cvss: { score: 0, vectorString: null } }]);
+      harmful('famous-lib', '=1.4.0');
+      harmful('mac-lib', '>=1.0.0 <1.2.11');
+      harmful('famos-lib', '<=1.0.1');
+      harmful('gone-lib', '>=0');
       return send(answer);
     }
     if (req.url.startsWith('/npm/')) {
@@ -165,7 +174,7 @@ test('reads the Python lists', () => {
   const from = (files) => brief(pythonPackages(makeProject(files, { pkg: null })));
   assert.deepEqual(from({ 'requirements.txt': '# tools\n-r base.txt\nDjango==4.2.1  # web\nrequests[socks]>=2.0\nPillow==9.*\n' }), ['django@4.2.1', 'pillow@null', 'requests@null']);
   assert.deepEqual(from({ 'poetry.lock': '[[package]]\nname = "Flask"\nversion = "2.0.1"\ndescription = "x"\n\n[[package]]\nname = "click"\nversion = "8.0.0"\n' }), ['click@8.0.0', 'flask@2.0.1']);
-  assert.deepEqual(from({ 'Pipfile.lock': '{"default":{"flask":{"version":"==2.0.1"}},"develop":{"pytest":{"version":"==7.0.0"}}}' }), ['flask@2.0.1', 'pytest@7.0.0']);
+  assert.deepEqual(from({ 'Pipfile.lock': '{"default":{"flask":{"version":"==2.0.1"}},"develop":{"pytest":{"version":"==7.0.0"}}}' }), ['flask@2.0.1', 'pytest@7.0.0 dev']);
 });
 
 test('reads the lists of the other languages', () => {
@@ -196,4 +205,27 @@ test('licences that the lists do not name are looked up', async () => {
   });
   const strict = hits.filter((h) => h.rule === 'strict-licence').map((h) => `${h.file} ${h.severity} ${h.note}`).sort();
   assert.deepEqual(strict, ['index.html low @fancyapps/fancybox 3.5.7', 'package.json medium strict-lib 1.0.0', 'requirements.txt medium readpdf 1.0']);
+});
+
+test('a package that was made to do harm is told from one harmful version of a known package', async () => {
+  const lock = (own, all) => JSON.stringify({ name: 'app', lockfileVersion: 3, packages: { '': { dependencies: own }, ...Object.fromEntries(Object.entries(all).map(([name, more]) => [`node_modules/${name}`, more])) } }, null, 1);
+  const own = { 'famous-lib': '^1.0.0', 'famos-lib': '^1.0.0', 'gone-lib': '^1.0.0', 'fine-lib': '^2.0.0' };
+  const { hits } = await lookUp({
+    'package.json': JSON.stringify({ name: 'app', dependencies: own }),
+    'package-lock.json': lock(own, { 'famous-lib': { version: '1.4.0' }, 'famos-lib': { version: '1.0.0' }, 'gone-lib': { version: '1.0.0' }, 'fine-lib': { version: '2.0.0', dependencies: { 'mac-lib': '^1.0.0' } }, 'mac-lib': { version: '1.2.9', optional: true } }),
+  });
+  const about = Object.fromEntries(hits.filter((h) => h.rule === 'malicious-package').map((h) => [h.group.split(':')[1], h]));
+  assert.deepEqual(Object.keys(about).sort(), ['famos-lib', 'famous-lib', 'gone-lib', 'mac-lib']);
+  assert.equal(about['famos-lib'].title, 'The package "famos-lib" was made to do harm');
+  assert.equal(about['gone-lib'].title, 'The package "gone-lib" was made to do harm');
+  assert.equal(about['famous-lib'].title, 'famous-lib 1.4.0 is listed as harmful');
+  assert.equal(about['famous-lib'].severity, 'critical');
+  assert.match(about['famous-lib'].why, /list this version as harmful, but not the whole package\./);
+  assert.match(about['famous-lib'].fix, /^Move to famous-lib 1\.5\.0, the newest version: npm install famous-lib@1\.5\.0\. The linked report/);
+  // Servers never install this one.
+  assert.equal(about['mac-lib'].title, 'mac-lib 1.2.9 is listed as harmful');
+  assert.equal(about['mac-lib'].severity, 'high');
+  assert.match(about['mac-lib'].why, /Only Macs install this package/);
+  assert.match(about['mac-lib'].fix, /^Move to mac-lib 1\.2\.11 or later\. It comes in through fine-lib\. Run "npm audit fix"\. If that does not help, install the newest version of fine-lib: npm install fine-lib@latest\. The linked report/);
+  assert.match(about['mac-lib'].note, /which fine-lib brings in: Malware in mac-lib/);
 });

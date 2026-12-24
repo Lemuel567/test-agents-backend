@@ -3,7 +3,8 @@ import semver from 'semver';
 import { beginsAsLibrary, HAS_ADDRESS, librariesInAddresses, librariesInFile, libraryInName, npmName } from '../../engine/libraries.js';
 import { replaceParts, withoutComments } from '../text/reading.js';
 import { otherLists } from './others.js';
-import { json, npmPackages } from './read.js';
+import { json } from './basics.js';
+import { npmPackages } from './read.js';
 
 const TEMPLATES = /^(html|template|php|vue|svelte|astro)$/;
 const PROGRAMS = /^(javascript|typescript|csharp|java|kotlin|python|ruby|go)$/;

@@ -1,7 +1,8 @@
 // Packages whose licence asks for something in return: the source code of the app, or money.
-import { sideOf } from '../js/side.js';
 import { isPhoneApp } from '../phone/index.js';
-import { json, pythonPackages } from './read.js';
+import { json } from './basics.js';
+import { imported } from './imported.js';
+import { pythonPackages } from './python.js';
 import { otherLists } from './others.js';
 import { plain } from './words.js';
 
@@ -53,22 +54,6 @@ const isOpen = (project) => project.ask('own-licence', () => {
   return project.all.some((f) => /^(?:licen[cs]e|copying)(?:[.-][\w-]+)?$/i.test(f.name) && f.dir.split('/').length < 3 && /^\s*(?:#+ )?GNU (?:AFFERO )?GENERAL PUBLIC LICENSE/i.test(f.text));
 });
 
-const IMPORT = /(?:\bfrom\s*|\bimport\s*(?:\(\s*)?|\brequire\(\s*)['"]((?:@[\w.-]+\/)?[\w.-]+)(?:\/[^'"\n]*)?['"]/g;
-// The npm packages that the code uses, and those among them that are sent to visitors.
-const imported = (project) => project.ask('imported-packages', () => {
-  const all = new Set();
-  const inPages = new Set();
-  for (const f of project.files) {
-    if (!/^(?:javascript|typescript|vue|svelte|astro|html)$/.test(f.lang) || f.isTest) continue;
-    const names = [...f.text.matchAll(IMPORT)].map((m) => m[1]);
-    const isInPage = names.length > 0 && sideOf(f, project) === 'browser';
-    for (const name of names) {
-      all.add(name);
-      if (isInPage) inPages.add(name);
-    }
-  }
-  return { all, inPages };
-});
 const hasWindow = (project) => project.ask('python-window', () => project.files.some((f) => f.lang === 'python' && !f.isTest && /^[ \t]*(?:from|import)[ \t]+(?:PyQt\d|PySide\d|[Tt]kinter|customtkinter|wx|kivy)\b/m.test(f.text)));
 
 // The GPL only matters for code that leaves the server: in a page, on a phone, or in a program for a computer.

@@ -66,11 +66,28 @@ export function npmRegistry({ services, signal, onFail = () => {} }) {
       if (!hits.length) continue;
       problems.push({
         ecosystem: 'npm', package: p,
-        list: hits.map((a) => ({ id: /GHSA-[\w-]+/.exec(a.url ?? '')?.[0] ?? String(a.id), title: plain(a.title), severity: WORDS[a.severity] ?? 'high', isRated: true, isHarmful: isHarmful(a.title, a.cwe), score: a.cvss?.score || null, vector: a.cvss?.vectorString || null, url: link(a.url), fix: fixedIn(a.vulnerable_versions, p.version) })),
+        list: hits.map((a) => ({ id: /GHSA-[\w-]+/.exec(a.url ?? '')?.[0] ?? String(a.id), title: plain(a.title), severity: WORDS[a.severity] ?? 'high', isRated: true, isHarmful: isHarmful(a.title, a.cwe), score: a.cvss?.score || null, vector: a.cvss?.vectorString || null, url: link(a.url), fix: fixedIn(a.vulnerable_versions, p.version), range: a.vulnerable_versions })),
       });
     }
-    await findGoals(problems);
+    await Promise.all([findGoals(problems), judgeHarmful(problems)]);
     return { problems, hasAnswer: answers.size > 0 };
+  }
+
+  // Some packages were made to do harm. Others are fine, but strangers got something into one version.
+  async function judgeHarmful(problems) {
+    await eachOf(problems.filter((p) => p.list.some((x) => x.isHarmful)), 8, async (p) => {
+      const { name, version } = p.package;
+      const [tags, details] = await Promise.all([tagsOf(name), detailsOf(name, version)]);
+      const harmful = p.list.filter((x) => x.isHarmful);
+      const latest = tags?.latest;
+      // Where npm removed a whole package, an empty version such as 0.0.1-security takes its place.
+      const isFine = semver.valid(latest) && !/-security/.test(latest) && !harmful.some((x) => isIn(latest, x.range));
+      for (const x of harmful) {
+        if (!isFine) x.isWhole = true;
+        else x.fix ??= { version: latest, isNewest: true };
+      }
+      p.systems = Array.isArray(details?.os) ? details.os : [];
+    }, onFail);
   }
 
   // The version that closes the problems can have others. Then the newest one is better, if that has none.

@@ -45,7 +45,7 @@ test('nothing to give when only the tools are strict, or when the app is open it
   const needs = { mupdf: '^1.28.6' };
   const code = { 'server.js': "import * as mupdf from 'mupdf';\n" };
   assert.equal((await strict(app(agpl, needs, code))).length, 1);
-  assert.deepEqual(await said({ files: { 'package-lock.json': lock({ 'node_modules/mupdf': { ...agpl['node_modules/mupdf'], dev: true } }), ...code }, pkg: { devDependencies: needs } }), []);
+  assert.deepEqual(await said({ files: { 'package-lock.json': lock({ 'node_modules/mupdf': { ...agpl['node_modules/mupdf'], dev: true } }), 'scripts/print.js': code['server.js'] }, pkg: { devDependencies: needs } }), []);
   assert.deepEqual(await said(app(agpl, needs, code, { license: 'AGPL-3.0' })), []);
   assert.deepEqual(await said(app(agpl, needs, { ...code, LICENSE: '                    GNU AFFERO GENERAL PUBLIC LICENSE\n                       Version 3, 19 November 2007\n' })), []);
   assert.equal((await strict(app(agpl, needs, { ...code, LICENSE: 'MIT License\n\nCopyright (c) 2026\n' }))).length, 1);

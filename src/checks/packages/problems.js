@@ -6,7 +6,9 @@ import { licenceHit, pythonLicence } from './licences.js';
 import { npmRegistry } from './npm.js';
 import { otherLists } from './others.js';
 import { pageLibraries } from './page-libraries.js';
-import { npmPackages, npmProjects, pythonPackages } from './read.js';
+import { npmProjects } from './locks.js';
+import { pythonPackages } from './python.js';
+import { npmPackages } from './read.js';
 import { eachOf, getJson, remember, SERVICES } from './services.js';
 import { fromSpringBoot, springBootAdvice } from './spring.js';
 import { firstSentence, isHarmful, plain, WORDS } from './words.js';
@@ -118,7 +120,7 @@ async function lookUpPython(project, { problems, report, note, signal, services,
       const record = await osvRecord(services, 'PyPI', id, signal);
       const about = readOsv(record, p.name);
       const fixes = g.items.flatMap((v) => v.fixed_in ?? []).filter(Boolean);
-      return { id, title: about.title || plain(g.items.map((v) => v.summary).find(Boolean) ?? firstSentence(g.items[0].details)), severity: about.severity, isRated: about.isRated, isHarmful: about.isHarmful, score: about.score, vector: about.vector, url: about.url, fix: fixes[0] ? { version: fixes[0] } : about.fix };
+      return { id, title: about.title || plain(g.items.map((v) => v.summary).find(Boolean) ?? firstSentence(g.items[0].details)), severity: about.severity, isRated: about.isRated, isHarmful: about.isHarmful, isWhole: about.isWhole, score: about.score, vector: about.vector, url: about.url, fix: fixes[0] ? { version: fixes[0] } : about.fix };
     }));
     if (list.length) problems.push({ ecosystem: 'PyPI', package: { ...p, via: p.name }, list });
   }, () => failed.add('PyPI'));
@@ -222,11 +224,13 @@ function readOsv(record, name) {
   const vector = record.severity?.find((s) => s.type === 'CVSS_V3')?.score ?? null;
   const score = vector ? cvssScore(vector) : null;
   const word = WORDS[String(record.database_specific?.severity ?? '').toLowerCase()];
-  const fixes = (record.affected ?? []).filter((a) => a.package?.name?.toLowerCase() === name.toLowerCase()).flatMap((a) => a.ranges ?? []).filter((r) => r.type !== 'GIT').flatMap((r) => r.events ?? []).map((e) => e.fixed).filter(Boolean);
+  const ranges = (record.affected ?? []).filter((a) => a.package?.name?.toLowerCase() === name.toLowerCase()).flatMap((a) => a.ranges ?? []).filter((r) => r.type !== 'GIT').map((r) => r.events ?? []);
+  const fixes = ranges.flat().map((e) => e.fixed).filter(Boolean);
   // Rust also lists packages that nobody looks after ("unmaintained") or that can break the safety of the language ("unsound").
   const kind = (record.affected ?? []).map((a) => a.database_specific?.informational).find(Boolean) ?? null;
   return {
     title: plain(record.summary || firstSentence(record.details)), kind, isRated: Boolean(word ?? score), isHarmful: record.id.startsWith('MAL-') || isHarmful(record.summary, record.database_specific?.cwe_ids),
+    isWhole: ranges.some((events) => events.some((e) => e.introduced === '0') && !events.some((e) => e.fixed || e.last_affected)),
     severity: word ?? (score ? severityForScore(score) : kind === 'unsound' ? 'low' : 'medium'), score, vector,
     url: record.id.startsWith('GHSA-') ? `https://github.com/advisories/${record.id}` : `https://osv.dev/vulnerability/${encodeURIComponent(record.id)}`,
     fix: fixes.length ? { version: plain(fixes.at(-1), 40) } : null,

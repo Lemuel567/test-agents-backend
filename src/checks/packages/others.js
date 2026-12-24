@@ -1,5 +1,5 @@
 // Which packages an app in PHP, Ruby, Go, Rust, Java, Kotlin, C#, Dart or Swift uses, with the names that the OSV database has for them.
-import { json, lineFinder, reach } from './read.js';
+import { json, keepBest, lineFinder, reach } from './basics.js';
 import { gradleLists, gradleLock, mavenList, springBootOf } from './java.js';
 import { replaceParts } from '../text/reading.js';
 
@@ -169,15 +169,7 @@ export const otherPackages = (project) => otherLists(project).packages;
 function collect(project) {
   const found = new Map();
   const open = new Map();
-  const add = (p) => {
-    const key = `${p.ecosystem}:${p.name}@${p.version}`;
-    const same = found.get(key);
-    if (!same) found.set(key, p);
-    else {
-      same.dev &&= p.dev;
-      if (p.direct && !same.direct) Object.assign(same, { direct: true, via: p.via, file: p.file, line: p.line });
-    }
-  };
+  const add = (p) => keepBest(found, `${p.ecosystem}:${p.name}@${p.version}`, p);
   for (const f of project.all) {
     if (f.isTest || f.isExample) continue;
     for (const [ecosystem, name, read] of LISTS) {

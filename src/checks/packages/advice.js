@@ -24,7 +24,8 @@ export function fixFor(list) {
     const [x, y] = [semver.coerce(a, { includePrerelease: true }), semver.coerce(b, { includePrerelease: true })];
     return x && y ? semver.rcompare(x, y) : 0;
   });
-  return { version, after: fixes.find((f) => f.version === version && f.after)?.after, partial: fixes.length < list.length };
+  const has = (part) => fixes.find((f) => f.version === version && f[part])?.[part];
+  return { version, after: has('after'), isNewest: has('isNewest'), partial: fixes.length < list.length };
 }
 
 // own: the entries of the package itself. One can name the version to go to, when the fixed one has other known problems.
@@ -52,6 +53,19 @@ export function stepsFor({ ecosystem, name, own, inside, isAlone, advice }) {
     steps.push(`Update the package that needs ${name}, or ${name} itself${insideFix ? ` to ${versionOf(insideFix)}` : ''}.`);
   } else if (inside.length) steps.push((isOrdinary(name) && UPDATE_ALL[ecosystem]?.(name)) || 'Update the packages listed below.');
   return [...steps, test];
+}
+
+// Away from a harmful version. A version to go to is only known when the package itself is fine.
+export function stepsFromHarm({ ecosystem, name, list }) {
+  const fix = fixFor(list.flatMap((p) => p.list));
+  const isOwn = list.some((p) => p.package.direct && !p.package.use);
+  const command = isOwn && fix && !fix.after && isOrdinary(name) && INSTALL[ecosystem]?.(name, fix.version);
+  const steps = [fix ? `Move to ${inWords(name, fix)}${command ? `: ${command}` : ''}.` : 'Check the name letter by letter, because harmful packages often copy the name of a known one. If it is the wrong package, remove it now. If it is the right one, move to a version that is not listed.'];
+  const through = [...new Set(list.filter((p) => !p.package.direct).map((p) => p.package.via))].filter((via) => via !== name);
+  if (through.length > 1) steps.push(`It comes in through ${through.slice(0, 5).join(', ').replace(/, (?!.*, )/, ' and ')}${through.length > 5 ? ' and others' : ''}. Update those${ecosystem === 'npm' ? ': start with "npm audit fix"' : ''}.`);
+  else if (through.length && ecosystem === 'npm') steps.push(`It comes in through ${through[0]}. Run "npm audit fix".${isOrdinary(through[0]) ? ` If that does not help, install the newest version of ${through[0]}: npm install ${through[0]}@latest.` : ''}`);
+  else if (through.length) steps.push(`It comes in through ${through[0]}. ${(isOrdinary(through[0]) && UPDATE_ALL[ecosystem]?.(through[0])) || 'Update that package.'}`);
+  return [...steps, 'The linked report says what this version does. Change every password and key that was on a computer where it was installed.'];
 }
 
 // A library that pages load by themselves is changed in the page, and not with a command.

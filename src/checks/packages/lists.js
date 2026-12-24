@@ -1,6 +1,8 @@
 // The package lists themselves: lock files, versions that are too loose, and licences.
 import { reportListedLicences } from './licences.js';
-import { npmPackages, npmProjects, pythonPackages } from './read.js';
+import { npmProjects } from './locks.js';
+import { pythonPackages } from './python.js';
+import { npmPackages } from './read.js';
 
 const LOCKS = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb'];
 

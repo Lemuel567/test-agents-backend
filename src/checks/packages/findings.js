@@ -1,6 +1,6 @@
 // Turns the known problems of packages into findings, one for each package on the person's own list.
 import semver from 'semver';
-import { stepsFor, stepsForPages } from './advice.js';
+import { stepsFor, stepsForPages, stepsFromHarm } from './advice.js';
 import { ORDER } from './words.js';
 
 const worse = (a, b) => (ORDER.indexOf(a) >= ORDER.indexOf(b) ? a : b);
@@ -18,15 +18,43 @@ const linksOf = (list) => [...new Map(sorted(list).filter((x) => x.url).map((x) 
 
 export function reportProblems(problems, report) {
   const groups = new Map();
+  const harmful = new Map();
+  const keyOf = (p) => (p.package.boot ? `Spring Boot ${p.package.boot.version}` : p.package.use ? `page:${p.package.name}` : `${p.ecosystem}:${p.package.via}`);
+  const needed = new Set(problems.filter((p) => !p.package.dev).map(keyOf));
   for (const p of problems) {
-    const harmful = p.list.filter((x) => x.isHarmful);
-    const { name, version, via, exact } = p.package;
-    if (harmful.length) report({ rule: 'malicious-package', group: `${p.ecosystem}:${name}`, ...placeOf(p.package), certainty: exact ? 'confirmed' : 'likely', title: `The package "${name}" was made to do harm`, note: `${name} ${version}${via === name ? '' : `, which ${via} brings in`}: ${summary(harmful)}`, links: linksOf(harmful) });
-    if (harmful.length) continue;
-    const key = p.package.boot ? `Spring Boot ${p.package.boot.version}` : p.package.use ? `page:${name}` : `${p.ecosystem}:${via}`;
-    (groups.get(key) ?? groups.set(key, []).get(key)).push(p);
+    const worst = p.list.filter((x) => x.isHarmful);
+    // A package that the app needs can bring in tools as well. Their problems weigh less, so they get a finding of their own.
+    const key = worst.length ? `${p.ecosystem}:${p.package.name}` : `${keyOf(p)}${p.package.dev && needed.has(keyOf(p)) ? ' (tools)' : ''}`;
+    const into = worst.length ? harmful : groups;
+    (into.get(key) ?? into.set(key, []).get(key)).push(worst.length ? { ...p, list: worst } : p);
   }
+  for (const [key, list] of harmful) reportHarmful(key, list, report);
   for (const [key, list] of groups) reportGroup(key, list, report);
+}
+
+// Computers that apps are made on. Servers nearly always run on Linux.
+const DESKTOPS = { darwin: 'Macs', win32: 'Windows computers' };
+
+function reportHarmful(group, list, report) {
+  const [{ ecosystem, package: first, systems = [] }] = list;
+  const { name } = first;
+  const all = list.flatMap((p) => p.list);
+  let about = { title: `The package "${name}" was made to do harm` };
+  if (!all.some((x) => x.isWhole)) {
+    const versions = [...new Set(list.map((p) => p.package.version))];
+    const one = versions.length === 1;
+    const only = systems.length > 0 && systems.every((s) => Object.hasOwn(DESKTOPS, s)) && [...new Set(systems)].map((s) => DESKTOPS[s]).join(' and ');
+    about = {
+      title: `${versions.length > 3 ? `${versions.length} versions of ${name}` : `${name} ${versions.join(', ').replace(/, (?!.*, )/, ' and ')}`} ${one ? 'is' : 'are'} listed as harmful`,
+      why: `The public databases list ${one ? 'this version' : 'these versions'} as harmful${all.every((x) => x.fix) ? ', but not the whole package' : ''}. Such versions can steal passwords, keys or money from the computers they are installed on.${only ? ` Only ${only} install this package, so the risk is for the people who work on the app, and not for a Linux server.` : ''}`,
+      fix: stepsFromHarm({ ecosystem, name, list }).join(' '),
+      severity: only ? 'high' : 'critical',
+    };
+  }
+  for (const p of list) {
+    const { version, via, exact } = p.package;
+    report({ rule: 'malicious-package', group, ...about, ...placeOf(p.package), certainty: exact ? 'confirmed' : 'likely', note: `${name} ${version}${via === name ? '' : `, which ${via} brings in`}: ${summary(p.list)}`, links: linksOf(all) });
+  }
 }
 
 // One finding for each package on the person's own list, with everything it brings in.
@@ -58,9 +86,9 @@ function reportGroup(key, list, report) {
     : `${name} brings in ${insideNames.length === 1 ? `${insideNames[0]}, which has ${known}` : `${insideNames.length} packages with ${known}`}`;
   const rating = worst.isRated === false ? `${count === 1 ? 'This is' : 'These are'} public, so attackers can know about ${count === 1 ? 'it' : 'them'}. The database does not say how bad ${count === 1 ? 'it is' : 'they are'}.`
     : `The worst of these is rated ${worst.severity}${worst.score ? ` (${worst.score} out of 10)` : ''} in the public database, so attackers know about it.`;
-  const why = `${rating} SENTINEL cannot tell whether your app uses the affected part, so it is rated ${dev ? 'low here, because the package is only used while developing' : `${severity} here`}.`;
+  const why = `${rating} SENTINEL cannot tell whether your app uses the affected part, so it is rated ${dev ? 'low here, because the running app does not use the package' : `${severity} here`}.`;
   const shared = {
-    rule: 'vulnerable-package', group: key, title: dev ? `${title}, in tools used only while developing` : title, severity, why,
+    rule: 'vulnerable-package', group: key, title: dev ? `${title}, in tools for making or installing the app` : title, severity, why,
     cvss: dev ? null : worst.vector, score: dev ? null : worst.score, fix: (first.use ? stepsForPages(name, own) : stepsFor({ ecosystem, name, own, inside, isAlone, advice: first.advice })).join(' '), links: linksOf(all),
   };
   if (first.boot) { // The packages of one app come from one line, so they are named together.

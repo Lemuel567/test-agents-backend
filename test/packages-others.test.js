@@ -15,7 +15,9 @@ const RECORDS = {
   'RUSTSEC-2024-1': { summary: 'Unsoundness in loose', affected: inPackage('loose', { database_specific: { informational: 'unsound' } }) },
   'RUSTSEC-2024-2': { summary: 'old-one is unmaintained', affected: inPackage('old-one', { database_specific: { informational: 'unmaintained' } }) },
   'RUSTSEC-2024-3': { summary: 'A word about talk', affected: inPackage('talk', { database_specific: { informational: 'notice' } }) },
-  'MAL-2024-1': { summary: 'Malicious code in rails-helper-x (RubyGems)', affected: inPackage('rails-helper-x') },
+  'MAL-2024-1': { summary: 'Malicious code in rails-helper-x (RubyGems)', affected: [{ package: { name: 'rails-helper-x' }, versions: ['1.0.0'] }] },
+  'MAL-2024-2': { summary: 'Malicious code in fake-gem (RubyGems)', affected: [{ package: { name: 'fake-gem' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }] }] }] },
+  'MAL-2024-3': { summary: 'Malicious code in known-gem (RubyGems)', affected: [{ package: { name: 'known-gem' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '1.0.0' }, { fixed: '1.0.2' }] }] }] },
 };
 // From the name of a package to the pages of its answer
 const ANSWERS = {
@@ -24,7 +26,7 @@ const ANSWERS = {
   'example.com/unrated': [['GO-2024-1']],
   'example.com/twice': [['GO-2024-7', 'GHSA-main-main-main']],
   loose: [['RUSTSEC-2024-1']], 'old-one': [['RUSTSEC-2024-2']], talk: [['RUSTSEC-2024-3']],
-  'rails-helper-x': [['MAL-2024-1']],
+  'rails-helper-x': [['MAL-2024-1']], 'fake-gem': [['MAL-2024-2']], 'known-gem': [['MAL-2024-3']],
 };
 for (const name of ['deep-gem', 'test-gem', 'weak-crate', 'org.example:weak', 'org.springframework:spring-web', 'org.yaml:snakeyaml', 'com.h2database:h2', 'org.springframework.boot:spring-boot-starter-web']) ANSWERS[name] = [['GHSA-high-high-high']];
 
@@ -122,7 +124,7 @@ test('Rust: unsound packages rate low, and packages that nobody looks after are 
     ['vulnerable-package', 'low', 'loose 1.0.0: Unsoundness in loose'],
     ['vulnerable-package', 'low', 'weak-crate 1.0.0: Anyone can read the files'],
   ]);
-  assert.match(hits[2].title, /^tool brings in weak-crate, which has 1 known security problem, in tools used only while developing$/);
+  assert.match(hits[2].title, /^tool brings in weak-crate, which has 1 known security problem, in tools for making or installing the app$/);
 });
 
 const GEMS = `GEM
@@ -151,15 +153,28 @@ test('Ruby: findings are grouped under the listed gem, and a harmful gem is crit
   const { hits } = await lookUp(files);
   assert.deepEqual(rulesOf(hits), ['malicious-package', 'vulnerable-package']);
   const [harmful] = hits.filter((h) => h.rule === 'malicious-package');
-  assert.equal(harmful.title, 'The package "rails-helper-x" was made to do harm');
+  // The databases often list versions only. That does not say whether the package itself is a fake.
+  assert.equal(harmful.title, 'rails-helper-x 1.0.0 is listed as harmful');
+  assert.equal(harmful.severity, 'critical');
+  assert.match(harmful.why, /list this version as harmful\. Such/);
+  assert.match(harmful.fix, /^Check the name letter by letter/);
   assert.equal(harmful.certainty, 'confirmed');
   assert.equal(harmful.file, 'Gemfile.lock');
   const others = hits.filter((h) => h.rule === 'vulnerable-package');
   assert.deepEqual(others.map((h) => [h.title, h.severity]), [
     ['helper brings in deep-gem, which has 1 known security problem', 'medium'],
-    ['test-gem 1.0.0 has 1 known security problem, in tools used only while developing', 'low'],
+    ['test-gem 1.0.0 has 1 known security problem, in tools for making or installing the app', 'low'],
   ]);
   assert.match(others[0].fix, /bundle update helper/);
+});
+
+test('Ruby: a gem that was made to do harm is told from harmful versions of a known one', async () => {
+  const { hits } = await lookUp({ Gemfile: "gem 'fake-gem'\ngem 'helper'\n", 'Gemfile.lock': 'GEM\n  specs:\n    fake-gem (1.0.0)\n    helper (2.0.0)\n      known-gem (~> 1.0)\n    known-gem (1.0.1)\n\nDEPENDENCIES\n  fake-gem\n  helper\n' });
+  const [fake, known] = ['fake-gem', 'known-gem'].map((name) => hits.find((h) => h.group === `RubyGems:${name}`));
+  assert.deepEqual([fake.title, fake.fix], ['The package "fake-gem" was made to do harm', undefined]);
+  assert.equal(known.title, 'known-gem 1.0.1 is listed as harmful');
+  assert.match(known.why, /but not the whole package\./);
+  assert.match(known.fix, /^Move to known-gem 1\.0\.2 or later\. It comes in through helper\. Update the packages it brings in: bundle update helper\. The linked report/);
 });
 
 test('PHP: says which package brings a problem in, and names abandoned ones', async () => {

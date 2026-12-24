@@ -4,7 +4,9 @@ import { fillIn, imagesIn, isCompose, isWorkflow } from '../project/containers.j
 import { inImage, NODE_NAMES } from './images.js';
 import { otherLists } from './others.js';
 import { pageLibraries } from './page-libraries.js';
-import { json, npmPackages, pythonPackages } from './read.js';
+import { json } from './basics.js';
+import { pythonPackages } from './python.js';
+import { npmPackages } from './read.js';
 
 const LANGUAGES = { node: 'Node.js', nodejs: 'Node.js', python: 'Python', ruby: 'Ruby', php: 'PHP', java: 'Java', go: 'Go', golang: 'Go', dotnet: '.NET', dotnetcore: '.NET', 'dotnet-core': '.NET' };
 const VERSION_FILES = { '.nvmrc': 'Node.js', '.node-version': 'Node.js', '.python-version': 'Python', '.ruby-version': 'Ruby', '.php-version': 'PHP', '.java-version': 'Java', '.go-version': 'Go' };
