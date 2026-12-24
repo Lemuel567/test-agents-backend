@@ -73,7 +73,7 @@ test('an ID that comes from the form needs an owner check too', async () => {
     'auth.js': auth, 'user.js': "module.exports = require('mongoose').model('User');\n",
   });
   const save = "user.name = req.body.name;\nawait user.save();\nres.render('edit', { id: req.user.id });";
-  assert.deepEqual((await check(app(`const user = await User.findOne({ where: { id: req.body.id } });\n${save}`), { pkg })).hits, ['no-owner-check POST /profile/edit. The ID comes from the form likely']);
+  assert.deepEqual((await check(app(`const user = await User.findOne({ where: { id: req.body.id } });\n${save}`), { pkg })).hits, ['no-owner-check POST /profile/edit. The visitor sends the ID likely']);
   assert.deepEqual((await check(app(`const user = await User.findOne({ where: { id: req.user.id } });\n${save}`), { pkg })).hits, []);
   assert.deepEqual((await check(app(`const user = await User.findOne({ where: { id: req.body.id } });\nif (user.id !== req.user.id) return res.sendStatus(403);\n${save}`), { pkg })).hits, []);
 });

@@ -141,7 +141,7 @@ function readScript(file, add, extra) {
     if (end < 0) continue;
     const columns = new Map();
     for (const c of text.slice(open + 1, end).matchAll(/((?:@\w+\((?:[^()]|\([^()]*\))*\)\s*){1,20})(?:(?:public|private|readonly)\s+)*(\w+)[?!]?\s*:\s*(\w+)/g)) {
-      const isUnique = /unique\s*:\s*true|@PrimaryGeneratedColumn|@PrimaryColumn|@Index\([^)]*unique/.test(c[1]);
+      const isUnique = /unique\s*:\s*true|@PrimaryGeneratedColumn|@PrimaryColumn|@Index\([^)]{0,300}unique/.test(c[1]);
       columns.set(key(c[2]), { name: c[2], type: /["'](float\d?|double(?: precision)?|real)["']/i.exec(c[1])?.[1] ?? '', unique: isUnique, index: isUnique || /@Index\(/.test(c[1]), line: file.lineAt(open + 1 + c.index) });
     }
     if (columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: false });
@@ -153,7 +153,7 @@ function readScript(file, add, extra) {
 function readPython(file, add, extra) {
   if (!/models\.|Column\(|mapped_column\(|SQLModel/.test(file.text)) return;
   const text = withoutComments(file.text, 'python');
-  const parts = [...text.matchAll(/^class\s+(\w+)\s*\(([^)]*)\)\s*:/gm)];
+  const parts = [...text.matchAll(/^class\s+(\w+)\s*\(([^()]*)\)\s*:/gm)];
   parts.forEach((m, i) => {
     if (!/Model|Base\b|DeclarativeBase|SQLModel/.test(m[2]) || /AbstractUser|AbstractBaseUser|ModelForm|ModelSerializer|ModelAdmin|BaseModel/.test(m[2])) return;
     const from = m.index + m[0].length;
@@ -244,7 +244,7 @@ function readJava(file, add, extra) {
 function readDotnet(file, add, extra, project) {
   if (!/\bDbSet</.test(project.codeText)) return;
   const text = withoutComments(file.text, 'csharp');
-  for (const m of text.matchAll(/((?:\[[^\]\n]{0,300}\]\s*){0,20})(?:public\s+)?(?:(?:sealed|partial)\s+)*class\s+(\w+)\b[^{;]{0,500}\{/g)) {
+  for (const m of text.matchAll(/((?:\[[^\]\n]{0,300}\]\s*){0,20})(?:public\s+)?(?:(?:sealed|partial)\s+){0,3}class\s+(\w+)\b[^{;]{0,500}\{/g)) {
     if (!new RegExp(`\\bDbSet<\\s*${m[2]}\\s*>`).test(project.codeText)) continue;
     const columns = fieldsOf(text, m.index + m[0].length - 1, /((?:\[[^\]\n]{0,300}\]\s*){0,20})public\s+(?:virtual\s+|required\s+)*[\w<>?.[\]]+\s+(\w+)\s*\{\s*get/g, file, (c) => ({ name: c[2], unique: /\[Key\b/.test(c[1]) }));
     if (columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: true });

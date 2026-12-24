@@ -104,6 +104,7 @@ export function isTestPath(fullPath) {
     || /(^|\/)[a-z]+test\/[^/]+\.go$/.test(path) // Go keeps helpers for tests in folders such as "httptest"
     || /(^|\/)(test_[^/]+|tests?|conftest)\.py$/i.test(path)
     || /[._-](test|spec|cy|e2e|stories|mock)\.[a-z]+$/i.test(path)
+    || /(^|\/)mock[-_.]?([sS]erver|[aA]pi|[bB]ackend)\.[a-z]+$/.test(path) // MockServer.ts can be a part of the app that people use.
     || /(Test|Tests|Spec|IT)\.(java|kt|cs|php|scala|swift)$/.test(path)
     || /(^|\/)src\/(\w+Test|test\w+)\//.test(path);
 }

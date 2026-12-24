@@ -5,6 +5,7 @@ import { LOGIN_CHECK } from './gates.js';
 
 const VERB = /^(?:GET|POST|PUT|PATCH|DELETE)$/;
 const STARTS = /^(?:create(?:Secure)?Server|serve|http|onRequest|addEventListener)$/;
+const AZURE = { __proto__: null, get: 'GET', post: 'POST', put: 'PUT', patch: 'PATCH', deleteRequest: 'DELETE', http: null };
 const METHOD_WORD = /\bmethod\b|httpMethod|routeKey/i;
 const QUIET = /^(?:OPTIONS|HEAD)$/; // They change nothing.
 const METHOD_NAME = /^(?:method|httpMethod|verb)$/i;
@@ -230,6 +231,7 @@ export function createReader({ src, taint, about, targetOf, helpersOf, project, 
   // The addresses of a server that starts with this call
   function fromCall(node) {
     const name = calleeName(node) ?? '';
+    if (name in AZURE && importOf(receiverOf(node))?.module === '@azure/functions') return inAzure(node.arguments.map(unwrap), AZURE[name]);
     if (!STARTS.test(name)) return [];
     const from = importOf(node.callee)?.module ?? '';
     const path = pathOf(node.callee)?.join('.') ?? '';
@@ -246,6 +248,14 @@ export function createReader({ src, taint, about, targetOf, helpersOf, project, 
     // The older way of Cloudflare. In a web page, the same words are about working without the internet.
     if (staticString(args[0]) !== 'fetch' || ![...project.paths].some((p) => /(^|\/)wrangler\.(?:toml|jsonc?)$/.test(p)) || /skipWaiting|clients\.claim/.test(src.text)) return [];
     return answering(args[1]);
+  }
+  // app.http('removeOrder', { methods: ['DELETE'], authLevel: 'anonymous', route: 'orders/{id}', handler: async (request) => … })
+  function inAzure([name, options], verb) {
+    const given = (key) => (options?.type === 'ObjectExpression' ? getProp(options, key)?.value : null);
+    const methods = verb ? [verb] : (unwrap(given('methods'))?.elements ?? []).map(staticString).filter(Boolean).map((m) => m.toUpperCase());
+    const guards = /^(?:function|admin)$/.test(staticString(given('authLevel')) ?? '') ? ['key check'] : [];
+    const found = answering(given('handler') ?? options, `/api/${staticString(given('route')) ?? staticString(name) ?? ''}`);
+    return (methods.length ? methods : ['ALL']).flatMap((method) => found.map((a) => ({ ...a, method: a.method === 'ALL' ? method : a.method, guards: [...guards, ...a.guards] })));
   }
   const givenTo = (node) => {
     const p = node.parent;

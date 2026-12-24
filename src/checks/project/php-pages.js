@@ -1,5 +1,7 @@
 // Plain PHP without a framework: every file is a page with an address of its own, and nothing stands in front of it.
 // So each page has to ask for the login itself, or include a file that does.
+import { dialectOf } from '../code/php-lists.js';
+import { pagesInLists } from '../code/routes-php.js';
 import { createPhpApp } from '../text/php-input.js';
 import { hasRoles, isForAll, isServing, isSignUp } from './php-changes.js';
 import { createReader, INPUT } from './php-flow.js';
@@ -35,11 +37,18 @@ function findPages(project) {
   const signUp = infos.some((i) => !/admin/i.test(i.file.path) && i.list.some((s) => isSignUp(s.code)));
   const withRoles = hasRoles(project);
   const folders = protectedFolders(project);
-  return pagesOf(project, infos, app).map((page) => routeOf(page, reader, { signUp, withRoles, folders })).filter(Boolean);
+  const listed = pagesInLists(project);
+  return pagesOf(project, infos, app, listed).flatMap((page) => {
+    const route = routeOf(page, reader, { signUp, withRoles, folders });
+    const places = listed.get(page.info.file.path);
+    if (!route || !places) return route ? [route] : [];
+    // $router->delete('/note', 'notes/destroy.php')->only('auth')
+    return places.map((p) => ({ ...route, method: p.method, path: p.path, ...(p.guards.length && { guards: [...p.guards, ...route.guards], places: [], handler: { ...route.handler, auth: true } }) }));
+  });
 }
 
 // Which files are pages, and at which address: { info, path, isSure }
-function pagesOf(project, infos, app) {
+function pagesOf(project, infos, app, listed) {
   const parts = new Set(); // Files that another one includes
   const maybe = []; // include "pages/$page.php" can load any file of that folder, include $dir . '/menu.php' any menu.php.
   for (const info of infos) {
@@ -55,7 +64,11 @@ function pagesOf(project, infos, app) {
   const out = [];
   for (const info of infos) {
     const { path, name } = info.file;
-    if ((PUBLIC_FOLDER.test(root) && !path.startsWith(root)) || !/\.php$/i.test(path) || NOT_A_PAGE.test(info.whole.slice(0, 1500))) continue;
+    if (listed.has(path)) {
+      out.push({ info, path: `/${path}`, isSure: true });
+      continue;
+    }
+    if ((PUBLIC_FOLDER.test(root) && !path.startsWith(root)) || !/\.php$/i.test(path) || NOT_A_PAGE.test(info.whole.slice(0, 1500)) || dialectOf(info.file, project)) continue;
     const isLinked = linked.has(name.toLowerCase());
     const address = path.startsWith(root) ? path.slice(root.length) : path;
     if (!isLinked && (parts.has(info) || PARTS_FOLDER.test(address))) continue;

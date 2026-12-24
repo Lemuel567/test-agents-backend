@@ -175,14 +175,30 @@ export function railsRoutes(app, project, add) {
   }
 }
 
+// Grape and Sinatra write one part of the address around another: resource :orders do … route_param :id do … delete do … end
+function around(app, info, s) {
+  const out = [];
+  for (let b = s.inside; b; b = b.owner.inside) {
+    const v = valuesOf(b.owner, info).find((x) => x.op === undefined && x.kind === 'name');
+    if (/^(?:resources?|namespace|group|segment)$/.test(v?.name ?? '') && v.args?.[0]) out.unshift(word(v.args[0]) ?? pathsIn(app, v.args[0])[0] ?? '');
+    else if (v?.name === 'route_param' && v.args?.[0]) out.unshift(`:${word(v.args[0]) ?? 'id'}`);
+  }
+  const isGrape = /Grape::API/.test(info.text);
+  const prefix = isGrape ? /^[ \t]*prefix[ \t(]+[:'"]([\w/-]+)/m.exec(info.text)?.[1] : '';
+  const version = isGrape ? /^[ \t]*version[ \t(]+[:'"]([\w.-]+)['"]?[^\n]*\bpath\b/m.exec(info.text)?.[1] : '';
+  return joined(prefix, version, ...out);
+}
+
 // get '/users/:id' do … end
 function sinatra(app, info, add) {
   const before = /\bbefore\s+do\b[\s\S]{0,400}?(?:session\[|halt\s+401|authenticate|login|token|protected!)/.test(info.text);
   for (const s of info.statements) {
     const v = valuesOf(s, info).find((x) => x.op === undefined);
     const own = s.items.findLast((w) => w.t === 'block');
-    if (v?.kind !== 'name' || !VERB.test(v.name) || !own || own.v !== 'do' || !v.args?.[0]) continue;
-    const path = pathsIn(app, v.args[0])[0] ?? word(v.args[0]);
+    const isGrape = /Grape::API/.test(info.text);
+    if (v?.kind !== 'name' || !VERB.test(v.name) || !own || own.v !== 'do' || !(v.args?.[0] || (isGrape && s.inside))) continue;
+    const end = v.args?.[0] ? pathsIn(app, v.args[0])[0] ?? word(v.args[0]) : '';
+    const path = end === null || end === undefined ? end : joined(around(app, info, s), end);
     if (path === null || path === undefined) continue;
     const fn = blockFunction(info, s, own);
     (info.blocks ??= []).push(fn);

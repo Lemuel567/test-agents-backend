@@ -67,7 +67,7 @@ export default {
       onPhones.count(parsed);
       if (!hasPreview) hit('no-link-preview', 1, 'confirmed');
       privacy ||= /privacy|datenschutz|confidentialit/i.test(html);
-      if (/<input[^>]+type=["']?(email|tel|password)/i.test(html)) signUp ??= page.url;
+      if (/<input[^<>]+type=["']?(email|tel|password)/i.test(html)) signUp ??= page.url;
     }
     onPhones.finish();
     if (signUp && !privacy) report({ rule: 'no-privacy-page', url: signUp, certainty: 'likely' });

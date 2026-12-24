@@ -1,6 +1,6 @@
 // HTML pages, templates and stylesheets inside the app.
 import { handedOver } from '../hand-over.js';
-import { replaceComments, replaceParts } from '../text/reading.js';
+import { closer, replaceComments, replaceParts } from '../text/reading.js';
 import { examinePage, parsePage, phonePages, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
@@ -177,11 +177,24 @@ function checkNext(project, report) {
   if (!/description['"]?\s*[:=]|NextSeo/.test(code)) report({ rule: 'no-description', file: layout.path, line: 1, certainty: 'likely' });
 }
 
+function stylesIn(text) {
+  const next = closer(text, /<\/style>/gi);
+  const out = [];
+  let after = 0;
+  for (const m of text.matchAll(/<style\b[^<>]*>/gi)) {
+    const from = m.index + m[0].length;
+    const end = m.index >= after ? next(from) : null;
+    if (end) out.push({ css: text.slice(from, end.index), from });
+    after = end?.stop ?? after;
+  }
+  return out;
+}
+
 function findHiddenFocus(file, report) {
-  const sheets = file.lang === 'css' ? [{ css: file.text, from: 0 }] : /^(html|vue|svelte|astro|template|php)$/.test(file.lang) ? [...file.text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => ({ css: m[1], from: m.index + m[0].indexOf('>') + 1 })) : [];
+  const sheets = file.lang === 'css' ? [{ css: file.text, from: 0 }] : /^(html|vue|svelte|astro|template|php)$/.test(file.lang) ? stylesIn(file.text) : [];
   for (const { css, from } of sheets) {
     const clean = replaceComments(css, /(?<![:\w"'(/])\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
-    if (!/outline(-style|-width)?\s*:\s*(none|0)\b/.test(clean) || /:focus-visible[^{]*\{[^}]*(outline(?!\s*:\s*(none|0))|box-shadow|border|ring)/.test(clean)) continue;
+    if (!/outline(-style|-width)?\s*:\s*(none|0)\b/.test(clean) || /:focus-visible[^{}]{0,400}\{[^}]{0,1000}(outline(?!\s*:\s*(none|0))|box-shadow|border|ring)/.test(clean)) continue;
     const blocks = [...clean.matchAll(/(?<![^{}])([^{}]+)\{([^{}]*)\}/g)];
     for (const m of blocks) {
       const selector = m[1].split(';').at(-1).trim(); // In SCSS, the lines of the outer block stand before it.

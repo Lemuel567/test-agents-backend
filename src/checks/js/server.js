@@ -476,7 +476,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
   return {
     // Code kept as text, such as "libxml.parseXml(data, { noent: true })" for a sandbox.
     'Literal'(node) {
-      if (typeof node.value === 'string' && /pars\w*\([^)]*\bnoent\s*:\s*true/i.test(node.value)) hit('xxe', node, 'likely', 'noent: true makes the reader follow links inside the file');
+      if (typeof node.value === 'string' && /pars\w*\([^)]{0,300}\bnoent\s*:\s*true/i.test(node.value)) hit('xxe', node, 'likely', 'noent: true makes the reader follow links inside the file');
     },
     'TemplateLiteral': checkSql,
     'BinaryExpression[operator="+"]': checkSql,

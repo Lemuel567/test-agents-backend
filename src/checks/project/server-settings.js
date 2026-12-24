@@ -9,7 +9,7 @@ const blank = (m) => m.replace(/[^\n]/g, ' ');
 const DOORS = { 22: 'SSH, the remote control of the server,', 3389: 'Remote Desktop', 2375: 'Docker', ...DATABASE_PORTS };
 const EVERYONE = /"(?:0\.0\.0\.0\/0|::\/0)"/;
 
-const isNginx = (f) => f.lang === 'config' && /\bserver\s*\{|\blocation\s+[^{;]+\{|\bupstream\s+\w+\s*\{|^[ \t]*(?:ssl_protocols|autoindex|proxy_pass|ssl_certificate)\s+[^;\n]+;/m.test(f.text);
+const isNginx = (f) => f.lang === 'config' && /\bserver\s*\{|\blocation\s+[^{;]{1,300}\{|\bupstream\s+\w+\s*\{|^[ \t]*(?:ssl_protocols|autoindex|proxy_pass|ssl_certificate)\s+[^;\n]+;/m.test(f.text);
 const isApache = (f) => f.name === '.htaccess' || (f.lang === 'config' && /<(VirtualHost|Directory|Location|IfModule)\b|^[ \t]*SSLProtocol\s/im.test(f.text));
 const isCluster = (f) => f.lang === 'yaml' && /^apiVersion:/m.test(f.text) && /^kind:/m.test(f.text);
 const isCloudYaml = (f) => /^(yaml|json)$/.test(f.lang) && /AWSTemplateFormatVersion|\bAWS::\w+::\w+|^provider:\s*\n\s+name:\s*aws/m.test(f.text);
@@ -40,13 +40,13 @@ export default {
 function readNginx(file, hit) {
   const text = file.text.replace(/#[^\n]*/g, blank);
   for (const m of text.matchAll(/\bautoindex\s+on\s*;/g)) hit('directory-listing', m.index, 'confirmed', 'autoindex on');
-  for (const m of text.matchAll(/\bssl_protocols\s+([^;]+);/g)) {
+  for (const m of text.matchAll(/\bssl_protocols\s+([^;]{1,200});/g)) {
     const old = m[1].split(/\s+/).filter((p) => /^(SSLv[23]|TLSv1|TLSv1\.1)$/.test(p));
     if (old.length) hit('old-tls', m.index, 'confirmed', `ssl_protocols allows ${old.join(' and ')}`);
   }
   // location /files { alias /data/files/; } also answers /files../
   for (const m of text.matchAll(/\blocation\s+(?:\^~\s+)?(\/[^\s{]*[^/\s{])\s*\{([^{}]*)/g)) {
-    if (/\balias\s+[^;\n]*\/\s*;/.test(m[2])) hit('path-traversal', m.index, 'confirmed', `The alias ends with a slash and "location ${m[1]}" does not. Add a slash there too`);
+    if (/\balias\s+[^;\n]{0,300}\/\s*;/.test(m[2])) hit('path-traversal', m.index, 'confirmed', `The alias ends with a slash and "location ${m[1]}" does not. Add a slash there too`);
   }
 }
 
@@ -155,7 +155,7 @@ function openDoors(body) {
   const to = Number(/\bto_port\s*=\s*"?(-?\d+)/.exec(body)?.[1] ?? NaN);
   const isAll = /\b(?:ip_)?protocol\s*=\s*"(?:-1|all)"/i.test(body) || (from === 0 && to >= 65535) || /destination_port_range\s*=\s*"\*"/.test(body);
   if (isAll) return 'Every port is open to the whole internet';
-  const ranges = Number.isNaN(from) ? [...(/\b(?:ports|destination_port_ranges?)\s*=\s*(\[[^\]]*\]|"[^"]*")/.exec(body)?.[1] ?? '').matchAll(/(\d+)(?:-(\d+))?/g)].map((m) => [Number(m[1]), Number(m[2] ?? m[1])]) : [[from, Number.isNaN(to) ? from : to]];
+  const ranges = Number.isNaN(from) ? [...(/\b(?:ports|destination_port_ranges?)\s*=\s*(\[[^\]]{0,500}\]|"[^"]{0,500}")/.exec(body)?.[1] ?? '').matchAll(/(\d+)(?:-(\d+))?/g)].map((m) => [Number(m[1]), Number(m[2] ?? m[1])]) : [[from, Number.isNaN(to) ? from : to]];
   const open = Object.keys(DOORS).map(Number).filter((p) => ranges.some(([a, b]) => p >= a && p <= b));
   return open.length ? `${DOORS[open[0]].replace(/,$/, '')} on port ${open[0]} is open to the whole internet` : null;
 }
@@ -180,7 +180,7 @@ function readPolicies(text, hit) {
     if (!every) continue;
     const start = Math.max(0, m.index - 300);
     const around = text.slice(start, m.index + m[0].length + 200);
-    const effect = /Effect["']?\s*[:=]\s*["']?(\w+)(?![\s\S]*Effect)/.exec(text.slice(start, m.index))?.[1] ?? /Effect["']?\s*[:=]\s*["']?(\w+)/.exec(text.slice(m.index, m.index + m[0].length + 200))?.[1];
+    const effect = [...text.slice(start, m.index).matchAll(/Effect["']?\s*[:=]\s*["']?(\w+)/g)].at(-1)?.[1] ?? /Effect["']?\s*[:=]\s*["']?(\w+)/.exec(text.slice(m.index, m.index + m[0].length + 200))?.[1];
     if (effect !== 'Deny' && /["']?\bResources?["']?\s*[:=]\s*(?:\[\s*)?["']\*["']/.test(around)) hit('cloud-all-rights', m.index, every.startsWith('*') ? 'confirmed' : 'potential', `"${every}" on everything ("*")`);
   }
 }

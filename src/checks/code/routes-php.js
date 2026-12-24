@@ -1,4 +1,4 @@
-// The addresses of Laravel, Lumen and Slim apps.
+// The addresses of Laravel, Lumen and Slim apps, and of apps with a small router.
 import { AUTH } from './about.js';
 import { phpClasses } from './php-classes.js';
 import { dialectOf, isCheck, readList, textsIn } from './php-lists.js';
@@ -7,16 +7,19 @@ import { valuesOf } from './trees.js';
 
 export function phpRoutes(project, add) {
   const php = phpClasses(project);
-  const lists = php.files.map((file) => ({ file, dialect: dialectOf(file, project) })).filter((x) => /^(?:laravel|lumen|slim)$/.test(x.dialect ?? ''));
+  const lists = php.files.map((file) => ({ file, dialect: dialectOf(file, project) })).filter((x) => /^(?:laravel|lumen|slim|router)$/.test(x.dialect ?? ''));
   if (!lists.length) return;
   const provider = project.files.filter((f) => /RouteServiceProvider\.php$|bootstrap\/app\.php$/.test(f.path)).map((f) => f.text).join('\n');
   const around = everywhere(project, php);
 
   for (const { file, dialect } of lists) {
     const name = file.path.split('/').at(-1).replace('.php', '').replace(/[^\w-]/g, '');
-    const prefix = dialect === 'slim' ? '' : new RegExp(`prefix\\(\\s*['"]([^'"]+)['"]\\s*\\)(?:(?!;)[\\s\\S]){0,200}?routes/${name}\\.php`).exec(provider)?.[1] ?? (name === 'api' && dialect === 'laravel' ? 'api' : '');
+    const isOwn = dialect === 'router';
+    const isWatched = isOwn && asksFirst(php.read(file));
+    const prefix = dialect === 'slim' || isOwn ? '' : new RegExp(`prefix\\(\\s*['"]([^'"]+)['"]\\s*\\)(?:(?!;)[\\s\\S]){0,200}?routes/${name}\\.php`).exec(provider)?.[1] ?? (name === 'api' && dialect === 'laravel' ? 'api' : '');
     readList(file, dialect, { php, project, prefix }, (r) => {
       const { fn } = r;
+      if (r.page) return;
       // class UpdateArticle extends FormRequest { function authorize() { … } }: Laravel asks it first.
       const forms = (fn?.params ?? []).map((p) => (/^\??[A-Z\\]/.test(p.type) ? php.find(p.type.replace(/^\?/, ''), fn.info.file) : null)).map((c) => c && php.methodOf(c, 'authorize')).filter(Boolean);
       const start = r.cls && dialect !== 'laravel' ? php.methodOf(r.cls, '__construct') : null;
@@ -24,10 +27,34 @@ export function phpRoutes(project, add) {
       add(fn ?? r.closure, {
         method: r.method, path: r.path, file: file.path, line: r.line, isOpen: r.isOpen, place: { raw: r.raw, limited: r.limited, isSlim: dialect === 'slim' },
         before: [...forms, ...(start ? [start] : []), ...(fn ? php.calledBy(fn, { self: r.cls }) : [])],
-        guards: [...outer.filter((a) => !a.isDoubtful).map((a) => a.name), ...r.guards], central: r.isOpen || outer.some((a) => a.isDoubtful),
+        guards: [...outer.filter((a) => !a.isDoubtful).map((a) => a.name), ...r.guards], central: r.isOpen || isWatched || outer.some((a) => a.isDoubtful),
       });
     });
   }
+}
+
+// A check at the top of the file with the addresses runs before all of them.
+function asksFirst(info) {
+  const top = info.statements.filter((s) => !s.inside).map((s) => info.text.slice(s.items[0]?.s ?? s.end, s.end)).filter((code) => !/^(?:abstract\s+|final\s+)?(?:class|trait|interface)\b|\b(?:function|fn)\b/.test(code)).join('\n');
+  return AUTH.test(top) || /\b(?:auth|login|session)\w*\.php['"]/i.test(top);
+}
+
+const known = new WeakMap();
+/** Files that a small router opens for an address: 'notes/destroy.php' → [{ method, path, guards }] */
+export function pagesInLists(project) {
+  if (known.has(project)) return known.get(project);
+  const out = new Map();
+  known.set(project, out);
+  const php = phpClasses(project);
+  for (const file of php.files) {
+    if (dialectOf(file, project) !== 'router') continue;
+    readList(file, 'router', { php, project }, (r) => {
+      const page = r.page?.replace(/^(?:\.{0,2}\/)+/, '');
+      const to = page && php.files.filter((f) => f.path === page || f.path.endsWith(`/${page}`)).sort((a, b) => a.path.length - b.path.length)[0];
+      if (to) out.set(to.path, [...(out.get(to.path) ?? []), { method: r.method, path: r.path, guards: r.guards }]);
+    });
+  }
+  return out;
 }
 
 // Slim: $app->add(new JwtAuthentication(['path' => '/api', 'ignore' => ['/api/login']])). Lumen: $app->middleware([Authenticate::class])

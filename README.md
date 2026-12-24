@@ -96,16 +96,16 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 
 | Language | Frameworks |
 |---|---|
-| JavaScript, TypeScript | Express, Fastify, Koa, Hono, Elysia, hapi, NestJS, Next.js, SvelteKit, Nuxt, Remix, Astro, tRPC, and servers written with plain Node.js, Deno or Bun |
-| Python | Django, Flask, FastAPI, Connexion |
-| PHP | Laravel, Lumen, Slim, Symfony, API Platform, CodeIgniter, and pages in plain PHP |
-| Java, Kotlin | Spring, JAX-RS, servlets, Ktor |
-| C# | ASP.NET |
-| Go | net/http, gorilla/mux, chi, gin, echo, fiber |
-| Ruby | Rails, Sinatra |
-| Cloud functions | AWS Lambda, Cloudflare, Firebase, Netlify, Supabase, Vercel |
+| JavaScript, TypeScript | Express, Fastify, Koa, Hono, Elysia, hapi, Polka, Restify, Oak, NestJS, AdonisJS, LoopBack 4, routing-controllers, tsoa, InversifyJS, Next.js, SvelteKit, Nuxt, Remix, Astro, tRPC, and servers written with plain Node.js, Deno or Bun |
+| Python | Django (also with REST framework or Ninja), Flask (also with RESTful, RESTX or Smorest), FastAPI, Starlette, Litestar, Sanic, Quart, aiohttp, Tornado, Falcon, Bottle, Pyramid, Connexion, Odoo |
+| PHP | Laravel, Lumen, Slim, Symfony, API Platform, CodeIgniter, Yii, CakePHP, Laminas, Phalcon, Flight, Fat-Free, Leaf, small and home-made routers, and pages in plain PHP |
+| Java, Kotlin | Spring, Micronaut, JAX-RS (Dropwizard, Quarkus), Vert.x, Play, Javalin, Spark, servlets, Ktor |
+| C# | ASP.NET: controllers, minimal APIs, Razor Pages, Blazor, Web Forms, and Carter |
+| Go | net/http, gorilla/mux, chi, gin, echo, fiber, httprouter, Iris, Hertz, Buffalo, Revel |
+| Ruby | Rails, Sinatra, Grape |
+| Cloud functions | AWS Lambda, Azure, Cloudflare, Firebase, Google Cloud, Netlify, Supabase, Vercel |
 
-An app made with another framework still gets all the other checks.
+An app made with another framework still gets all the other checks, and the report names about 60 other frameworks when it sees them, so you know that nobody has checked their addresses.
 
 **Packages.** The packages of JavaScript, Python, PHP, Java, Kotlin, .NET, Go, Ruby, Rust, Dart and Swift apps are looked up in public databases of known security problems. So are well-known libraries that pages load by themselves, such as an old jQuery, also on a live site. A problem in a tool that only helps to make the app, such as `react-scripts` or `eslint`, counts as low, because the finished app runs without it. The report also names packages whose licence can ask for the source code of your app, or for money.
 

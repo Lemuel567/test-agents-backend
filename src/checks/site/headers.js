@@ -38,7 +38,7 @@ export default {
       else if (inPage && !headers['content-security-policy'] && !frames) hit('site-can-be-framed', 'confirmed', 'frame-ancestors only works as a header, not in the page');
     }
     if (!/nosniff/i.test(headers['x-content-type-options'] ?? '')) hit('site-no-nosniff', 'confirmed');
-    if (html && !headers['referrer-policy'] && !/<meta[^>]+name=["']?referrer/i.test(html)) hit('site-no-referrer-policy', 'confirmed');
+    if (html && !headers['referrer-policy'] && !/<meta[^<>]+name=["']?referrer/i.test(html)) hit('site-no-referrer-policy', 'confirmed');
     for (const name of ['server', 'x-powered-by', 'x-aspnet-version', 'x-generator']) {
       const value = headers[name];
       if (value && (name !== 'server' ? /\S/.test(value) : /\d/.test(value)) && !/^(vercel|netlify|cloudflare|next\.js)$/i.test(value)) hit('site-shows-version', 'confirmed', `${name}: ${String(value).slice(0, 80)}`);

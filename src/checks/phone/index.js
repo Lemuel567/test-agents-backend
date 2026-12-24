@@ -50,7 +50,7 @@ const NOT_LOGIN = /push|fcm|apns|device|notif|csrf|count|expir/i;
 // Storage that is an ordinary file: [what is saved, under which name].
 const STORES = {
   dart: /\b\w*[pP]ref\w*\s*\.\s*setString\s*\(\s*([^,]+),\s*([^;]+?)\)|\b\w*(?:[bB]ox|[sS]torage)\w*\s*\.\s*(?:write|put)\s*\(\s*(['"][^'"]+['"])\s*,\s*([^;]+?)\)/g,
-  swift: /UserDefaults\s*\.\s*standard\s*\.\s*set(?:Value)?\s*\(\s*([^,]+),\s*forKey\s*:\s*([^)]+)\)|@AppStorage\s*\(\s*("[^"]+")/g,
+  swift: /UserDefaults\s*\.\s*standard\s*\.\s*set(?:Value)?\s*\(\s*([^,]{1,400}),\s*forKey\s*:\s*([^)]{1,200})\)|@AppStorage\s*\(\s*("[^"]+")/g,
   java: /\.\s*putString\s*\(\s*([^,;]{1,200}),\s*([^;\n]{1,300}?)\)/g,
   kotlin: /\bputString\s*\(\s*([^,;]{1,200}),\s*([^;\n]{1,300}?)\)/g,
 };
@@ -99,7 +99,7 @@ function checkReactNative(file, hit) {
     const inside = file.text.slice(m.index, endOf(file.text, m[1], m.index));
     if (/^[^>]*(?:=>[^>]*)*\bon(?:Long)?Press\b/.test(inside) && inside.length < 4000 && ICON.test(inside) && !/<\w*(?:Text|Title|Label|Paragraph|Heading)\b|accessibilityLabel|aria-label|\baccessible=\{false\}|\{\s*(?:props\.)?children\b/.test(inside)) hit('phone-no-description', file, file.lineAt(m.index), 'likely', `${m[1]} with only a picture`);
   }
-  for (const m of file.text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]@env['"]/g)) {
+  for (const m of file.text.matchAll(/import\s*\{([^{}]*)\}\s*from\s*['"]@env['"]/g)) {
     const secret = m[1].split(',').map((n) => n.trim()).find((n) => /SECRET|PRIVATE|PASSWORD|OPENAI|ANTHROPIC|GEMINI|GROQ|SENDGRID|TWILIO|SERVICE_ROLE/i.test(n));
     if (secret) hit('phone-env-inside', file, file.lineAt(m.index), 'likely', `${secret} becomes part of the app`);
   }

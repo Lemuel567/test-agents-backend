@@ -51,7 +51,7 @@ function isServer(f) {
 }
 
 const PUBLIC = /^(log_?in|sign_?in|sign_?up|register|log_?out|sign_?out|create_?(?:user|account)|add_?user|refresh|forgot|reset|request_?(?:password|reset)|verify|confirm|activate|resend|contact|subscribe|social|google|facebook|github|authenticate|token)/i;
-const KNOWS_WHO = /\b(?:context|ctx|contextValue|c)\b\??\.\s*(?:\w+\??\.)*(?:user|currentUser|auth|session|userId|me|viewer|token|req|request|account|isAuth)\w*|\(\s*[^()]{0,200}?,\s*\{[^{}]{0,300}?\b(?:user|currentUser|userId|me|session|auth|viewer|token|req|isAuth|account)\b[^{}]{0,300}\}\s*(?:,\s*\w+\s*)?\)\s*(?:=>|\{)|require_?(?:auth|login|user)|check_?(?:auth|user|permission)|is_?auth|authenti|authori[sz]|get_?user_?id|ensure_?(?:auth|login)|forbidden|unauth|permission|combineResolvers|with_?auth|protect|guard/i;
+const KNOWS_WHO = /\b(?:context|ctx|contextValue|c)\b\??\.\s*(?:\w+\??\.){0,6}(?:user|currentUser|auth|session|userId|me|viewer|token|req|request|account|isAuth)\w*|\(\s*[^()]{0,200}?,\s*\{[^{}]{0,300}?\b(?:user|currentUser|userId|me|session|auth|viewer|token|req|isAuth|account)\b[^{}]{0,300}\}\s*(?:,\s*\w+\s*)?\)\s*(?:=>|\{)|require_?(?:auth|login|user)|check_?(?:auth|user|permission)|is_?auth|authenti|authori[sz]|get_?user_?id|ensure_?(?:auth|login)|forbidden|unauth|permission|combineResolvers|with_?auth|protect|guard/i;
 const WRITES = /\.\s*(?:save|create|insert\w*|update\w*|delete\w*|remove|destroy|upsert|findByIdAnd\w+|findOneAnd\w+|push|splice)\s*\(|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
 
 // Every question and change the server answers in JavaScript, and whether it looks at who is asking.
@@ -99,7 +99,7 @@ function functionNamed(name, project) {
     if (f.isTest || !/^(javascript|typescript)$/.test(f.lang)) continue;
     const at = f.text.search(start);
     if (at < 0) continue;
-    const open = f.text.slice(at).search(/\)\s*(?::[^={]+)?(?:=>\s*)?\{/);
+    const open = f.text.slice(at).search(/\)\s*(?::[^={]{1,300})?(?:=>\s*)?\{/);
     if (open < 0) return f.text.slice(at, at + 1500);
     const brace = f.text.indexOf('{', at + open);
     const end = closing(f.text, brace);
@@ -113,7 +113,7 @@ function roundTrip(project) {
   const points = new Map();
   for (const file of project.files) {
     if (!isPlan(file)) continue;
-    for (const m of file.text.matchAll(/^[ \t]*(?:extend\s+)?type\s+(\w+)[^{\n]*\{([^}]*)\}/gm)) {
+    for (const m of file.text.matchAll(/^[ \t]*(?:extend\s+)?type\s+(\w+)[^{\n]*\{([^{}]*)\}/gm)) {
       if (/^(Query|Mutation|Subscription)$/.test(m[1])) continue;
       const fields = [...m[2].matchAll(/^[ \t]*(\w+)\s*(?:\([^)]*\))?\s*:\s*(\[)?\s*(\w+)/gm)].map((f) => ({ name: f[1], many: Boolean(f[2]), to: f[3] }));
       points.set(m[1], [...(points.get(m[1]) ?? []), ...fields]);

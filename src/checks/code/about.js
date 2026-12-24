@@ -4,7 +4,7 @@ import { REQUEST_NOTE } from './names.js';
 import { codeOf } from './text.js';
 import { each, isNumberType, textOf, valuesOf } from './trees.js';
 
-export const AUTH = /SecurityContextHolder|getUserPrincipal\(|getRemoteUser\(|AuthenticationPrincipal|\bPrincipal\s+\w+|\bAuthentication\s+\w+|getSession\([^)]*\)\s*\.getAttribute\(|\bses(?:sion)?\.getAttribute\(|[vV]alidate\w*Session|User\.(?:Identity|FindFirst|Claims|IsInRole|GetUserId)|\bSession\["|[uU]serManager\.GetUser|\bcurrent_?[uU]ser|CurrentUser|\bsession\[|signed_in\?|logged_in\?|authenticate\w*!?|[aA]uthorization\b|\.MustGet\(|\.Get\("\w*(?:user|uid|claims)\w*"\)|\bclaims\b|Unauthorized|UNAUTHORIZED|Auth::|auth\(\)|->user\(\)|denyAccessUnlessGranted|->isGranted\(|->getUser\(\)|createAccessDenied|[sS]ession(?:\(\))?->(?:get|has)\(\s*['"]\w*(?:user|admin|login|logged|auth)|\$_SESSION\[|getAttribute\(\s*['"](?:user\w*|token|jwt|decoded\w*|auth\w*)['"]|\b401\b|\bjwt\b|JWT|(?:[pP]arse|[vV]erify|[eE]xtract|[cC]heck|[gG]et\w*From)Token/;
+export const AUTH = /SecurityContextHolder|getUserPrincipal\(|getRemoteUser\(|AuthenticationPrincipal|\bPrincipal\s+\w+|\bAuthentication\s+\w+|getSession\([^()]*\)\s*\.getAttribute\(|\bses(?:sion)?\.getAttribute\(|[vV]alidate\w*Session|User\.(?:Identity|FindFirst|Claims|IsInRole|GetUserId)|\bSession\["|[uU]serManager\.GetUser|\bcurrent_?[uU]ser|CurrentUser|\bsession\[|signed_in\?|logged_in\?|authenticate\w*!?|[aA]uthorization\b|\.MustGet\(|\.Get\("\w*(?:user|uid|claims)\w*"\)|\bclaims\b|Unauthorized|UNAUTHORIZED|Auth::|auth\(\)|->user\(\)|denyAccessUnlessGranted|->isGranted\(|->getUser\(\)|createAccessDenied|[sS]ession(?:\(\))?->(?:get|has)\(\s*['"]\w*(?:user|admin|login|logged|auth)|\$_SESSION\[|getAttribute\(\s*['"](?:user\w*|token|jwt|decoded\w*|auth\w*)['"]|\b401\b|\bjwt\b|JWT|(?:[pP]arse|[vV]erify|[eE]xtract|[cC]heck|[gG]et\w*From)Token/;
 const ROLE = /hasRole|hasAuthority|hasAnyRole|hasPermission|is_?[aA]dmin|IsInRole|admin\?|\bROLE_|\brole\b|[gG]etRole|can\?|authorize!|\bauthorize\b|AuthorizeAsync|Gate::|[pP]ermission/;
 // Who is logged in. And softer words, which may also only be read from the record: order.getOwner()
 const SELF = /current_?user|[pP]rincipal|SecurityContext|authentication\.getName|Auth::|->user\(\)|->getUser\(\)|(?:denyAccessUnlessGranted|isGranted)\([^;,()]*,|\$_SESSION\[|auth\(\)|\bsession\[|\bSession\[|getAttribute\(|getSession|GetSession|my_user|UserFrom|FromContext|FromToken|MustGet\(|\.Value\(|\bclaims\b|Locals\(|GetUserAsync|GetUserId|\bUser(?:ID|Id|Name)?\(\s*(?:r|req|ctx|c)\b|User\.(?:Identity|Find|Claims)|(?<!\.)\b(?:get|Get)\w*User(?:Id|ID|name)?\(|[A-Z]\w*(?:Context|Holder|Utils?|Util)\.get\w*\(|isOwner|is_owner|\bcan\?|\bauthorize\b/;
@@ -17,7 +17,21 @@ const SIGNED = /signature|hmac|[sS]ecret[-_]?[tT]oken|webhook_?[sS]ecret|hash_eq
 // params[:user_id], r.FormValue("uid"), request.getParameter("userId"), $request->input('user_id')
 const SENT = /\b(?:params|cookies)(?:\.(?:require|fetch|permit|dig))?\s*[[(]\s*[:"'][\w.-]+["']?\s*[\])]|\b(?:getParameter|getHeader|FormValue|PostFormValue|PathValue|PostForm|DefaultQuery|Param|Params|Query|QueryParam|URLParam|ByName|pathParam|queryParam|formParam|input|route|query|post|get(?=\(['"]\w*id))\(\s*(?:r\s*,\s*)?["'][\w.-]+["']\s*\)|(?:Query\(\)|Header|Form)\.Get\(\s*"[\w.-]+"\s*\)|\b(?:Form|Query|QueryString|RouteValues|Headers|Cookies|Request|Vars\(\w+\))\[\s*"[\w.-]+"\s*\]|\$(?:request|_GET|_POST|_REQUEST)(?:->\w+\b(?!\()|\[\s*['"]\w+['"]\s*\])/g;
 const LOOKS_UP = /[fF]ind|[lL]oad|[fF]etch|[sS]elect|[qQ]uer|[rR]epositor|[sS]ervice|\b\w*[dD]ao\b|\bdb\b|DB\(|[cC]urrent|[pP]rincipal|FromToken|[sS]ession/;
-const FORM_ID = /\b(?:params\[|FormValue\(|PostForm\(|getParameter\(|Form\[|input\(|_POST\[|->)\s*[:"']?(?:\w+_)?(?:id|uid|userid)\b/i;
+// An ID that the visitor sends, beside the one in the address: $request->order_id, @RequestParam Long orderId
+const SENDS_ID = /(?:\b(?:params\[|FormValue\(|PostForm\(|getParameter\(|Form\[|input\(|_(?:POST|GET|REQUEST)\[)|\$(?:request|req|data|input|params|body|payload|form|post)->)\s*[:"']?(?:\w+_)?(?:id|uid|userid)\b/i;
+const TAKES_ID = /\b(?:RequestParam|FormParam|QueryParam|FromForm|FromQuery)\b[^,]{0,200}\b(?:\w*I[dD]|id|uid)\s*(?:,|$)/;
+const CHANGES_OLD = /(?:[dD]elete|[uU]pdate|[dD]estroy|[rR]emove)\w*[!?]?\s*[({]|\b(?:DELETE\s+FROM|UPDATE\s+\w)/;
+const MAKES_NEW = /(?:::|\.|->)(?:create|insert\w*|build)!?\s*[({]|\bINSERT\s+INTO\b/;
+
+// A new order for the product with this ID is no change to somebody else's product.
+function makesNew(code) {
+  if (CHANGES_OLD.test(code)) return false;
+  if (MAKES_NEW.test(code)) return true;
+  return [...code.matchAll(/(\$?\b\w{1,60})\s*(?::=|=)\s*(?:new\s+|&?(?=\w+\{)|(?=\w+\.new\b))/g)].slice(0, 40).some((m) => {
+    const name = m[1].replace('$', '\\$');
+    return new RegExp(`${name}\\s*(?:->|\\.)save|(?:[sS]ave|[pP]ersist|[aA]dd|[iI]nsert|[cC]reate|[sS]tore)\\w*\\(\\s*&?${name}\\b`).test(code);
+  });
+}
 
 export function describe(app, fn, before = []) {
   if (fn.about) return fn.about;
@@ -33,10 +47,17 @@ export function describe(app, fn, before = []) {
   fn.about = {
     known: true, auth: usesKept || AUTH.test(all.text) || AUTH.test(params), role: ROLE.test(all.text) || ROLE.test(params), owner, self,
     byId: BY_ID.test(all.text), writes, reads: READS.test(all.text), signed: SIGNED.test(all.text),
-    byForm: writes && !self && FORM_ID.test(codeOf(fn)),
+    byForm: writes && !self && (SENDS_ID.test(all.work) || TAKES_ID.test(params)) && !makesNew(all.work),
   };
   return fn.about;
 }
+
+/** The same for a page whose code is not one function: a class behind a page, or a whole file. */
+export function describeText(code) {
+  const self = SELF.test(code);
+  return { known: true, auth: AUTH.test(code), role: ROLE.test(code), owner: self || OWNER.test(code), self, byId: BY_ID.test(code) || SENT_ID.test(code), writes: WRITES.test(code), reads: READS.test(code), signed: SIGNED.test(code), byForm: false };
+}
+const SENT_ID = /\bRequest(?:\.(?:QueryString|Params|Form))?\[\s*"\w*id"\s*\]|\[Parameter\][^;{}]{0,60}\bId\b/i;
 
 // Some Rails apps keep the person who is logged in in @user. A method that runs before every page puts them there, and that says nothing
 // about this page. It counts when the page itself, or a check of its own controller, does something with @user.

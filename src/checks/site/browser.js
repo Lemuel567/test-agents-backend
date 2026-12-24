@@ -9,6 +9,7 @@ import { readVersions } from './versions.js';
 const MOST_PAGES = 6;
 const MOST_TIME = 90_000;
 const MB = 1_000_000;
+const SLOW = 2500; // Milliseconds until the main content shows
 const COMPUTER = { viewport: { width: 1280, height: 800 } };
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
 
@@ -44,12 +45,26 @@ export default {
     const until = Date.now() + MOST_TIME;
     try {
       const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
-      const context = await started.browser.newContext({ ...COMPUTER, serviceWorkers: 'block', acceptDownloads: false, locale: 'en-US' });
-      const phone = await started.browser.newContext({ ...PHONE, serviceWorkers: 'block', acceptDownloads: false, locale: 'en-US' });
-      for (const c of [context, phone]) await c.addInitScript(() => delete window.RTCPeerConnection);
+      // Every visitor starts without anything stored.
+      const newVisitor = async (screen) => {
+        const c = await started.browser.newContext({ ...screen, serviceWorkers: 'block', acceptDownloads: false, locale: 'en-US' });
+        await c.addInitScript(() => delete window.RTCPeerConnection);
+        return c;
+      };
+      const context = await newVisitor(COMPUTER);
+      const phone = await newVisitor(PHONE);
+      // A busy computer can make any page look slow once. So a slow page gets a second chance, and the better time counts.
+      const timeAgain = async (visit, page) => {
+        if (!(visit?.speed?.paint > SLOW) || Date.now() > until) return;
+        const other = await newVisitor(COMPUTER);
+        const again = await look(other, page, site);
+        if (again?.speed?.paint) visit.speed.paint = Math.min(visit.speed.paint, again.speed.paint);
+        await other.close().catch(() => {});
+      };
 
       const first = await look(context, site.start, site);
       if (!first) throw new Error('The browser could not be reached by the page in time, so the pages could not be opened like a visitor would.');
+      await timeAgain(first, site.start);
       site.sawInBrowser = true;
       reportVisit(first, site.start, site, report);
       const cookies = (await context.cookies()).map((c) => c.name).filter((n) => TRACKING_COOKIE.test(n));
@@ -65,6 +80,7 @@ export default {
           break;
         }
         const visit = i === 0 ? first : await look(context, page, site);
+        if (i > 0) await timeAgain(visit, page);
         if (visit && i > 0) reportVisit(visit, page, site, report);
         if (visit) await checkAccess(visit.tab, axe, page, report);
         await visit?.tab.close().catch(() => {});
@@ -138,7 +154,7 @@ function reportVisit(visit, page, site, report) {
     report({ rule: kind === 'image' ? 'missing-image' : 'site-failed-requests', url, certainty: 'confirmed', note: `${answer}, needed by ${new URL(page.url).pathname}` });
   }
   if (visit.bytes > 3 * MB) report({ rule: 'site-heavy-page', ...at, certainty: 'confirmed', note: `${(visit.bytes / MB).toFixed(1)} MB in ${visit.files} files` });
-  if (visit.speed?.paint > 2500) report({ rule: 'site-slow-paint', ...at, certainty: 'likely', note: `${(visit.speed.paint / 1000).toFixed(1)} seconds, on a computer with a fast connection` });
+  if (visit.speed?.paint > SLOW) report({ rule: 'site-slow-paint', ...at, certainty: 'likely', note: `${(visit.speed.paint / 1000).toFixed(1)} seconds, on a computer with a fast connection` });
   if (visit.speed?.shift > 0.1) report({ rule: 'site-layout-shift', ...at, certainty: 'likely', note: `Shift score ${visit.speed.shift.toFixed(2)}. It should be below 0.1` });
 }
 

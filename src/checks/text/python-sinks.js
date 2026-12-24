@@ -1,6 +1,6 @@
 // Where input does harm in Python code: queries, commands, files, addresses and pages. And what an answer gives away.
 import { keepHandOver } from '../hand-over.js';
-import { brief, callsIn, named, splitArguments, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
+import { brief, callsIn, inOrder, named, splitArguments, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
 
 const PASSWORD = /^(user_?|raw_?|plain_?|form_?|new_?)?(password|passwd|pwd|passw|pass)$/i;
 
@@ -130,12 +130,12 @@ export function checkSinks(l, taintOf, isChecked, env) {
       const names = compare.slice(1, 3).map((x) => /\[["']([\w-]+)["']\]$/.exec(x)?.[1] ?? x.split('.').at(-1));
       if (names.every((n) => PASSWORD.test(n)) && compare[1] !== compare[2]) hit('plain-text-password', line, 'likely', brief(compare[0], 60));
     }
-    const search = /\.(filter|filter_by|get|find_one)\(([^)]*)\)/.exec(code);
+    const search = /\.(filter|filter_by|get|find_one)\(([^)]{0,400})\)/.exec(code);
     if (search && /\b(password|passwd|pwd)["']?\s*(=|:)\s*(\w|\[|\.|["'])+/.test(search[2])) hit('plain-text-password', line, 'likely', 'The password from the form is compared directly in the database');
-    if (/select[\s\S]*\bwhere\b[\s\S]*\bpass(word|wd)?\s*=/i.test(code) && !project.hashesPasswords) hit('plain-text-password', line, 'likely', 'The password from the form is compared directly in the database');
+    if (inOrder(code, /select/i, /\bwhere\b/i, /\bpass(word|wd)?\s*=/i) && !project.hashesPasswords) hit('plain-text-password', line, 'likely', 'The password from the form is compared directly in the database');
   }
   if (!project.hashesPasswords && fn && /\b(password|passwd)\s*=\s*(password|passwd|request\.form\[["']password["']\]|data\[["']password["']\])\s*[,)]/.test(code) && /^\s*\w+\s*=\s*(models\.)?[A-Z]\w*\(/.test(code)) hit('plain-text-password', line, 'likely', 'The password is saved as it was typed, and nothing in the app hashes passwords');
-  if (/\binsert\s+into\s+[\s\S]*\bpass(word|wd)?\b|\bset\s+pass(word|wd)?\s*=/i.test(code) && fn && !project.hashesPasswords) hit('plain-text-password', line, 'likely', 'The password is saved as it was typed, and nothing in the app hashes passwords');
+  if ((inOrder(code, /\binsert\s+into\s/i, /\bpass(word|wd)?\b/i) || /\bset\s+pass(word|wd)?\s*=/i.test(code)) && fn && !project.hashesPasswords) hit('plain-text-password', line, 'likely', 'The password is saved as it was typed, and nothing in the app hashes passwords');
   if (route && /\.(query\.all|objects\.all)\(\)/.test(code) && !/paginate|\[\s*:|limit/.test(around) && isWeb) hit('load-everything', line, 'likely');
   if (fn) checkAnswers(l, taintOf, isChecked, env, label);
 }

@@ -205,7 +205,7 @@ export function labelRules({ src, hit, text, file }) {
   const attribute = (el, name) => el.attributes.find((a) => a.type === 'JSXAttribute' && a.name.name === name);
   // Names imported from well-known icon packages.
   const iconPackages = new Map();
-  for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"](?:lucide-react|react-icons\/\w+|@heroicons\/[\w/]+|@tabler\/icons-react|react-feather|phosphor-react|@phosphor-icons\/react)['"]/g)) {
+  for (const m of text.matchAll(/import\s*\{([^{}]*)\}\s*from\s*['"](?:lucide-react|react-icons\/\w+|@heroicons\/[\w/]+|@tabler\/icons-react|react-feather|phosphor-react|@phosphor-icons\/react)['"]/g)) {
     for (const part of m[1].split(',')) iconPackages.set(part.trim().split(/\s+as\s+/).at(-1), true);
   }
   // Fields of well-known packages hand autoComplete on to the real field. So do the ones that shadcn/ui puts into an app.

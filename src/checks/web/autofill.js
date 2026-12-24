@@ -52,7 +52,7 @@ function byName({ type = '', names }) {
   return /^(?:email|tel)$/.test(type) ? type : null;
 }
 
-const OTHERS = /\b(?:add|create|new|edit|update|manage|invite|search|find|filter|save|register)[\s_/-]*(?:an? |the |new )*(?:users?|employees?|students?|patients?|customers?|clients?|members?|contacts?|staff|teachers?|doctors?|suppliers?|vendors?|persons?|guests?|drivers?|agents?|leads?|records?)\b|\badmin(?:istrator)?s?\b|\bdashboard\b/i;
+const OTHERS = /\b(?:add|create|new|edit|update|manage|invite|search|find|filter|save|register)[\s_/-]*(?:an? |the |new ){0,3}(?:users?|employees?|students?|patients?|customers?|clients?|members?|contacts?|staff|teachers?|doctors?|suppliers?|vendors?|persons?|guests?|drivers?|agents?|leads?|records?)\b|\badmin(?:istrator)?s?\b|\bdashboard\b/i;
 const ONESELF = /sign[\s_-]?up|\bregist(?:er|ration)\b|\bcreate (?:an |your |my )?account|check[\s_-]?out|\bbilling\b|\bshipping\b|\bdelivery address|\byour (?:full |first |last )?(?:name|e-?mail|phone|details|address)|\bmy (?:account|profile|details)|\b(?:edit|update)[\s_-]profile|\bsubscribe\b|newsletter|\bcontact[\s_-]?(?:us|form|me)\b|(?:^|\/)contact\.\w+|get in touch|\bsend (?:us |me )?(?:a )?message|\bbook (?:now|an? |your )|\breserv(?:e|ation)|\bapply now|\brsvp\b/i;
 const IS_NEW = /sign[\s_-]?up|\bregist(?:er|ration)|\bcreate (?:an |your |my )?account|\breset|\bchange|\bnew[\s_-]password|\bjoin\b/i;
 const NEW_PATH = /sign-?_?up|regist|create|reset|change|chpass|join|new/i;

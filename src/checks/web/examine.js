@@ -58,7 +58,7 @@ export function snippet(el) {
 // Attributes can be set by a framework: alt, :alt, v-bind:alt, [alt], [attr.alt], bind:alt or {alt}.
 const has = (el, name) => [name, `:${name}`, `v-bind:${name}`, `[${name}]`, `[attr.${name}]`, `bind:${name}`, `{${name}}`, `x-bind:${name}`, `ng-attr-${name}`].some((k) => k in el.attrs);
 const spreads = (el) => Object.keys(el.attrs).some((k) => k === 'v-bind' || k.startsWith('{...') || k === 'ng-bind-html');
-const isDynamic = (value) => /\{\{|\{[^}]*\}|\$\{|<%|<\?|^x\s/.test(value ?? '');
+const isDynamic = (value) => /\{\{|\{[^{}]*\}|\$\{|<%|<\?|^x\s/.test(value ?? '');
 const inside = (el, test) => {
   for (let p = el.parent; p; p = p.parent) if (test(p)) return true;
   return false;

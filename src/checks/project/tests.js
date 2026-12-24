@@ -9,7 +9,7 @@ const CI = /(^|\/)(\.github\/workflows\/.+\.ya?ml|\.gitlab-ci\.ya?ml|\.circleci\
 
 // Rust keeps small tests in the same file as the code.
 const OWN_WAY = {
-  rust: /#\[(?:\w+::)*test\b[^\]\n]*\]/,
+  rust: /#\[(?:\w+::){0,5}test\b[^\]\n]*\]/,
   scala: /\b(?:Any)?(?:Flat|Word|Free|Fun|Feature|Prop)(?:Spec|Suite)\b|\b(?:PlaySpec|Specification|ZIOSpecDefault|TestSuite)\b|@Test\b|\btest\s*\(\s*"/,
   swift: /\bXCTestCase\b|@Test\b|\bQuickSpec\b/,
   c: /\bTEST(?:_[A-Z]+)?\s*\(|\bBOOST_\w*TEST|\bQTEST_|\b(?:ck|cu|g|cr)_assert|\bassert\w*\s*\(/i,

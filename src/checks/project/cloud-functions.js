@@ -1,4 +1,4 @@
-// AWS Lambda: serverless.yml and SAM templates say which function answers which address, and who may call it.
+// Cloud functions: a list says which function answers which address, and who may call it. AWS Lambda has serverless.yml and SAM templates, Azure function.json.
 import { LineCounter, isMap, isSeq, parseDocument } from 'yaml';
 
 const FILES = /(^|\/)(?:serverless|template|template-[\w-]+|sam)\.ya?ml$/;
@@ -11,8 +11,24 @@ const text = (x) => (typeof x === 'string' ? x : '');
 
 // [{ method, path, guards, to, name, file, line }]. to and name: "src/orders" and "remove" for src/orders.remove
 export function cloudAddresses(project) {
-  if (!known.has(project)) known.set(project, project.files.filter((f) => FILES.test(f.path) && !f.isTest && !f.isExample && f.text.length < LIMIT).flatMap(read));
+  if (!known.has(project)) known.set(project, project.files.filter((f) => !f.isTest && !f.isExample && f.text.length < LIMIT).flatMap((f) => (FILES.test(f.path) ? read(f) : f.name === 'function.json' ? azure(f, project) : [])));
   return known.get(project);
+}
+
+// { "bindings": [{ "type": "httpTrigger", "authLevel": "anonymous", "methods": ["delete"], "route": "orders/{id}" }], "scriptFile": "../dist/removeOrder.js" }
+function azure(file, project) {
+  let all;
+  try {
+    all = JSON.parse(file.text);
+  } catch {
+    return [];
+  }
+  const http = Array.isArray(all?.bindings) ? all.bindings.find((b) => isObject(b) && b.type === 'httpTrigger') : null;
+  if (!http) return [];
+  const isPython = project.byPath.has(`${file.dir}/__init__.py`);
+  const { to } = place(file, '', isPython ? '__init__.main' : (text(all.scriptFile) || 'index.js'));
+  const methods = Array.isArray(http.methods) && http.methods.length ? http.methods.filter((m) => VERB.test(m)) : ['ANY'];
+  return methods.map((m) => ({ ...address(m, `api/${text(http.route) || file.dir.split('/').at(-1)}`), to, name: isPython ? 'main' : text(all.entryPoint) || 'default', file: file.path, line: 1, guards: http.authLevel === 'anonymous' ? [] : ['key check'] }));
 }
 
 function read(file) {

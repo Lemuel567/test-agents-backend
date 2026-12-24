@@ -1,15 +1,13 @@
 // The addresses a Python app answers, and which checks stand in front of each: Flask, FastAPI, Django and connexion.
-import { hasOtherJob } from '../login-names.js';
 import { cloudAddresses } from '../project/cloud-functions.js';
+import { ASKS, asksLogin, describe, isGuard, lineage, text } from './python-about.js';
 import { ROUTE } from './python-app.js';
+import { byCall } from './python-calls.js';
+import { createRouters } from './python-routers.js';
 import { brief, callsIn, splitArguments } from './reading.js';
 
 const GUARD = /login|auth(?!or(?!i[sz]))|token|jwt|permission|role|admin|protected|secured|passes_test|staff|current|user/i;
-// What FastAPI asks first: Depends(get_current_user), Security(verify_token)
-const ASKS_LOGIN = /user|auth(?!or(?!i[sz]))|token|admin|current|jwt|login|role|permission|api_?key|principal|identity/i;
-const asksLogin = (code) => [...(code ?? '').matchAll(/\b(?:Depends|Security)\(\s*([\w.]+)/g)].some(([, name]) => ASKS_LOGIN.test(name) && !hasOtherJob(name));
 const OPEN = /AllowAny|allow_unauthenticated|public/i;
-const WRITES = /\.(add|add_all|delete|commit|save|update|bulk_create|get_or_create|update_or_create|insert_one|update_one|delete_one|insert_many|remove)\(|objects\.create\(|\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
 // What Django's ready-made views do: [name, methods]
 const READY_VIEWS = [
   [/^(CreateView|UpdateView|DeleteView|FormView)$/, ['GET', 'POST']],
@@ -27,9 +25,6 @@ const READY_VIEWS = [
 ];
 const VIEWSET_METHODS = { list: 'GET', retrieve: 'GET', create: 'POST', update: 'PUT', partial_update: 'PATCH', destroy: 'DELETE' };
 
-const text = (value) => /^[rbuf]{0,2}(["'])([\s\S]*)\1$/i.exec(value?.trim() ?? '')?.[2] ?? null;
-const named = (args, key) => args.find((a) => new RegExp(`^${key}\\s*=`).test(a))?.replace(/^\w+\s*=\s*/, '') ?? null;
-
 export function pythonRoutes(app, project) {
   const out = [];
   const add = (info, fn, more) => {
@@ -37,29 +32,14 @@ export function pythonRoutes(app, project) {
     for (const f of list) f.answers = true;
     out.push({ file: info.path, line: fn.line, ...more, handler: withCalls(app, info, list, more.handler) });
   };
-  byDecorator(app, project, add);
+  const routers = createRouters(app, project);
+  byDecorator(app, routers, add);
+  byCall(app, routers, add);
   byDjango(app, project, add);
   byDescription(app, project, add);
   byCloud(app, project, add);
   return out;
 }
-
-// What a function does, as far as its text says.
-function describe(code, params = '') {
-  // A signed link, or a key that belongs to the record, says who may do this.
-  const signed = /\bunsign\w*\(|BadSignature|SignatureExpired|\bsigning\.loads\(|\bcompare_digest\(|\b(?:api|ping|access|share|secret)_?key\s*=(?!=)\s*\w*key\b|\bfor_api_key\(/.test(code);
-  return {
-    auth: signed || /\bcurrent_user\b|\bsession\s*(\[|\.get\(\s*["'])|\bg\.(user|current)|get_jwt|verify_token|get_current|request\.user|is_authenticated|Authorization|check_auth|HTTP_401|PermissionDenied|\b401\b/i.test(code) || /\bcurrent_user\b|CurrentUser/.test(params),
-    role: /role|is_admin|is_staff|is_superuser|permission/i.test(code),
-    owner: signed || /current_user|user_id|owner|author|g\.user|request\.(?:user|profile|account|member|tenant|team|workspace|customer|org(?:anization)?)\b|get_jwt_identity|session\[/.test(code),
-    byId: /\.(get|get_or_404|filter|filter_by|find_one|execute)\([^)]{0,300}?\b(\w*id|pk)\b|get_object_or_404\([^)]{0,300}?\b(\w*id|pk)\b/i.test(code),
-    writes: WRITES.test(code), asksMethod: /\brequest\.method\b/.test(code),
-    reads: /\.(query|all|filter\w*|execute|select|find\w*|get|get_\w+(?=\()|list_\w+(?=\()|fetch\w*|objects|scalars?)\b|_or_404\(|\b(service|repo\w*|crud|db|dao|manager)\b/i.test(code),
-  };
-}
-
-// Asking for the session or answering 401, in a function that the handler calls. Words such as "token" can mean anything there.
-const ASKS = /\bcurrent_user\b|\bsession\s*(?:\[|\.get\(\s*["'])|\bg\.(?:user|current)|get_jwt|request\.user\b|is_authenticated|\babort\(\s*401|HTTP_401|status_code\s*=\s*401|Unauthori[sz]ed|login_required/i;
 
 // In a function further on, seen.add(x) and data.update(y) are only work in memory.
 const CHANGES = /\b(?:\w*session|db|database|conn\w*|\w*repo(?:sitory)?|uow)\.(?:add|add_all|delete|merge|update|save|insert\w*|remove)\(|\.(?:commit|save|bulk_create|bulk_update|get_or_create|update_or_create|insert_one|insert_many|update_one|update_many|delete_one|delete_many|replace_one|put_item|delete_item|update_item|put_object|upload_file\w*|write_text|write_bytes)\(|\bobjects\.create\(|\)\s*\.(?:delete|update)\(|\bos\.(?:remove|unlink|rename)\(|\bshutil\.(?:rmtree|move|copy\w*)\(|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
@@ -99,74 +79,51 @@ const namesCalled = (fn) => (fn.calls ??= [...new Set(fn.own.flatMap((l) => call
 })))].slice(0, 60));
 
 // --- Flask and FastAPI: @app.route('/x'), routers and blueprints ---
-function byDecorator({ files }, project, add) {
-  const constant = (expression) => {
-    const own = text(expression);
-    if (own !== null || !expression) return own ?? '';
-    const name = expression.split('.').at(-1);
-    return (/^\w+$/.test(name) && new RegExp(`\\b${name}\\s*(?::\\s*\\w+\\s*)?=\\s*["'](/[^"']*)["']`).exec(project.codeText)?.[1]) || '';
-  };
-  const checksIn = (args) => (asksLogin(named(args, 'dependencies')) ? ['dependencies'] : []);
+function byDecorator({ files }, { placesAt }, add) {
   // CurrentUser = Annotated[User, Depends(get_current_user)]
   const aliases = new Set([...files.values()].flatMap((info) => info.lines.map((l) => /^(\w+)\s*(?::\s*TypeAlias\s*)?=\s*Annotated\[(.*)/.exec(l.code)).filter((m) => m && asksLogin(m[2])).map((m) => m[1])));
 
-  // Where the object behind a name was made, also when other files pass it on.
-  const homeOf = (info, expression, depth = 0) => {
-    const parts = expression.trim().split('.');
-    for (let n = parts.length; n > 0 && depth < 5; n--) {
-      const target = info.imports.get(parts.slice(0, n).join('.'));
-      const next = target && files.get(target.path);
-      if (next) return homeOf(next, [target.name, ...parts.slice(n)].filter(Boolean).join('.'), depth + 1);
-    }
-    return `${info.path}#${parts.at(-1)}`;
-  };
-
-  const routers = new Map(); // "file#name" → { prefix, guards }
-  const mounts = new Map(); // "file#name" → [{ by, prefix, guards }]
-  for (const info of files.values()) {
-    for (const l of info.lines) {
-      const made = /^\s*(\w+)\s*(?::\s*\w+\s*)?=\s*(?:\w+\.)?(APIRouter|Blueprint)\(/.exec(l.code);
-      if (made) {
-        const { args } = callsIn(l.code, /(^|\.)(APIRouter|Blueprint)$/)[0];
-        routers.set(`${info.path}#${made[1]}`, { prefix: constant(named(args, 'prefix') ?? named(args, 'url_prefix')), guards: checksIn(args) });
-      }
-      if (!/include_router|register_blueprint/.test(l.code)) continue;
-      for (const c of callsIn(l.code, /\.(include_router|register_blueprint)$/)) {
-        const key = homeOf(info, c.args[0] ?? '');
-        if (!mounts.has(key)) mounts.set(key, []);
-        mounts.get(key).push({ by: `${info.path}#${c.name.split('.').at(-2)}`, prefix: constant(named(c.args, 'prefix') ?? named(c.args, 'url_prefix')), guards: checksIn(c.args) });
-      }
-    }
-    // @bp.before_request: a check that runs before everything on this blueprint.
-    for (const fn of info.functions) {
-      const on = fn.decorators.map((d) => /^@(\w+)\.before_request\b/.exec(d)?.[1]).find(Boolean);
-      const key = `${info.path}#${on}`;
-      if (on && routers.has(key) && /login|session|token|auth|current_user|g\.user/i.test(fn.code)) routers.get(key).guards.push('before_request');
-    }
-  }
-  const placesOf = (key, seen = []) => {
-    const own = routers.get(key) ?? { prefix: '', guards: [] };
-    const found = seen.includes(key) ? [] : mounts.get(key) ?? [];
-    if (!found.length) return [own];
-    return found.slice(0, 4).flatMap((m) => placesOf(m.by, [...seen, key]).map((up) => ({ prefix: `${up.prefix}/${m.prefix}/${own.prefix}`, guards: [...up.guards, ...m.guards, ...own.guards] })));
-  };
-
   for (const info of files.values()) {
     for (const fn of info.functions) {
+      // Google and Firebase: one function, one address
+      if (!fn.route && fn.decorators.some((d) => /^@(?:functions_framework\.http|https_fn\.on_request)\b/.test(d))) add(info, fn, { methods: ['ALL'], path: `/${fn.name}`, guards: [], handler: describe(fn.code, fn.params.join(',')) });
       if (!fn.route) continue;
       const decorators = fn.decorators.join('\n');
-      const declared = /methods\s*=\s*[[(]([^\])]*)/.exec(decorators)?.[1];
-      const methods = declared ? [...declared.matchAll(/["'](\w+)["']/g)].map((m) => m[1].toUpperCase()) : [fn.route[1] === 'route' ? 'GET' : fn.route[1].toUpperCase()];
-      const guards = fn.decorators.filter((d) => /login|auth(?!or(?!i[sz]))|token|jwt|permission|role|admin|protected|secured/i.test(d) && !ROUTE.test(d) && !hasOtherJob(/^@([\w.]*)/.exec(d)?.[1] ?? '') && !/\boptional\s*=\s*True\b/.test(d)).map((d) => brief(d, 50));
+      const declared = /\bmethods?\s*=\s*(?:[[(]([^\])]*)|(["']\w+["']))/.exec(decorators);
+      const methods = declared ? [...(declared[1] ?? declared[2]).matchAll(/["'](\w+)["']/g)].map((m) => m[1].toUpperCase()) : [fn.route[1] === 'route' ? 'GET' : fn.route[1].toUpperCase()];
+      const guards = fn.decorators.filter((d) => isGuard(d) && !ROUTE.test(d)).map((d) => brief(d, 50));
       if (asksLogin(fn.params.join(',')) || fn.params.some((p) => aliases.has(/^\w+\s*:\s*(\w+)/.exec(p)?.[1]))) guards.push('Depends(…)');
       if (asksLogin(/\bdependencies\s*=\s*\[([\s\S]*)/.exec(decorators)?.[1])) guards.push('dependencies');
       const router = /^@([\w.]+)\.\w+\(/.exec(fn.decorators.find((d) => ROUTE.test(d)))?.[1] ?? '';
-      const at = `${info.path}#${router}`;
-      for (const place of placesOf(routers.has(at) || mounts.has(at) ? at : homeOf(info, router))) {
-        add(info, fn, { methods, path: `${place.prefix}/${fn.route[2] ?? ''}`, guards: [...place.guards, ...guards], handler: describe(fn.code, fn.params.join(',')) });
+      const own = inDecorator(info, fn, decorators);
+      for (const place of placesAt(info, router)) {
+        add(info, fn, { methods: own.methods ?? methods, path: `${place.prefix}/${own.prefix}/${fn.route[2] ?? own.path}`, guards: own.isOpen ? [] : [...place.guards, ...own.guards, ...guards], open: own.isOpen, handler: describe(fn.code, fn.params.join(',')) });
       }
     }
   }
+}
+
+// Django Ninja says auth=… or auth=None there, Chalice authorizer=…, and Litestar guards=[…], also for a whole class with a path of its own.
+function inDecorator(info, fn, decorators) {
+  const out = { prefix: '', path: '', guards: [], isOpen: false };
+  const { text: all } = info.file;
+  if (/^[ \t]*(?:import[ \t]+azure\.functions|from[ \t]+azure[ \t]+import[ \t]+functions)\b/m.test(all)) {
+    // @app.route(route='orders/{id}', auth_level=func.AuthLevel.ANONYMOUS). Every other level asks for a key.
+    const level = /\bauth_level\s*=\s*[\w.]*AuthLevel\.(\w+)/.exec(decorators)?.[1] ?? /\bhttp_auth_level\s*=\s*[\w.]*AuthLevel\.(\w+)/.exec(all)?.[1] ?? 'FUNCTION';
+    return { ...out, prefix: 'api', path: /\broute\s*=\s*["']([^"']*)["']/.exec(decorators)?.[1] ?? fn.name, guards: /anonymous/i.test(level) ? [] : ['key check'], methods: /\bmethods\s*=/.test(decorators) ? undefined : ['ALL'] };
+  }
+  if (/^[ \t]*from[ \t]+odoo\b/m.test(all)) { // Without a word about it, Odoo asks for a login.
+    const isJson = /\btype\s*=\s*["']json/.test(decorators);
+    return { ...out, guards: /\bauth\s*=\s*["'](?:public|none)["']/.test(decorators) ? [] : ["auth='user'"], methods: /\bmethods\s*=/.test(decorators) ? undefined : [isJson ? 'POST' : 'ALL'] };
+  }
+  const auth = /^[ \t]*from[ \t]+ninja/m.test(all) ? /\bauth\s*=\s*([\w.[(]+)/.exec(decorators)?.[1] : null;
+  if (auth === 'None') out.isOpen = true;
+  else if (auth || /\bauthorizer\s*=/.test(decorators)) out.guards.push('auth');
+  if (!/^[ \t]*from[ \t]+(?:litestar|starlite)\b/m.test(all)) return out;
+  const top = fn.owner ? info.lines.slice(fn.owner.start + 1, fn.owner.end).filter((l) => l.indent === info.lines[fn.owner.start + 1]?.indent).map((l) => l.code.trim()) : [];
+  out.prefix = top.map((c) => /^path\s*(?::\s*\w+\s*)?=\s*["']([^"']*)["']/.exec(c)?.[1]).find(Boolean) ?? '';
+  if (/\bguards\s*=\s*[[(]\s*\w/.test(decorators) || top.some((c) => /^guards\s*=\s*[[(]\s*\w/.test(c))) out.guards.push('guards');
+  return out;
 }
 
 // --- Django: urlpatterns = [path('orders/<int:pk>/', views.order)] ---
@@ -247,18 +204,6 @@ function byDjango({ files, find, inFile, classNamed }, project, add) {
       for (const path of paths) add(fn.info, fn.fn, { methods, path, guards: own.some((d) => OPEN.test(d)) ? [] : [...guards, ...own.map((d) => brief(d, 50))], handler, open: own.some((d) => OPEN.test(d)) });
     }
   }
-}
-
-// A class with the classes of the app it is built on.
-function lineage(start, classNamed) {
-  const all = [start];
-  for (let i = 0; i < all.length && all.length < 12; i++) {
-    for (const base of all[i].cls.bases) {
-      const parent = classNamed(all[i].info, base);
-      if (parent && !all.some((x) => x.cls === parent.cls)) all.push(parent);
-    }
-  }
-  return all;
 }
 
 function ofClass(all, start, { isSet, hasId, everyApi }) {

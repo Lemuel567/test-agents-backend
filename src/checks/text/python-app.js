@@ -4,6 +4,9 @@ import { functionsIn, importsIn, logicalLines, plain } from './python-code.js';
 import { callsIn } from './reading.js';
 
 export const ROUTE = /^@[\w.]+\.(route|get|post|put|patch|delete|api_route|websocket)\(\s*(?:[rf]?["']([^"']*)["'])?/;
+// Bottle and Litestar write it without a name in front: @get('/orders'), @delete('/orders/{id:int}')
+const BARE_ROUTE = /^@(route|get|post|put|patch|delete)\(\s*(?:[rf]?["']([^"']*)["'])?/;
+const HAS_BARE = /^[ \t]*from[ \t]+(?:bottle|litestar|starlite)\b/m;
 const NOT_INPUT = /^(request|req|response|db|session|current_user|user|background_tasks|self)$/;
 // Names that belong to so many libraries that a call to one says nothing about the app's own function of that name.
 const COMMON_NAME = /^(get|post|put|patch|delete|execute|executemany|run|query|filter\w*|find|all|first|one|add|save|update|create|insert|remove|close|open|read|write|send|commit|format|join|split|append|extend|pop|items|keys|values|loads?|dumps?|encode|decode|render|info|debug|error|warning|log|print|search|match|sub|compile|fetch\w*|count|index|replace|strip|set|clear|copy|sort|apply|map|start|stop|connect|login|logout|process|handle|validate|parse|call|exists|order_by|limit|group_by)$/;
@@ -17,7 +20,7 @@ export function readPython(file) {
     const inner = functions.filter((f) => f.start > fn.start && f.end <= fn.end);
     fn.code = body.map((l) => l.code).join('\n');
     fn.own = body.filter((l) => !inner.some((f) => l.line >= f.line && l.line < (lines[f.end]?.line ?? Infinity)));
-    fn.route = fn.decorators.map((d) => ROUTE.exec(d)).find(Boolean) ?? null;
+    fn.route = fn.decorators.map((d) => ROUTE.exec(d) ?? (HAS_BARE.test(file.text) ? BARE_ROUTE.exec(d) : null)).find(Boolean) ?? null;
     fn.entry = fn.route ? valuesInAddress(fn) : tools?.(fn) ? valuesForTool(fn) : /\bgraphene\b|\bstrawberry\b|\bariadne\b/.test(file.text) ? valuesInQuestion(fn, file.text) : new Map();
   }
   return { file, path: file.path, lines, unclosed, functions, classes };
@@ -31,7 +34,7 @@ function valuesInAddress(fn) {
     if (!name || NOT_INPUT.test(name) || /Depends\(|Security\(/.test(p)) continue;
     const inPath = new RegExp(`[<{](?:(\\w+):)?${name}[>}:]`).exec(fn.route[2] ?? '');
     if (/\b(int|float|bool|UUID|date|datetime|Session|Request|Response|BackgroundTasks)\b/.test(type) || /^(int|float|uuid)$/.test(inPath?.[1] ?? '')) continue;
-    if (inPath || /\.(get|post|put|patch|delete)\(/.test(fn.decorators.join(' '))) entry.set(name, { from: name });
+    if (inPath || /[.@](get|post|put|patch|delete)\(/.test(fn.decorators.join(' '))) entry.set(name, { from: name });
   }
   return entry;
 }

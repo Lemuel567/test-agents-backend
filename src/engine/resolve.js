@@ -63,6 +63,14 @@ function shortcuts(project) {
       }
     }
   }
+  // Node's own way, in package.json: "imports": { "#models/*": "./app/models/*.js" }
+  for (const { dir, json } of project.packages) {
+    for (const [from, target] of Object.entries(json.imports && typeof json.imports === 'object' ? json.imports : {})) {
+      const to = typeof target === 'string' ? target : target?.default ?? target?.import;
+      const folder = typeof to === 'string' && to.startsWith('./') ? join(dir, to.replace(/\*.*$/, '')) : null;
+      if (folder !== null) list.push({ dir, prefix: from.replace(/\*.*$/, ''), exact: !from.includes('*'), folder, soft: true });
+    }
+  }
   return list.sort((a, b) => b.prefix.length - a.prefix.length || b.dir.length - a.dir.length);
 }
 

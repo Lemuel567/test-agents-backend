@@ -66,6 +66,17 @@ export function withoutComments(text, lang) {
   return blankComments(text, blank);
 }
 
+/** Whether these come one after the other, at any distance: inOrder(code, /select/i, /\bwhere\b/i). In one pattern that would take long. */
+export function inOrder(text, ...steps) {
+  let rest = text;
+  for (const step of steps) {
+    const m = step.exec(rest);
+    if (!m) return false;
+    rest = rest.slice(m.index + m[0].length);
+  }
+  return true;
+}
+
 // Finds closing marks: `closer(text, /%>/g)(from)` gives { index, stop } or null. Once there are none left, it stops looking.
 export function closer(text, mark) {
   let isOver = false;

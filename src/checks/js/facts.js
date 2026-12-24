@@ -1,6 +1,8 @@
 // Collects what other checks need to know about a file: imports, exports, web addresses it answers, and what its functions do.
+import { createAdonis } from './adonis.js';
 import { calleeName, codeOf, functionName, getProp, insideTry, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
 import { createCallFinder } from './calls.js';
+import { createDecorated } from './decorated.js';
 import { routesOfFile } from './file-routes.js';
 import { createGates, letsAllThrough, LOGIN_CHECK, nameOf, isProgramKey } from './gates.js';
 import { createReader } from './one-function.js';
@@ -130,6 +132,8 @@ export function factRules({ src, taint, facts, file, project }) {
   const about = (fn) => ({ ...known(fn) });
 
   const reader = createReader({ src, taint, about, targetOf, helpersOf, project, file });
+  const decorated = createDecorated({ src, about, guardNames, otherChecks });
+  const inAdonis = createAdonis({ src, taint, about, guardNames, project, file });
   // From servers in which one function answers everything
   const addAddress = ({ asksMethod, handler, ...a }) => facts.routes.push({ ...a, router: '', handler: handler.info ? { ...handler, info: { ...handler.info, asksMethod } } : handler, next: true });
 
@@ -349,7 +353,9 @@ export function factRules({ src, taint, facts, file, project }) {
       const name = calleeName(node);
       if (node.callee.name === 'require' || (node.callee.type === 'MemberExpression' && pathOf(node.callee)?.join('.') === 'require.resolve')) importing(staticString(node.arguments[0]), node);
       if (/^(jest|vi)$/.test(receiverOf(node)?.name ?? '') && name === 'mock') return;
-      if (METHODS.test(name ?? '')) {
+      const listed = inAdonis(node);
+      listed.forEach(addAddress);
+      if (METHODS.test(name ?? '') && !listed.length) {
         const on = receiverOf(node);
         if (!isRouter(on) || (!isMadeHere(on) && isRequest(node))) return;
         // app.route('/x').get(a).post(b)
@@ -416,28 +422,10 @@ export function factRules({ src, taint, facts, file, project }) {
     'MethodDefinition'(node) {
       const name = keyName(node);
       if (name && name !== 'constructor' && isFunction(node.value)) facts.exports[name] ??= about(node.value);
-      // NestJS: @Post('path') on a method of a @Controller('base') class.
-      const owner = node.parent.parent;
-      const isController = (owner.decorators ?? []).find((d) => calleeName(d.expression) === 'Controller');
-      if (!isController) return;
-      const verb = (node.decorators ?? []).find((d) => /^(Get|Post|Put|Patch|Delete|All)$/.test(calleeName(d.expression) ?? ''));
-      if (!verb) return;
-      // By the name of the note, not by what is in it: @Controller('auth') is an address, and @ApiBearerAuth() is only for the docs.
-      const noteOf = (d) => calleeName(d.expression) ?? pathOf(d.expression)?.at(-1) ?? '';
-      const guards = [...(owner.decorators ?? []), ...(node.decorators ?? [])].filter((d) => /^UseGuards$|Auth|Role|Permission|Guard|Protected|Polic(?:y|ies)|Acl/i.test(noteOf(d)) && !/^Api|Public|Skip|Allow/i.test(noteOf(d))).map((d) => src.getText(d).slice(0, 60));
-      const open = (node.decorators ?? []).some((d) => /Public|Skip\w*Auth|AllowAnonymous|NoAuth/i.test(noteOf(d)));
-      facts.routes.push({
-        method: calleeName(verb.expression).toUpperCase(),
-        path: `/${[pathIn(isController.expression.arguments[0]), pathIn(verb.expression.arguments[0])].filter(Boolean).join('/')}`,
-        router: '', line: node.loc.start.line, guards: open ? ['public on purpose'] : guards, handler: { info: about(node.value) }, nest: true,
-      });
+      const address = node.decorators?.length ? decorated(node) : null;
+      if (address) facts.routes.push(address);
     },
   };
-
-  // @Controller('orders') or @Controller({ path: 'orders', version: '1' })
-  function pathIn(node) {
-    return staticString(node) ?? staticString(getProp(node, 'path')?.value);
-  }
 
   function addPrefix(node) {
     const found = prefixIn(node);

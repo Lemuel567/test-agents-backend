@@ -126,7 +126,7 @@ function createSent(fn) {
 
 // The two answers of  condition ? a : b  and  a if condition else b
 function branches(code) {
-  const python = /^(.+?)\s+if\s+.+?\s+else\s+(.+)$/s.exec(code);
+  const python = code.length < 1000 ? /^(.+?)\s+if\s+.+?\s+else\s+(.+)$/s.exec(code) : null;
   if (python) return [python[1], python[2]];
   let depth = 0;
   let from = -1;

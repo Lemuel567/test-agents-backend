@@ -42,7 +42,7 @@ function isLimited(fn, setting, project) {
   const n = namesOf(setting);
   if (isInList(fn, setting)) return true;
   for (const c of comparisons(fn)) {
-    if (!new RegExp(`\\b${n}$`, 'i').test(`${c.left}`.replace(/["'\])]+$/, '')) && !new RegExp(`\\b${n}$`, 'i').test(`${c.right}`.replace(/["'\])]+$/, ''))) continue;
+    if (!new RegExp(`\\b${n}$`, 'i').test(`${c.left}`.slice(-300).replace(/["'\])]+$/, '')) && !new RegExp(`\\b${n}$`, 'i').test(`${c.right}`.slice(-300).replace(/["'\])]+$/, ''))) continue;
     if (/\breturn\b|\bthrow\b|\braise\b|\babort|40[03]|=\s*["'](?:user|customer|member|buyer|student)["']/i.test(fn.text.slice(c.index, c.index + 220))) return true;
   }
   for (const m of fn.text.matchAll(new RegExp(`\\b${n}["'\\])]*\\s*(?:===?|!==?)\\s*(["'\`][^"'\`]*["'\`])`, 'gi'))) if (/\breturn\b|\bthrow\b|\braise\b|\babort|40[03]/i.test(fn.text.slice(m.index, m.index + 220))) return true;

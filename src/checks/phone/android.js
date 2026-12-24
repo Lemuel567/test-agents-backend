@@ -77,7 +77,7 @@ function readNetworkRules(file, hit) {
   for (const e of elementsOf(file.text)) {
     if (!/^(base|domain)-config$/.test(e.name)) continue;
     const line = file.lineAt(e.index);
-    const domains = [...e.inside.matchAll(/<domain\b[^>]*>\s*([^<\s]+)\s*</g)].map((d) => d[1]).filter((d) => !LOCAL.test(d));
+    const domains = [...e.inside.matchAll(/<domain\b[^<>]*>\s*([^<\s]+)\s*</g)].map((d) => d[1]).filter((d) => !LOCAL.test(d));
     if (e.attributes.cleartextTrafficPermitted === 'true' && (e.name === 'base-config' || domains.length)) hit('phone-no-https', file, line, 'confirmed', e.name === 'base-config' ? 'http:// is allowed for every address' : `http:// is allowed for ${domains.slice(0, 3).join(', ')}`);
     if (/<certificates\s[^>]*src\s*=\s*"user"/.test(e.inside)) hit('tls-check-off', file, line, 'potential', 'Certificates that somebody added to the phone are trusted too');
   }

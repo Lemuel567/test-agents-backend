@@ -5,8 +5,8 @@ import { isExamplePath, isTestPath, languageOf, notHandWritten } from '../src/en
 import { makeProject } from './helpers.js';
 
 test('test files', () => {
-  for (const path of ['src/test/java/shop/CartTest.java', 'tests/cart.py', 'src/cart.spec.ts', 'cypress/e2e/buy.js', 'src/androidTest/java/A.kt', 'benchmarks/run.js', 'conftest.py']) assert.ok(isTestPath(path), path);
-  for (const path of ['src/main/java/com/test/shop/Cart.java', 'src/main/java/org/example/tests/Cart.java', 'src/contest/list.js', 'src/latest.py', 'app/Http/Controllers/TestimonialController.php']) assert.ok(!isTestPath(path), path);
+  for (const path of ['src/test/java/shop/CartTest.java', 'apps/web/mock-server.ts', 'mockApi.js', 'tests/cart.py', 'src/cart.spec.ts', 'cypress/e2e/buy.js', 'src/androidTest/java/A.kt', 'benchmarks/run.js', 'conftest.py']) assert.ok(isTestPath(path), path);
+  for (const path of ['src/main/java/com/test/shop/Cart.java', 'src/hammock/server.js', 'src/helpers/MockServer.ts', 'src/mockups/list.js', 'src/main/java/org/example/tests/Cart.java', 'src/contest/list.js', 'src/latest.py', 'app/Http/Controllers/TestimonialController.php']) assert.ok(!isTestPath(path), path);
 });
 
 test('example files', () => {

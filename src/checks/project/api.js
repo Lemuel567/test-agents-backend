@@ -7,6 +7,7 @@ import { cloudAddresses } from './cloud-functions.js';
 import { createDoes } from './does.js';
 import { phpPages } from './php-pages.js';
 import { checkLogins, COOKIE_LOGIN, HARMLESS, hasLogin, loads, loginOf, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SECRET_IN_PATH, SIGN_UP, spacedPath } from './logins.js';
+import { aboutUnread } from './unread-servers.js';
 
 const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?)(\/|$)/i;
 const OPEN_BY_DESIGN = /(^|\/)(products?|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?)(\/|$)/i;
@@ -55,11 +56,14 @@ export default {
   surface: 'Server addresses (API)',
   fields: ['security', 'reliability'],
   notApplicable: 'No server addresses were found in the code.',
-  applies: (project) => (project.pythonRoutes?.length ?? 0) > 0 || [...(project.facts?.values() ?? [])].some((f) => f.routes.length) || cloudAddresses(project).length > 0 || readApp(project).routes.length > 0 || phpPages(project).length > 0,
+  applies: (project) => (project.pythonRoutes?.length ?? 0) > 0 || [...(project.facts?.values() ?? [])].some((f) => f.routes.length) || cloudAddresses(project).length > 0 || readApp(project).routes.length > 0 || phpPages(project).length > 0 || aboutUnread(project, false) !== null,
 
-  async run({ project, report }) {
+  async run({ project, report, note, cannot }) {
     const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes), ...phpPages(project)];
     project.routes = routes;
+    const unread = aboutUnread(project, routes.length > 0);
+    if (unread && routes.length) note(unread, { incomplete: true });
+    else if (unread) cannot(unread);
     const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || [...(project.facts?.values() ?? [])].some((f) => f.uses.some((u) => u.guards.length)) || hasLogin(project) || Boolean(loginOf(routes)) || routes.some((r) => r.logsIn);
     const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || (r.handler.once && FIRST_START.test(spacedPath(r.path))) || SECRET_IN_PATH.test(r.path) || (HARMLESS.test(r.path) && r.method !== 'DELETE') || (r.method === 'GET' && (OPEN_TO_READ.test(spacedPath(r.path)) || r.isOpen || PUBLIC_PERSON.test(r.path)));
 
@@ -97,7 +101,7 @@ export default {
     }
 
     for (const r of routes) {
-      if (r.handler.byForm && (r.guards.length || r.handler.auth) && !r.handler.role && !r.guards.some(asksRole) && !PUBLIC_PATH.test(spacedPath(r.path))) report({ rule: 'no-owner-check', file: r.file, line: r.line, certainty: 'likely', note: `${r.method} ${r.path}. The ID comes from the form` });
+      if (r.handler.byForm && (r.guards.length || r.handler.auth) && !r.handler.role && !r.guards.some(asksRole) && !PUBLIC_PATH.test(spacedPath(r.path))) report({ rule: 'no-owner-check', file: r.file, line: r.line, certainty: 'likely', note: `${r.method} ${r.path}. The visitor sends the ID` });
       if (/^(POST|ALL)$/.test(r.method) && WEBHOOK_PATH.test(r.path) && r.handler.known !== false && !r.handler.signed && !r.guards.length) report({ rule: 'webhook-not-verified', file: r.file, line: r.line, certainty: r.handler.writes ? 'likely' : 'potential', note: `${r.method} ${r.path}` });
     }
     checkLogins(project, routes, report);
@@ -243,7 +247,7 @@ function javascriptRoutes(project) {
     const file = project.byPath.get(path);
     if (!file || file.isTest || !f.routes.length) continue;
     const own = file.text;
-    const makesApp = /\b(?:express|[fF]astify)(?:['"`]\))?\(|new\s+(?:Hono|Koa|Elysia)|createServer\(/.test(own);
+    const makesApp = /\b(?:express|[fF]astify|polka)(?:['"`]\))?\(|new\s+(?:Hono|Koa|Elysia)|createServer\(/.test(own);
     const catches = globalCatch || /\b(fastify|hono|koa|elysia)\b/i.test(own.slice(0, 3000));
     for (const r of f.routes) {
       const places = r.nest || r.next ? [{ prefix: '', checks: [] }] : placesOf(path, r.router);

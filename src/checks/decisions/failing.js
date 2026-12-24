@@ -120,7 +120,7 @@ const GUARD_KINDS = [
     leaves: /\breturn\b|\bthrow\b|\bnext\s*\(\s*[^\s)]/,
     answers: /\bres\s*\.|\breply\s*\.|\bctx\s*\.\s*(?:status|throw|body|redirect)/,
     rejects: /40[13]|\bnext\s*\(\s*[^\s)]|\bthrow\b|redirect\s*\(/,
-    callback: /\bverify\w*\s*\([^{}]*?\(\s*(\w+)\s*(?::\s*[\w.| ]+)?(?:,\s*(\w+)\s*(?::\s*[\w.| ]+)?)?\s*\)\s*=>\s*\{|\bverify\w*\s*\([^{}]*?function\s*\w*\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*\{/g,
+    callback: /\bverify\w*\s*\([^{}]{0,300}?\(\s*(\w+)\s*(?::\s*[\w.| ]+)?(?:,\s*(\w+)\s*(?::\s*[\w.| ]+)?)?\s*\)\s*=>\s*\{|\bverify\w*\s*\([^{}]{0,300}?function\s*\w*\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*\{/g,
     refusal: /\bres\s*\.\s*(?:status\s*\(\s*40[13]\s*\)|sendStatus\s*\(\s*40[13]\s*\))/g,
   },
   { // @login_required

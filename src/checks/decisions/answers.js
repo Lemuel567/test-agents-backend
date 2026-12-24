@@ -65,7 +65,7 @@ const endOfLine = (text, from) => {
 };
 
 // sendMail({ html: `<p>${req.body.message}</p>` })
-const SENDS_MAIL = /sendMail|send_?mail|sendEmail|send_?email|emails?\.send|sgMail|mailgun|resend\b|transporter|nodemailer|EmailMultiAlternatives|EmailMessage|MIMEText|\bmail\s*\(|PHPMailer|isHTML|MimeMessage|setText\([^)]*,\s*true|IsBodyHtml|smtp|postmark|ses\.send/i;
+const SENDS_MAIL = /sendMail|send_?mail|sendEmail|send_?email|emails?\.send|sgMail|mailgun|resend\b|transporter|nodemailer|EmailMultiAlternatives|EmailMessage|MIMEText|\bmail\s*\(|PHPMailer|isHTML|MimeMessage|setText\([^)]{0,300},\s*true|IsBodyHtml|smtp|postmark|ses\.send/i;
 const CLEANS = /escape|sanitiz|encode|htmlspecialchars|htmlentities|strip_tags|DOMPurify|striptags|HtmlUtils|WebUtility|html\.escape|bleach|markupsafe|xss\(|replace\(\s*\/[<&]/i;
 
 function checkMail(fn, project, report) {

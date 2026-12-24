@@ -31,7 +31,7 @@ function decode(buffer) {
 
 function safePath(raw) {
   const p = raw.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
-  if (!p || p.startsWith('/') || /^[a-z]:/i.test(p) || p.includes('\0') || p.split('/').includes('..')) return null;
+  if (!p || p.length > 1000 || p.startsWith('/') || /^[a-z]:/i.test(p) || p.includes('\0') || p.split('/').includes('..')) return null;
   return p;
 }
 

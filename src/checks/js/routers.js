@@ -5,7 +5,7 @@ export const METHODS = /^(get|post|put|patch|delete|del|all)$/;
 // These give the router back, so that more can follow: new Hono().use(check).get('/x', …)
 const CHAINED = /^(?:use|route|group|guard|mount|register|onBeforeHandle|derive|resolve|state|decorate|model|macro|onError|notFound|basePath|prefix|param|options|head|after)$/;
 const TAKES_PLUGIN = /^(?:register|group|guard)$/;
-const MADE = /^(await\s+)?(express|fastify|Fastify|restify\.createServer|require\(\s*['"`](?:express|fastify)['"`]\s*\))\(|Router\(|new\s+(Hono|Koa|Router|Elysia|OpenAPIHono)\b|express\.Router|jsonServer/;
+const MADE = /^(await\s+)?(express|fastify|Fastify|restify\.createServer|polka|require\(\s*['"`](?:express|fastify|polka)['"`]\s*\))\(|Router\(|new\s+(Hono|Koa|Router|Elysia|OpenAPIHono)\b|express\.Router|jsonServer/;
 const USUAL_NAME = /^(app|router|server|api|fastify|routes?|instance)$/i;
 const HOOKS = /^(preHandler|onRequest|preValidation|preParsing|beforeHandle)$/;
 
@@ -36,7 +36,7 @@ export function createRouters({ src, taint }) {
     if (n.type === 'CallExpression') {
       const name = calleeName(n) ?? '';
       if (name === 'route' && n.arguments.length < 2) return true;
-      return METHODS.test(name) || CHAINED.test(name) ? isRouter(receiverOf(n), depth + 1) : /^(?:express|fastify)$|Router$/i.test(name) && isMade(n);
+      return METHODS.test(name) || CHAINED.test(name) ? isRouter(receiverOf(n), depth + 1) : /^(?:express|fastify|polka)$|Router$/i.test(name) && isMade(n);
     }
     if (n.type === 'MemberExpression') return n.object.type === 'ThisExpression' && isOwnField(propName(n));
     if (n.type !== 'Identifier') return false;
