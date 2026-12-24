@@ -23,6 +23,15 @@ test('a flawed app gets a clear verdict, a clean one a good score', async () => 
   assert.equal(field(good, 'security').score, 100);
 });
 
+test('what an app is built with comes from code of the right language', () => {
+  const built = (files) => buildReport({ name: 'Shop', project: makeProject(files, { pkg: null }), hits: [], runs: [] }).app.frameworks;
+  assert.deepEqual(built({ 'names.js': "export const NAMES = ['org.springframework', 'Illuminate\\\\Http', 'Microsoft.AspNetCore'];\nexport const text = `\nimport flask\n`;\n" }), []);
+  assert.deepEqual(built({ 'src/Shop.java': 'import org.springframework.boot.SpringApplication;\n\nclass Shop {}\n' }), ['Spring']);
+  assert.deepEqual(built({ 'app/Cart.php': '<?php\nuse Illuminate\\Http\\Request;\n' }), ['Laravel']);
+  assert.deepEqual(built({ 'Cart.cs': 'using Microsoft.AspNetCore.Mvc;\n' }), ['ASP.NET Core']);
+  assert.deepEqual(built({ 'app.py': 'from flask import Flask\n' }), ['Flask']);
+});
+
 test('no field scores better than its worst flaw allows', () => {
   const scoreWith = (...hits) => field(buildReport({ name: 'Shop', hits: hits.map(([rule, certainty = 'confirmed']) => ({ rule, certainty, check: 'x' })), runs: [{ id: 'x', surface: 'X', fields: ['security', 'setup'], status: 'checked' }], project: makeProject({}) }), 'security').score;
   assert.equal(scoreWith(), 100);

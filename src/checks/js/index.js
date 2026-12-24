@@ -16,7 +16,7 @@ import { createLinks, handoverRules } from './handover.js';
 import { integrityRules } from './integrity.js';
 import { logicRules } from './logic.js';
 import { serverRules } from './server.js';
-import { sideOf } from './side.js';
+import { sideOf, usesReact } from './side.js';
 import { createTaint } from './taint.js';
 import { scriptsIn } from './scripts.js';
 
@@ -199,7 +199,7 @@ export default {
         for (const h of hits) found.items.push({ ...h, file: file.path });
         for (const m of messages) {
           const entry = CORE[m.ruleId];
-          if (!entry) continue;
+          if (!entry || (m.ruleId.startsWith('react-hooks/') && !usesReact(file, project))) continue;
           const lines = file.lines;
           if (/eslint-disable/.test(lines[m.line - 1] ?? '') || /eslint-disable-next-line/.test(lines[m.line - 2] ?? '')) continue;
           const name = /['"`]([^'"`]+)['"`]/.exec(m.message)?.[1];
@@ -209,7 +209,7 @@ export default {
           if (m.ruleId === 'no-unused-expressions' && m.line === m.endLine && /,/.test(lines[m.line - 1]) && /\+\+|--|[^=!<>]=(?![=>])|\w\(/.test(lines[m.line - 1].slice(m.column - 1, m.endColumn))) continue;
           if (/-has-content$/.test(m.ruleId) && lines.slice(m.line - 1, m.line + 25).join('\n').split('>')[0].includes('{...')) continue;
           if (m.ruleId === 'no-unused-vars' && (current.declared.has(`${m.line}:${name}`) || current.declaredRanges.some(([a, b]) => m.line >= a && m.line <= b) || /\.d\.ts$/.test(file.path))) continue;
-          const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? 'confirmed', note: noteFor(m.ruleId, m.message) ?? undefined };
+          const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? (/neither a React function/.test(m.message) ? 'likely' : 'confirmed'), note: noteFor(m.ruleId, m.message) ?? undefined };
           if (m.ruleId === 'no-undef') {
             if (autoImports || KNOWN_GLOBALS.has(name) || current.implied.has(name)) continue;
             const isModule = fileFacts.imports.length || /^[ \t]*export\s/m.test(script.code);

@@ -55,6 +55,21 @@ for (const [rule, name, flawed, clean] of CASES) {
   });
 }
 
+test('names that start with "use" only mean something special in React', async () => {
+  const hooks = async (files, dependencies) => (await runCheck(check, makeProject(files, { pkg: { dependencies } }))).filter((h) => h.rule === 'hook-rules').map((h) => `${h.certainty} ${h.file}:${h.line}`);
+  const own = "import { useOf } from './tools.js';\nexport function listOf(name) {\n  return useOf(name);\n}\n";
+  const cart = (first) => `${first}import { useCart } from './cart';\nexport function total(isOpen) {\n  return isOpen ? useCart().total : 0;\n}\n`;
+  assert.deepEqual(await hooks({ 'src/lists.js': own }, { express: '^5.0.0' }), []);
+  assert.deepEqual(await hooks({ 'src/total.js': cart(''), 'src/A.vue': `<template><p>{{ a }}</p></template>\n<script setup>\n${cart('')}const a = total(true);\n</script>\n` }, { vue: '^3.0.0' }), []);
+  // One project with a React app, a Vue app and a server
+  const all = { react: '^19.0.0', vue: '^3.0.0', express: '^5.0.0' };
+  assert.deepEqual(await hooks({ 'web/total.js': cart("import { ref } from 'vue';\n"), 'server/lists.js': `import express from 'express';\n${own}` }, all), []);
+  // In React the order counts, also in files that do not name it
+  assert.deepEqual(await hooks({ 'src/total.js': cart('') }, { react: '^19.0.0', 'react-dom': '^19.0.0' }), ['likely src/total.js:3']);
+  assert.deepEqual(await hooks({ 'src/Total.jsx': "import { useCart } from './cart';\nexport function Total({ isOpen }) {\n  if (!isOpen) return null;\n  return <p>{useCart().total}</p>;\n}\n" }, {}), ['confirmed src/Total.jsx:4']);
+  assert.deepEqual(await hooks({ 'page.js': 'const { useState } = React;\nfunction Total({ isOpen }) {\n  if (!isOpen) return null;\n  const [n] = useState(0);\n  return n;\n}\n' }, {}), ['confirmed page.js:4']);
+});
+
 test('a broken file is reported with its line', async () => {
   const hits = await runCheck(check, makeProject({ 'src/a.js': 'const a = 1;\nfunction b( {\n  return a;\n}\n' }, { pkg }));
   assert.equal(hits[0].rule, 'syntax-error');

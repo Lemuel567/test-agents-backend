@@ -30,3 +30,13 @@ export function sideOf(file, project) {
   if (hasJsx) return 'browser';
   return 'both';
 }
+
+const REACT = /(?:\bfrom\s*|\brequire\(\s*|\bimport\s*\(?\s*)['"](?:[\w@/.-]*\bp?react\b[\w@/.-]*|next(?:\/[\w@/.-]*)?|gatsby|swr)['"]|\bReact\.use[A-Z]|=\s*React\s*[;\n]/;
+const NOT_REACT = /(?:\bfrom\s*|\brequire\(\s*)['"](?:#imports|vue|vuex|vue-[\w-]+|pinia|@vueuse\/[\w-]+|svelte|solid-js|@solidjs\/[\w-]+|@builder\.io\/qwik[\w-]*)(?:\/[\w/.-]*)?['"]/;
+
+// Whether a file belongs to pages made with React. Elsewhere, a name that starts with "use" means nothing special.
+export function usesReact(file, project) {
+  if (REACT.test(file.text)) return true;
+  if (/^(vue|svelte|astro)$/.test(file.lang) || NOT_REACT.test(file.text)) return false;
+  return /\.[jt]sx$/.test(file.path) || (project.hasPackage('react', 'preact', 'react-native') && sideOf(file, project) !== 'server');
+}

@@ -165,20 +165,20 @@ const FRAMEWORKS = [
 
 function frameworksOf(project) {
   const found = FRAMEWORKS.filter(([name]) => project.hasPackage(name)).map(([, label]) => label);
-  const code = project.codeText;
-  const add = (re, label) => re.test(code) && found.push(label);
-  add(/^[ \t]*(from|import)\s+django\b/m, 'Django');
-  add(/^[ \t]*(from|import)\s+flask\b/m, 'Flask');
-  add(/^[ \t]*(from|import)\s+fastapi\b/m, 'FastAPI');
-  add(/\bIlluminate\\/, 'Laravel');
-  add(/\bSymfony\\/, 'Symfony');
-  add(/org\.springframework/, 'Spring');
-  add(/Microsoft\.AspNetCore/, 'ASP.NET Core');
+  // Each name is only looked for in the code of its own language.
+  const add = (lang, re, label) => project.files.some((f) => lang.test(f.lang) && !f.isTest && re.test(f.text)) && found.push(label);
+  add(/^python$/, /^[ \t]*(from|import)\s+django\b/m, 'Django');
+  add(/^python$/, /^[ \t]*(from|import)\s+flask\b/m, 'Flask');
+  add(/^python$/, /^[ \t]*(from|import)\s+fastapi\b/m, 'FastAPI');
+  add(/^php$/, /\bIlluminate\\/, 'Laravel');
+  add(/^php$/, /\bSymfony\\/, 'Symfony');
+  add(/^(java|kotlin|scala)$/, /org\.springframework/, 'Spring');
+  add(/^csharp$/, /Microsoft\.AspNetCore/, 'ASP.NET Core');
   if (project.all.some((f) => /ActionController|Rails\.application/.test(f.lang === 'ruby' ? f.text : ''))) found.push('Rails');
   if (project.all.some((f) => f.name === 'pubspec.yaml' && /flutter:/.test(f.text))) found.push('Flutter');
   if (project.all.some((f) => f.name === 'AndroidManifest.xml')) found.push('Android');
   if (project.all.some((f) => /(^|[/-])Info\.plist$/.test(f.path) && /LSRequiresIPhoneOS|UILaunch/.test(f.text))) found.push('iPhone');
-  add(/^[ \t]*(from|import)\s+(openai|anthropic|langchain\w*|llama_index|transformers|google\.generativeai)\b/m, 'AI model');
+  add(/^python$/, /^[ \t]*(from|import)\s+(openai|anthropic|langchain\w*|llama_index|transformers|google\.generativeai)\b/m, 'AI model');
   if (project.all.some((f) => f.lang === 'terraform')) found.push('Terraform');
   return [...new Set(found)];
 }
