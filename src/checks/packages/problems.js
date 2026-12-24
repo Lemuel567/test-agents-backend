@@ -155,6 +155,7 @@ async function lookUpOthers(project, { problems, report, note, cannot, isOnly, s
     if (isOnly && !lists.packages.length && !boot.packages.length) cannot(text);
     else note(text, { incomplete: names.length > lists.packages.length });
   }
+  if (lists.unknown.length) note(`Copied libraries that do not say their version were not looked up: ${lists.unknown.slice(0, 4).map((n) => plain(n, 80)).join(', ')}${lists.unknown.length > 4 ? ` and ${lists.unknown.length - 4} more` : ''}.`);
   const packages = [...lists.packages, ...boot.packages];
   const { ids, answered } = await osvIds(packages, { note, signal, services, failed });
   const jobs = packages.flatMap((p, i) => ids[i].slice(0, 300).map((id) => ({ p, id })));

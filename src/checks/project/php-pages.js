@@ -34,7 +34,7 @@ export const phpPages = (project) => (project.phpPages ??= findPages(project));
 
 function findPages(project) {
   const infos = (project.phpFiles ?? []).filter((i) => !i.file.isExample);
-  if (!infos.length || FRAMEWORK.test(project.packageText) || project.files.some((f) => f.name === 'artisan' || /^wp-(?:config|load|settings)/.test(f.name))) return [];
+  if (!infos.length || FRAMEWORK.test(project.packageText) || project.copied.some((c) => c.isSystem && c.label !== 'phpMyAdmin') || project.files.some((f) => f.name === 'artisan' || /^wp-(?:config|load|settings)/.test(f.name))) return [];
   // A copied stylesheet can name a theme too. A real one stands next to functions.php.
   if (project.files.some((f) => (/\.php$/.test(f.name) || (f.name === 'style.css' && project.byPath.has(f.path.replace(/style\.css$/, 'functions.php')))) && WORDPRESS.test(f.text.slice(0, 2000)))) return [];
   const app = createPhpApp(infos);

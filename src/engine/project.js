@@ -5,6 +5,9 @@ import { CODE_LANGUAGES, isExamplePath, isTestPath, LANGUAGE_NAMES, languageOf, 
 import { createIgnore } from './gitignore.js';
 import { createResolver } from './resolve.js';
 
+// public/assets/libs/tinymce/package.json belongs to a library, not to the app.
+const IN_LIBRARIES = /(^|\/)(?:assets|public|static|resources|webapp|webcontent|web|www\w*|webroot|js|dist|themes?)\/(?:[^/]+\/)*?(?:libs?|plugins?|vendors?|third-?party)\/[^/]+\//i;
+
 export class SourceFile {
   #lines = null;
   #starts = null;
@@ -93,7 +96,7 @@ export class Project {
   #resolve = null;
   #languages = null;
 
-  constructor({ name, origin, texts, assets = [], copies = [], skippedFolders = [], notes = [], incomplete = false }) {
+  constructor({ name, origin, texts, assets = [], copies = [], copied = [], copiedFiles = new Map(), skippedFolders = [], notes = [], incomplete = false }) {
     this.name = name;
     this.origin = origin;
     this.assets = assets;
@@ -103,15 +106,21 @@ export class Project {
     this.incomplete = incomplete; // True when the app was too large to read completely.
     this.all = [];
     this.files = [];
+    // select2.js next to select2.min.js came from somebody else, unless a package.json shows that the smaller one is made here.
+    const given = new Set([...texts, ...assets].map((f) => f.path));
+    const makers = [...given].filter((p) => /(^|\/)package\.json$/.test(p) && !IN_LIBRARIES.test(p)).map((p) => p.slice(0, -'package.json'.length));
+    const hasTools = (p) => makers.some((dir) => p.startsWith(dir));
+    const hasTwin = (p) => /\.(?:js|css)$/i.test(p) && given.has(p.replace(/\.(\w+)$/, '.min.$1')) && !hasTools(p);
     for (const { path, text } of texts) {
       const file = new SourceFile(path, text);
-      const reason = notHandWritten(path, file.text);
+      const reason = copiedFiles.get(path) ?? notHandWritten(path, file.text, hasTools(path)) ?? (hasTwin(path) ? 'copy of a library' : null);
       this.all.push(file);
       if (reason) this.skippedFiles.push({ path, reason });
       else this.files.push(file);
     }
     // Well-known libraries in folders that are left out otherwise. Only their version matters.
     this.copies = copies.map(({ path, text }) => new SourceFile(path, text));
+    this.copied = copied; // Libraries and systems for PHP that were put into the app by hand. See copied.js.
     this.byPath = new Map(this.all.map((f) => [f.path, f]));
     this.paths = new Set([...this.byPath.keys(), ...assets.map((a) => a.path)]);
     this.isIgnored = createIgnore(this.all.filter((f) => f.name === '.gitignore'));

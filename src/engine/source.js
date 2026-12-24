@@ -2,6 +2,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import yauzl from 'yauzl';
+import { findCopied, versionsOf } from './copied.js';
 import { assetKind, foldersToSkip, LOCK_FILES } from './files.js';
 import { libraryInName } from './libraries.js';
 import { Project } from './project.js';
@@ -37,13 +38,14 @@ function safePath(raw) {
 // Chooses what to read. `list` holds { path, size, read() }.
 async function buildProject(list, { name, origin }) {
   const notes = [];
-  const decide = foldersToSkip(list.map((e) => e.path));
+  const copied = await readCopied(list);
+  const decide = foldersToSkip(list.map((e) => e.path), copied.folders);
   let wanted = list.filter((e) => !decide(e.path));
   const isCode = (e) => /\.(js|jsx|ts|tsx|mjs|cjs|vue|svelte|astro|py|php|rb|java|kt|go|rs|cs|swift|dart|html|css|c|cpp|scala)$/i.test(e.path);
-  let skipKinds = ['tool', 'installed', 'output'];
+  let skipKinds = ['tool', 'installed', 'copied', 'output'];
   if (!wanted.some(isCode) && list.some((e) => decide(e.path)?.kind === 'output' && isCode(e))) {
     // Only finished build files were sent, so look at those instead.
-    skipKinds = ['tool', 'installed'];
+    skipKinds = ['tool', 'installed', 'copied'];
     wanted = list.filter((e) => !skipKinds.includes(decide(e.path)?.kind));
     notes.push('Only finished build files were found, not the source code. Many checks need the source code, so send that if you have it.');
   }
@@ -87,8 +89,27 @@ async function buildProject(list, { name, origin }) {
   if (stopped) notes.push(`The app is very large. Only the first ${MANY.format(texts.length)} files were read.`);
   if (tooBig.length) notes.push(`${tooBig.length === 1 ? 'One file was' : `${MANY.format(tooBig.length)} files were`} too big to read: ${tooBig.slice(0, 3).join(', ')}${tooBig.length > 3 ? ' and others' : ''}.`);
   if (!texts.length) throw new UserError('No readable files were found. Check that you sent the folder with your code in it.');
-  const copies = stopped ? [] : await readCopies(list, decide);
-  return new Project({ name, origin, texts, assets, copies, skippedFolders: [...folders.values()].filter((f) => f.kind !== 'tool'), notes, incomplete: stopped });
+  const copies = stopped ? [] : [...copied.texts, ...(await readCopies(list, decide))];
+  if (copied.list.some((c) => c.product === 'WordPress')) notes.push('WordPress, its known themes and the plugins from its directory were written by others, so their code was not checked. SENTINEL does not look up known problems in plugins and themes. Update them on the dashboard of WordPress, and delete the ones you do not use.');
+  return new Project({ name, origin, texts, assets, copies, copied: copied.list, copiedFiles: copied.files, skippedFolders: [...folders.values()].filter((f) => f.kind !== 'tool'), notes, incomplete: stopped });
+}
+
+// Libraries and systems for PHP that were put into the app by hand: which ones there are, what belongs to them and how old they are.
+async function readCopied(list) {
+  const byPath = new Map(list.map((e) => [e.path, e]));
+  const open = async (path, limit = LIMITS.fileBytes) => (byPath.get(path)?.size <= limit ? decode(await byPath.get(path).read()) : null);
+  const ownName = /"name"\s*:\s*"([^"\n]{1,100})"/.exec((await open('composer.json')) ?? '')?.[1];
+  const { found, folders, files } = findCopied([...byPath.keys()], { ownName });
+  // Composer writes down what it installed. Without its lock file, that list is the only one.
+  const isListed = (path) => byPath.has(path.replace(/[^/]+\/composer\/installed\.json$/, 'composer.lock'));
+  const lists = [...byPath.keys()].filter((p) => /(^|\/)vendor\/composer\/installed\.json$/.test(p) && !isListed(p));
+  const byComposer = [...byPath.keys()].filter((p) => /(^|\/)vendor\/composer\/(?:installed\.(?:json|php)|autoload_real\.php)$/.test(p)).map((p) => p.replace(/composer\/[^/]+$/, ''));
+  const { copied, texts } = await versionsOf(found.filter((f) => !byComposer.some((dir) => `${f.dir}/`.startsWith(dir))), open);
+  for (const path of lists.slice(0, 5)) {
+    const text = await open(path, LIMITS.lockBytes);
+    if (text) texts.push({ path, text });
+  }
+  return { list: copied, texts, folders, files };
 }
 
 // Pages often load jQuery and the like from a folder such as "vendor". Of all that is in there, only those files are read, to see which version they are.

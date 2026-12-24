@@ -1,6 +1,6 @@
 // Turns the known problems of packages into findings, one for each package on the person's own list.
 import semver from 'semver';
-import { stepsFor, stepsForPages, stepsFromHarm } from './advice.js';
+import { stepsFor, stepsForCopied, stepsForPages, stepsFromHarm } from './advice.js';
 import { ORDER } from './words.js';
 
 const worse = (a, b) => (ORDER.indexOf(a) >= ORDER.indexOf(b) ? a : b);
@@ -75,7 +75,7 @@ function reportGroup(key, list, report) {
   const known = `${count} known security problem${count === 1 ? '' : 's'}`;
   const insideNames = [...new Set(inside.map((p) => p.package.name))];
   // One app can hold several old copies of a library.
-  const versions = first.use ? [...new Set(own.map((p) => p.package.version))].sort(semver.compare) : own.slice(0, 1).map((p) => p.package.version);
+  const versions = first.use || first.copied ? [...new Set(own.map((p) => p.package.version))].sort((a, b) => semver.compare(semver.coerce(a) ?? '0.0.0', semver.coerce(b) ?? '0.0.0')) : own.slice(0, 1).map((p) => p.package.version);
   const called = first.boot ? name : versions.length > 3 ? `${versions.length} old versions of ${name}` : `${name} ${versions.join(', ').replace(/, (?!.*, )/, ' and ')}`;
   const has = versions.length > 1 ? 'have' : 'has';
   // Some package lists do not say which package needs this one.
@@ -89,7 +89,7 @@ function reportGroup(key, list, report) {
   const why = `${rating} SENTINEL cannot tell whether your app uses the affected part, so it is rated ${dev ? 'low here, because the running app does not use the package' : `${severity} here`}.`;
   const shared = {
     rule: 'vulnerable-package', group: key, title: dev ? `${title}, in tools for making or installing the app` : title, severity, why,
-    cvss: dev ? null : worst.vector, score: dev ? null : worst.score, fix: (first.use ? stepsForPages(name, own) : stepsFor({ ecosystem, name, own, inside, isAlone, advice: first.advice })).join(' '), links: linksOf(all),
+    cvss: dev ? null : worst.vector, score: dev ? null : worst.score, fix: (first.use ? stepsForPages(name, own) : own.length && own.every((p) => p.package.copied) ? stepsForCopied({ ecosystem, name, own }) : stepsFor({ ecosystem, name, own, inside, isAlone, advice: first.advice })).join(' '), links: linksOf(all),
   };
   if (first.boot) { // The packages of one app come from one line, so they are named together.
     for (const app of new Set(list.map((p) => p.package.boot))) {

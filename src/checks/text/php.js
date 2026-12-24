@@ -117,8 +117,8 @@ function checkFile(info, app, project, changed) {
 
     for (const c of callsIn(bare, /^mysql_(connect|query|fetch_\w+|select_db|num_rows|real_escape_string|error|pconnect|result)$/)) hit('removed-function', line, 'confirmed', `${c.name}()`);
     for (const c of callsIn(code, /^(mysqli_connect|mysqli|PDO|mysql_connect|mysqli_real_connect|pg_connect)$/)) checkConnection(c, line, hit);
-    if (/\b(display_errors)['"]?\s*,\s*['"]?(1|on|true|E_ALL)/i.test(code)) hit('error-details-leak', line, 'likely', 'display_errors shows PHP errors to every visitor');
-    if (/\b(die|exit|echo|print)\b[\s\S]*(mysqli_error|mysql_error|->error\b|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
+    if (/\bdisplay_errors['"]?\s*,\s*['"]?(?:1|on|true|E_ALL)/i.test(code)) checkShownErrors(list, i, file, project, hit);
+    if (/\b(die|exit|echo|print)\b[\s\S]{0,3000}?(mysqli_error|mysql_error|->error\b|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
     if (/^\s*extract\s*\(\s*\$_(GET|POST|REQUEST)/.test(code)) hit('mass-assignment', line, 'confirmed', 'extract() lets visitors set any variable');
     for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate)$/)) if (!/(?:Request|Response|Http|Validator|Mail\w*|Event|Job|Notification)::/.test(c.name) && /\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) hit('mass-assignment', line, 'likely', 'The whole request is passed on');
     // Twig: $twig->createTemplate($text), Laravel: Blade::render($text)
@@ -222,6 +222,24 @@ function checkQueries(s, taintOf, checked, hit) {
       if (weak && !/^\s*\{?\$(id|\w+_id|limit|offset|start|count|page|total|table|prefix|wpdb)\b/i.test(weak.expression)) hit('sql-string-building', s.line, 'potential', `${brief(weak.expression)} is joined into the query`);
     }
   }
+}
+
+// PHP errors on the page help while an app is made: if (DEBUG) { … }, or case 'development':. Then it depends on the mode that the app is in by itself.
+const WHILE_MADE = /(?:^|[^a-z])(?:dev\w*|debug\w*|local\w*|staging|test\w*)(?![a-z])/i;
+function checkShownErrors(list, i, file, project, hit) {
+  const s = list[i];
+  const says = 'display_errors shows PHP errors to every visitor';
+  if (WHILE_MADE.test(file.name) || /\bCI_ENV\s+["']?production/.test(project.all.find((f) => f.name === '.htaccess')?.text ?? '')) return;
+  const start = list.findLastIndex((x, k) => k < i && x.end === '{' && x.level < s.level);
+  const question = start < 0 ? (/^\s*if\b/.test(s.code) ? s.code : '') : list[start].code;
+  const isSetTo = (name) => new RegExp(String.raw`\bdefine\s*\(\s*['"]${name}['"]\s*,([^;\n]*)|\bconst\s+${name}\s*=([^;\n]*)`).exec(project.codeText)?.slice(1).find(Boolean) ?? '';
+  const name = /\b(?:switch|if|elseif)\s*\(\s*!?\s*(?:defined\s*\(\s*['"]\w+['"]\s*\)\s*&&\s*)?([A-Z]\w{1,40})\b/.exec(question)?.[1];
+  const labels = list.slice(start + 1, i + 1).filter((x) => x.level === s.level).flatMap((x) => [...x.code.matchAll(/\bcase\s*(['"])(\w+)\1\s*:|\b(break)\b/g)]);
+  const mode = /\bswitch\b/.test(question) ? labels.slice(labels.findLastIndex((m) => m[3]) + 1).map((m) => m[2]) : /={2,3}\s*['"](\w+)/.exec(question)?.slice(1) ?? [];
+  if (!mode.some((m) => WHILE_MADE.test(m)) && !WHILE_MADE.test(name ?? question)) return hit('error-details-leak', s.line, 'likely', says);
+  const value = name ? isSetTo(name) : '';
+  const normal = /(['"])(\w+)\1\s*\)?\s*$/.exec(value)?.[2] ?? /^\s*(true|1)\b/i.exec(value)?.[1];
+  if (normal && (mode.length ? mode.includes(normal) : /^(?:true|1)$/i.test(normal))) hit('error-details-leak', s.line, 'likely', `${says}, because ${name} is ${/^(?:true|1)$/i.test(normal) ? 'switched on' : `"${normal}"`} unless somebody changes it`);
 }
 
 // A login check that sends people away but lets the rest of the page run.

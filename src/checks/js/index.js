@@ -231,8 +231,8 @@ export default {
         if (/call stack|too much recursion/i.test(failure?.message ?? '')) throw new TooDeep();
         if (failure) {
           const flow = /@flow\b/.test(script.code.slice(0, 500));
-          // A page that a program puts together is only complete once it runs. In PHP, \" and ' . $x . ' give that away.
-          const templated = script.isPart ? /<\?|<%|\{\{|\{%/.test(script.code) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]/.test(script.code)) : /<%|\{%|\{\{[^{}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
+          // A page that a program puts together is only complete once it runs. In PHP, \" and ' . $x . ' and '; echo ' give that away.
+          const templated = script.isPart ? /<\?|<%|\{\{|\{%/.test(script.code) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]|["']\s*;\s*(?:echo|print)\b/.test(script.code)) : /<%|\{%|\{\{[^{}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
           if (!flow && !templated) found.items.push({ rule: 'syntax-error', file: file.path, line: failure.line, certainty: 'confirmed', note: failure.message.replace(/^Parsing error:\s*/, '').split('\n')[0] });
           continue;
         }

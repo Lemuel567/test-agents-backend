@@ -124,16 +124,16 @@ const TOOL_FOLDERS = new Set(['.git', '.svn', '.hg', '.idea', '.vs', '__macosx']
 const OUTPUT = new Set(['.next', '.nuxt', '.output', '.svelte-kit', '.angular', '.turbo', '.cache', '.parcel-cache', '.cxx', '.vercel', '.netlify', '.serverless', '.expo', '.dart_tool', '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', '.tox', '.nyc_output', 'coverage', 'htmlcov', 'storybook-static', 'deriveddata', '.cxx', '.externalnativebuild', 'xcuserdata']);
 // These names are only build output when they sit next to a file that produces them.
 const OUTPUT_NEXT_TO = {
-  dist: /^(package\.json|setup\.py|pyproject\.toml|angular\.json)$/,
-  build: /^(package\.json|setup\.py|pyproject\.toml|build\.gradle(\.kts)?|cmakelists\.txt|pubspec\.yaml)$/,
+  dist: /^(package\.json|setup\.py|pyproject\.toml|angular\.json|build\.xml)$/,
+  build: /^(package\.json|setup\.py|pyproject\.toml|build\.gradle(\.kts)?|build\.xml|cmakelists\.txt|pubspec\.yaml)$/,
   out: /^(package\.json|next\.config\.\w+)$/,
   target: /^(pom\.xml|cargo\.toml|build\.sbt)$/,
   bin: /\.(cs|fs|vb)proj$/,
   obj: /\.(cs|fs|vb)proj$/,
 };
 
-// Decides which folders to leave out, from the list of all paths.
-export function foldersToSkip(paths) {
+// Decides which folders to leave out, from the list of all paths. copied: folders that hold a well-known library or system, see copied.js.
+export function foldersToSkip(paths, copied = new Set()) {
   const siblings = new Map();
   const venvs = new Set();
   for (const p of paths) {
@@ -155,6 +155,7 @@ export function foldersToSkip(paths) {
     if (!above && dir) {
       if (TOOL_FOLDERS.has(name)) result = { dir, kind: 'tool' };
       else if (INSTALLED.has(name) || /\.(?:xc)?framework$/.test(name) || venvs.has(dir)) result = { dir, kind: 'installed' };
+      else if (copied.has(dir)) result = { dir, kind: 'copied' };
       else if (OUTPUT.has(name)) result = { dir, kind: 'output' };
       else if (OUTPUT_NEXT_TO[name] && (siblings.get(parent) ?? []).some((s) => OUTPUT_NEXT_TO[name].test(s))) result = { dir, kind: 'output' };
     }
@@ -171,25 +172,44 @@ const LIBRARY_NAME = /(^|\/)(jquery|bootstrap|popper|angular|vue|react|react-dom
 
 // What tools write at the top of the files they make. "The id is auto-generated" in somebody's own code does not count, and neither does @GeneratedValue.
 const MADE_BY_TOOL = [
-  /^\W*(?:@generated\b|<auto-?generated)/im,
+  /^[^\w\n]*(?:@generated\b|<auto-?generated)/im,
   /^[ \t]*@(?:\w+\.)*Generated\b/m,
-  /^\W*(?:(?:(?:this|the) )?(?:file|code|class|module|source|commands|mocks)\b.{0,60}?\b)?(?:auto(?:matically)?[- ]?)?generated (?:by (?!hand)|from |with |using |code\b|file\b)/im,
-  /^\W*(?:this|the) (?:file|code|class|module|source)\b.{0,60}\bauto(?:matically)?[- ]?generated\b/im,
-  /^\W*auto(?:matically)?[- ]?generated\W*$/im,
+  /^[^\w\n]*(?:(?:(?:this|the) )?(?:file|code|class|module|source|commands|mocks)\b.{0,60}?\b)?(?:auto(?:matically)?[- ]?)?generated (?:by (?!hand)|from |with |using |code\b|file\b)/im,
+  /^[^\w\n]*(?:this|the) (?:file|code|class|module|source)\b.{0,60}\bauto(?:matically)?[- ]?generated\b/im,
+  /^[^\w\n]*auto(?:matically)?[- ]?generated[^\w\n]*$/im,
   /\bDO NOT (?:EDIT|MODIFY)\b/,
   /\bdo not (?:edit|modify) (?:(?:this|the) (?:file|code|class)\b|(?:it )?(?:manually|directly|by hand)\b)/i,
 ];
 
 // Says why a file is not somebody's own work, or null when it is.
-export function notHandWritten(path, text) {
+// Libraries say in their first comment which version they are, under which licence and where they come from. With /*! that comment even stays when the file is made smaller.
+// "main.js" and the like come with many page templates too, but people go on writing in those.
+const OWN_NAME = /(^|\/)(?:main|apps?|index|scripts?|custom[\w-]*|site|styles?|theme|global|common|functions|dashboard|admin|login|home)\.(?:js|css)$/i;
+// The usual words about a licence name a version and an address too, but those are of the licence.
+const LICENCE_WORDS = /https?:\/\/(?:www\.)?(?:apache|opensource|gnu|mozilla|creativecommons|spdx|eclipse|unlicense)\.org\S*|\bLicen[cs]e,?\s+(?:version|v\.?)\s*\d[\d.]*|\bversion\s+\d[\d.]*\s+of\s+the\b|\b(?:A?GPL|LGPL|MPL|EPL|Apache|BSD|CC[ -]BY)\S*[ -]v?\d[\d.]*/gi;
+const GIVEN_FOLDER = /(^|\/)(?:assets?|public|static|resources|webapp|webcontent|wwwroot|webroot|libs?|vendors?|plugins?|third-?party|js|javascripts?|scripts|css|dist)\//i;
+// hasTools: a package.json stands above the file. Then its own code can carry such a comment too.
+export function saysItIsLibrary(path, text, hasTools = false) {
+  if (OWN_NAME.test(path) || (hasTools && (/(^|\/)src\//.test(path) || !GIVEN_FOLDER.test(path)))) return false;
+  const [, mark, written] = /^[\s;]*(?:(?:['"]use strict['"]|@charset "[\w-]+");?\s*)?\/\*([!*]?)([\s\S]{15,1800}?)\*\//.exec(text.slice(0, 2600)) ?? [];
+  if (!written || /\b(?:Theme|Plugin) Name\s*:/.test(written)) return false;
+  const comment = written.replace(LICENCE_WORDS, ' licence ');
+  const hasVersion = /\bv(?:er(?:sion)?)?[.:\s]*\d+\.\d+|\b\d+\.\d+\.\d+\b/i.test(comment);
+  const hasLicence = /licen[cs]e|copyright|\(c\)|©|\bMIT\b|\bGPL\b/i.test(comment);
+  const hasPage = /https?:\/\/(?!localhost|127\.)|\b[\w-]+\.(?:com|net|org|io|dev)\/\w/i.test(comment);
+  return hasLicence && (mark === '!' ? hasVersion || hasPage : hasVersion && hasPage);
+}
+
+export function notHandWritten(path, text, hasTools = false) {
   if (/[.-]min\.(js|css|mjs)$/i.test(path) || /\.(bundle|chunk)\.(js|css)$/i.test(path) || /\.map$/i.test(path)) return 'compressed file';
+  if (/\.html?$/i.test(path) && text.length < 1000 && /<title>\s*403 Forbidden\s*<\/title>|Directory access is forbidden/i.test(text)) return 'only hides the list of files';
   if (/(^|\/)(windows|linux)\/(runner|flutter)\/[^/]+\.(cc|cpp|h)$/.test(path)) return 'made by Flutter';
   if (!/\.(js|mjs|cjs|css|ts|jsx|tsx|py|php|java|go|cs|rb|kt|dart|rs|c|h|cc|cpp|cxx|hpp|swift|scala)$/i.test(path)) return null;
   const head = text.slice(0, 1500);
   if (MADE_BY_TOOL.some((pattern) => pattern.test(head)) && !/create[- ]react[- ]app|bootstrapped/i.test(head)) return 'generated file';
   if (/\bmoduleOverrides\b/.test(text) && /\bHEAPU8\b/.test(text)) return 'generated file'; // C++ that Emscripten turned into JavaScript
   if (LIBRARY_NAME.test(path) && (text.length > 30000 || /@license|\(c\)|copyright|licensed under|^\s*\/\*!/i.test(head))) return 'copy of a library';
-  if (/\.(js|mjs|cjs|css)$/i.test(path) && beginsAsLibrary(text)) return 'copy of a library';
+  if (/\.(js|mjs|cjs|css)$/i.test(path) && (beginsAsLibrary(text) || saysItIsLibrary(path, text, hasTools))) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && text.length > 4000) {
     let newlines = 0;
     for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) newlines++;

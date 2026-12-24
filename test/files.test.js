@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { isExamplePath, isTestPath, languageOf, notHandWritten } from '../src/engine/files.js';
+import { makeProject } from './helpers.js';
 
 test('test files', () => {
   for (const path of ['src/test/java/shop/CartTest.java', 'tests/cart.py', 'src/cart.spec.ts', 'cypress/e2e/buy.js', 'src/androidTest/java/A.kt', 'benchmarks/run.js', 'conftest.py']) assert.ok(isTestPath(path), path);
@@ -37,4 +38,42 @@ test('files that a tool made are left out, and own files that only talk about it
 
 test('languages of page templates', () => {
   for (const path of ['a.ejs', 'a.html.erb', 'a.cshtml', 'a.jsp', 'a.aspx', 'a.hbs', 'a.ftl']) assert.equal(languageOf(path), 'template', path);
+});
+
+test('copies of libraries give themselves away in their first comment', () => {
+  const copies = [
+    ['js/select.js', '/*!\n * Select2 4.0.3\n * https://select2.github.io\n *\n * Released under the MIT license\n */\nvar x;\n'],
+    ['public/js/colpick.js', "/*\ncolpick Color Picker\nCopyright 2013 Jose Vargas. Licensed under GPL license.\nVersion 2.0.2\nFor usage and examples: http://colpick.com/plugin\n*/\nvar x;\n"],
+    ['css/animate.css', '@charset "UTF-8";\n/*!\n * animate.css - http://daneden.me/animate\n * Version - 3.5.1\n * Licensed under the MIT license - http://opensource.org/licenses/MIT\n */\na { color: red }\n'],
+  ];
+  for (const [path, text] of copies) assert.equal(notHandWritten(path, text), 'copy of a library', path);
+  const own = [
+    ['js/cart.js', '/*\n * The basket of the shop, version 1.2.0\n */\nvar x;\n'],
+    ['js/cart.js', '/*\n * Copyright 2024 Our Shop. All rights reserved.\n */\nvar x;\n'],
+    // The version and the address belong to the licence.
+    ['src/server.js', '/*\n * Copyright 2018 Google LLC.\n *\n * Licensed under the Apache License, Version 2.0 (the "License");\n * you may obtain a copy at\n *\n *     http://www.apache.org/licenses/LICENSE-2.0\n */\nconst x = 1;\n'],
+    // People go on writing in the files that a page template begins with.
+    ['js/main.js', '/*!\n * Start Theme v4.0.2 (https://example.com/theme)\n * Licensed under MIT\n */\nvar x;\n'],
+    ['css/custom-page.css', '/*!\n * Start Theme v4.0.2 (https://example.com/theme)\n * Licensed under MIT\n */\na { color: red }\n'],
+  ];
+  for (const [path, text] of own) assert.equal(notHandWritten(path, text), null, path);
+  const library = '/*!\n * Tiny Picker v2.1.0\n * https://picker.example.org/start\n * Released under the MIT license\n */\nvar x;\n';
+  assert.equal(notHandWritten('packages/picker/src/picker.js', library, true), null, 'the own library of somebody who publishes it');
+  assert.equal(notHandWritten('public/js/picker.js', library, true), 'copy of a library');
+});
+
+test('a script that lies next to its smaller twin is a copy, unless the twin is made here', () => {
+  const files = { 'js/picker.js': 'var a = 1;\n', 'js/shop.js': 'var b = 1;\n' };
+  const assets = [{ path: 'js/picker.min.js', size: 900, kind: 'minified' }];
+  const read = (more) => makeProject({ ...files, ...more }, { assets, pkg: null }).files.map((f) => f.path).filter((p) => p.endsWith('.js'));
+  assert.deepEqual(read({}), ['js/shop.js']);
+  assert.deepEqual(read({ 'package.json': '{ "scripts": { "build": "terser js/picker.js" } }' }), ['js/picker.js', 'js/shop.js']);
+  // The list of a library says nothing about the app.
+  assert.deepEqual(read({ 'public/plugins/editor/package.json': '{ "name": "editor" }' }), ['js/shop.js']);
+});
+
+test('pages that only hide the list of files are no pages of the app', () => {
+  const text = '<!DOCTYPE html>\n<html>\n<head>\n<title>403 Forbidden</title>\n</head>\n<body><p>Directory access is forbidden.</p></body>\n</html>\n';
+  assert.equal(notHandWritten('uploads/index.html', text), 'only hides the list of files');
+  assert.equal(notHandWritten('403.html', text.replace('403 Forbidden', 'Not allowed').replace('Directory access is forbidden.', 'You may not see this. <a href="/">Go home</a>')), null);
 });

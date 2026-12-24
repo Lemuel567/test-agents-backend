@@ -68,6 +68,21 @@ export function stepsFromHarm({ ecosystem, name, list }) {
   return [...steps, 'The linked report says what this version does. Change every password and key that was on a computer where it was installed.'];
 }
 
+// A library or a system that lies in the app as a copy, without a list that names it.
+export function stepsForCopied({ ecosystem, name, own }) {
+  const fix = goalOf(own);
+  const test = 'Test the app afterwards.';
+  const { copied, isSystem, label } = own[0].package;
+  if (!fix) return [`No fixed version of ${name} is listed. Look for a replacement, or check whether your app uses the affected part.`];
+  if (isSystem) return [`Update ${label} to ${versionOf(fix)}. Its upgrade guide says which files and folders to replace.${fix.partial ? ` ${NOT_ALL}` : ''}`, 'Make a copy of the files and the database before you start.', test];
+  const command = !fix.after && isOrdinary(name) && INSTALL[ecosystem]?.(name, fix.version);
+  const places = [...new Set(own.map((p) => p.package.copied))];
+  const where = places.length > 1 ? `the ${places.length} copies in your app` : ecosystem === 'Maven' ? `the file ${copied}` : copied === '.' ? 'the copy in your app' : `the folder ${copied}/`;
+  const tool = ecosystem === 'Maven' ? 'Or let Maven or Gradle bring in the packages, so that one number in a list is all you have to change next time.'
+    : command ? `Or install it with Composer and delete the copy, so that one command updates it next time: ${command}.` : null;
+  return [`Replace ${where} with ${inWords(name, fix)}.${fix.partial ? ` ${NOT_ALL}` : ''}`, tool, test].filter(Boolean);
+}
+
 // A library that pages load by themselves is changed in the page, and not with a command.
 export function stepsForPages(name, own) {
   const fix = goalOf(own);

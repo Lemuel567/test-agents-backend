@@ -44,3 +44,27 @@ test('line numbers are right in pages that mix HTML and PHP', async () => {
   const hits = await runCheck(check, makeProject({ 'a.php': '<html>\n<body>\n<?php /* a\nb */ $q = $_GET["q"]; ?>\n<p>\n<?= $q ?>\n</p>' }, { pkg: null }));
   assert.deepEqual(hits.map((h) => [h.rule, h.line]), [['xss-from-input', 6]]);
 });
+
+test('PHP errors on the page: only while the app is made, or for every visitor', async () => {
+  const CI = "<?php\ndefine('ENVIRONMENT', isset($_SERVER['CI_ENV']) ? $_SERVER['CI_ENV'] : 'development');\nswitch (ENVIRONMENT)\n{\n\tcase 'development':\n\t\terror_reporting(-1);\n\t\tini_set('display_errors', 1);\n\tbreak;\n\tcase 'testing':\n\tcase 'production':\n\t\tini_set('display_errors', 0);\n\tbreak;\n}\n";
+  const shown = async (files) => (await runCheck(check, makeProject(files, { pkg: null }))).filter((h) => h.rule === 'error-details-leak').map((h) => `${h.line} ${h.note}`);
+  const says = 'display_errors shows PHP errors to every visitor';
+  const always = [
+    ["<?php\nini_set('display_errors', 1);\n", `2 ${says}`],
+    ["<?php\nif ($x) {\n  ini_set('display_errors', '1');\n}\n", `3 ${says}`],
+    // The mode for making the app is the normal one until somebody changes it.
+    [CI, `7 ${says}, because ENVIRONMENT is "development" unless somebody changes it`],
+    ["<?php\ndefine('DEBUG', true);\nif (DEBUG) {\n  ini_set('display_errors', '1');\n}\n", `4 ${says}, because DEBUG is switched on unless somebody changes it`],
+    ["<?php\ndefine('APP_ENV', 'development');\nif (APP_ENV === 'development') {\n  ini_set('display_errors', '1');\n}\n", `4 ${says}, because APP_ENV is "development" unless somebody changes it`],
+  ];
+  for (const [text, expected] of always) assert.deepEqual(await shown({ 'index.php': text }), [expected]);
+  const right = [
+    { 'index.php': "<?php\nini_set('display_errors', 0);\n" },
+    { 'index.php': CI.replace(": 'development')", ": 'production')") },
+    { 'index.php': CI, '.htaccess': 'SetEnv CI_ENV production\n' },
+    { 'index.php': "<?php\ndefine('DEBUG', false);\nif (DEBUG) {\n  ini_set('display_errors', '1');\n}\n" },
+    { 'index.php': "<?php\nif (getenv('APP_ENV') === 'development') {\n  ini_set('display_errors', '1');\n}\n" },
+    { 'config/config.development.php': "<?php\nini_set('display_errors', '1');\n" },
+  ];
+  for (const files of right) assert.deepEqual(await shown(files), []);
+});

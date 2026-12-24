@@ -30,6 +30,8 @@ const DATABASE_FILE = /\.(?:sqlite3?|db3?|mdb|accdb|rdb|dump|dmp|bak)$|\.sql\.(?
 const DATA_TEXT = /\.(?:sql|csv|tsv|json|jsonl|ndjson|xml|ldif|vcf|dump|bak)$/i;
 const OWN_ADDRESS = /\b[\w.+-]{2,40}@(?:gmail|googlemail|yahoo|ymail|hotmail|outlook|live|icloud|aol|gmx|web|proton|protonmail|qq|163)\.[a-z]{2,3}(?:\.[a-z]{2})?\b/gi;
 const PEOPLE = 5;
+// These name the people who wrote a package, not the people who use the app.
+const AUTHORS_FILE = /(^|\/)(?:package(?:-lock)?|composer|installed|bower|contributors?|authors?|build|pom|ivy|plugin|phpunit|phpcs)(?:\.dist)?\.(?:json|xml)/i;
 const inTests = (path) => isTestPath(path) || isExamplePath(path);
 
 function findCopies(project) {
@@ -40,7 +42,7 @@ function findCopies(project) {
     else if (kind === 'binary' && DATABASE_FILE.test(path)) found.push({ file: path, certainty: 'potential', note: `A database of ${Math.ceil(size / 1024).toLocaleString('en-US')} KB. SENTINEL does not look inside` });
   }
   for (const f of project.all) {
-    if (!DATA_TEXT.test(f.path) || f.isTest || inTests(f.path) || f.lang === 'lock' || /(^|\/)(package(-lock)?|composer|contributors?|authors?)\.json/i.test(f.path)) continue;
+    if (!DATA_TEXT.test(f.path) || f.isTest || inTests(f.path) || f.lang === 'lock' || AUTHORS_FILE.test(f.path)) continue;
     const people = new Set((f.text.match(OWN_ADDRESS) ?? []).map((a) => a.toLowerCase()));
     if (people.size >= PEOPLE) found.push({ file: f.path, certainty: isSampleData(f.path) ? 'potential' : 'likely', note: `${people.size.toLocaleString('en-US')} e-mail addresses that look like those of real people` });
   }

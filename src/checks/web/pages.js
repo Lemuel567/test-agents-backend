@@ -6,7 +6,7 @@ import { examinePage, parsePage, phonePages, withoutTemplateCode } from './exami
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
 const IS_MAIL = /(^|\/)(e?mails?|newsletters?|mjml|notifications?)[\w-]*(\/|\.)/i;
 const TRACKERS = [
-  [/google-analytics\.com|googletagmanager\.com|\bgtag\(\s*['"]config|react-ga4?['"]|G-[A-Z0-9]{8,12}\b|UA-\d{6,}-\d/, 'Google Analytics'],
+  [/google-analytics\.com|googletagmanager\.com|\bgtag\(\s*['"]config|react-ga4?['"]|(?<![\w-])G-[A-Z0-9]{8,12}\b|(?<![\w-])UA-\d{6,}-\d/, 'Google Analytics'],
   [/connect\.facebook\.net|\bfbq\(\s*['"]init/, 'Meta (Facebook) Pixel'],
   [/static\.hotjar\.com|\bhjid\b|react-hotjar/, 'Hotjar'],
   [/clarity\.ms\/tag/, 'Microsoft Clarity'],

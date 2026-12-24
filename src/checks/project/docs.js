@@ -33,7 +33,7 @@ export default {
     if (hasCode && !names.some((p) => /(^|\/)(un)?licen[cs]e(\.\w+)?$|(^|\/)copying(\.\w+)?$/i.test(p)) && !project.packages.some((p) => p.json.license && !/UNLICENSED|SEE LICENSE/i.test(String(p.json.license)))) report({ rule: 'no-licence', certainty: 'confirmed' });
 
     for (const f of project.skippedFolders) {
-      const isStored = project.origin === 'github' && !/(^|\/)(vendor|third_party|\.yarn)$/i.test(f.path);
+      const isStored = project.origin === 'github' && f.kind !== 'copied' && !/(^|\/)(vendor|third_party|\.yarn)$/i.test(f.path);
       if (isStored) report({ rule: 'installed-packages-included', file: `${f.path}/`, certainty: 'confirmed', note: `${new Intl.NumberFormat('en-US').format(f.files)} files` });
     }
 

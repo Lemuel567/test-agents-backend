@@ -1,5 +1,6 @@
 // Which packages an app in PHP, Ruby, Go, Rust, Java, Kotlin, C#, Dart or Swift uses, with the names that the OSV database has for them.
 import { json, keepBest, lineFinder, reach } from './basics.js';
+import { jarsOf } from './jars.js';
 import { gradleLists, gradleLock, mavenList, springBootOf } from './java.js';
 import { replaceParts } from '../text/reading.js';
 
@@ -23,6 +24,15 @@ function composer(file, project) {
     return { name: p.name, version: String(p.version ?? '').replace(/^v/, ''), dev: Boolean(p.dev), line: line(p.name), abandoned: p.abandoned, licence: p.license };
   });
   return { packages, parents, normal: Object.keys(own.require ?? {}), dev: Object.keys(own['require-dev'] ?? {}) };
+}
+
+// vendor/composer/installed.json: what Composer put into the folder. Older versions of it write a list without anything around it.
+function installed(file, project) {
+  const all = json(file);
+  const list = listIn(Array.isArray(all) ? all : all.packages);
+  const dev = new Set(listIn(all['dev-package-names']));
+  const beforeVendor = file.dir.split('/').slice(0, -2).join('/');
+  return composer({ ...file, dir: beforeVendor, lines: file.lines, text: JSON.stringify({ packages: list.filter((p) => !dev.has(p?.name)), 'packages-dev': list.filter((p) => dev.has(p?.name)) }) }, project);
 }
 
 // The gems that a Gemfile only wants while developing or testing.
@@ -145,6 +155,7 @@ function swift(file) {
 
 const LISTS = [
   ['Packagist', /(^|\/)composer\.lock$/, composer],
+  ['Packagist', /(^|\/)vendor\/composer\/installed\.json$/, installed],
   ['RubyGems', /(^|\/)(?:Gemfile|gems)\.lock$/i, bundler],
   ['Go', /(^|\/)go\.mod$/, goModules],
   ['crates.io', /(^|\/)Cargo\.lock$/i, cargo],
@@ -159,7 +170,7 @@ const LISTS = [
 
 const known = new WeakMap();
 
-// { packages, open, springBoot }. `open` holds the packages whose version is not in any list.
+// { packages, open, springBoot, unknown }. `open` holds the packages whose version is not in any list, `unknown` the copies in the app that do not say what they are.
 export function otherLists(project) {
   if (!known.has(project)) known.set(project, collect(project));
   return known.get(project);
@@ -170,7 +181,10 @@ function collect(project) {
   const found = new Map();
   const open = new Map();
   const add = (p) => keepBest(found, `${p.ecosystem}:${p.name}@${p.version}`, p);
-  for (const f of project.all) {
+  for (const c of project.copied) if (c.name && isVersion(c.version)) add({ ecosystem: 'Packagist', name: c.name, version: c.version, exact: true, direct: true, dev: false, via: c.name, file: c.file, line: c.line, copied: c.folder || '.', label: c.label, isSystem: c.isSystem, abandoned: c.abandoned, licence: c.licence });
+  const jars = jarsOf(project);
+  for (const p of jars.packages) if (isVersion(p.version)) add(p);
+  for (const f of [...project.all, ...project.copies]) {
     if (f.isTest || f.isExample) continue;
     for (const [ecosystem, name, read] of LISTS) {
       if (!name.test(f.path)) continue;
@@ -190,5 +204,5 @@ function collect(project) {
   }
   const packages = [...found.values()];
   const have = new Set(packages.map((p) => `${p.ecosystem}:${p.name}`));
-  return { packages, open: [...open.values()].filter((p) => !have.has(`${p.ecosystem}:${p.name}`)), springBoot: springBootOf(project) };
+  return { packages, open: [...open.values()].filter((p) => !have.has(`${p.ecosystem}:${p.name}`)), springBoot: springBootOf(project), unknown: [...project.copied.filter((c) => c.isUnknown && c.name).map((c) => c.label), ...jars.unknown] };
 }

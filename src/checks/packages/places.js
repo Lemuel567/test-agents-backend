@@ -197,5 +197,6 @@ function* fromPackages(project) {
   for (const p of pythonPackages(project)) yield* from('PyPI', p);
   const { packages, springBoot } = otherLists(project);
   for (const p of packages) yield* from(p.ecosystem, p);
+  for (const c of project.copied) if (c.product && c.version) yield { holds: [{ product: c.product, version: c.version }], file: project.fileAt(c.file), line: c.line, note: `${c.label} ${c.version}`, certainty: 'confirmed', runs: true };
   for (const b of springBoot) yield { holds: [{ product: 'Spring Boot', version: b.version }], file: project.byPath.get(b.file), line: b.line, note: `Spring Boot ${b.version}`, certainty: 'confirmed', runs: true };
 }

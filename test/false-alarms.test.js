@@ -4,12 +4,14 @@ import { test } from 'node:test';
 import js from '../src/checks/js/index.js';
 import api from '../src/checks/project/api.js';
 import docs from '../src/checks/project/docs.js';
+import privateData from '../src/checks/project/private-data.js';
 import server from '../src/checks/project/server-settings.js';
 import structure from '../src/checks/project/structure.js';
 import tables from '../src/checks/project/tables.js';
 import tests from '../src/checks/project/tests.js';
 import others from '../src/checks/text/others.js';
 import python from '../src/checks/text/python.js';
+import pages from '../src/checks/web/pages.js';
 import { isSampleData } from '../src/engine/files.js';
 import { tidy } from '../src/engine/scan.js';
 import { makeProject, rulesOf, runCheck } from './helpers.js';
@@ -174,4 +176,24 @@ test("@Controller('auth') and @ApiBearerAuth() ask nobody for a login", async ()
   assert.equal(without.length, 1);
   assert.notEqual(without[0], 'yes');
   assert.deepEqual(await login('@UseGuards(AuthGuard)'), ['yes']);
+});
+
+test('a script that PHP prints piece by piece is not broken, and a whole one can be', async () => {
+  const broken = async (text) => rulesOf(await run({ 'a.php': text })).includes('syntax-error');
+  assert.equal(await broken("<?php\nif ($ok) {\n  echo '<script type=\"text/javascript\">';\n  echo 'alert(\"Message sent!\");';\n  echo 'window.location.href = \"contact.html\";';\n  echo '</script>';\n}\n"), false);
+  assert.equal(await broken("<?php\necho \"<script>alert(\\\"Saved\\\");</script>\";\n"), false);
+  assert.equal(await broken("<?php echo '<script>\n$(document).ready(function () {\n  swal({ title: \"Welcome!\" });\n</script>';\n"), true);
+});
+
+test('the authors in a build file are not the people who use the app', async () => {
+  const people = Array.from({ length: 6 }, (_, i) => `person${i}@gmail.com`);
+  const copies = async (path) => (await runCheck(privateData, makeProject({ 'a.php': '<?php\n', [path]: `<list>\n${people.map((p) => `<entry mail="${p}"/>`).join('\n')}\n</list>\n` }, { pkg: null }))).filter((h) => h.rule === 'database-copy-included').length;
+  assert.equal(await copies('data/customers.xml'), 1);
+  for (const path of ['build.xml', 'package.xml', 'pom.xml', 'phpunit.dist.xml']) assert.equal(await copies(path), 0, path);
+});
+
+test('the version of a drawing is no number of Google Analytics', async () => {
+  const visitors = async (line) => (await runCheck(pages, makeProject({ 'index.html': `<!DOCTYPE html>\n<html lang="en"><head><title>Shop</title></head>\n<body><h1>Shop</h1>\n${line}\n</body></html>\n` }, { pkg: null }))).filter((h) => /Google Analytics/.test(h.note ?? '')).length;
+  assert.equal(await visitors('<svg><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 20010904//EN" "http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd"></svg>'), 0);
+  assert.equal(await visitors("<script>gtag('config', 'G-ABCD123456');</script>"), 1);
 });
