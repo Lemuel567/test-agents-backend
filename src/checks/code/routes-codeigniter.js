@@ -35,6 +35,12 @@ const NOT_DATA = /^\$?(?:this->)?(?:cart|session|cache|email|mail|upload|image\w
 const KINDS = { __proto__: null, add: 'insert', create: 'insert', store: 'insert', save: 'update', edit: 'update', tambah: 'insert', simpan: 'insert', ubah: 'update', replace: 'insert' };
 const CHANGED_TABLE = /^(?:m_|mdl_|mod_|model_)|_?(?:model|mdl|repository|m)$/gi;
 
+/** Whether CodeIgniter turns away addresses with quotes and brackets. Version 3 does so unless somebody changed it, version 4 when it has the setting. */
+export function takesFewSigns(project) {
+  const signs = project.files.flatMap((f) => (/(^|\/)(?:config|Config)\/(?:config|App)\.php$/.test(f.path) ? [...f.text.matchAll(/(?:\$config\[\s*['"]permitted_uri_chars['"]\s*\]|\$permittedURIChars)\s*=\s*(?:'([^'\n]*)'|"([^"\n]*)")/g)].map((m) => m[1] ?? m[2]) : []));
+  return signs.length ? !signs.some((s) => s === '' || /['"(<]/.test(s)) : project.files.some((f) => f.lang === 'php' && /\bextends\s+(?:CI|MX)_Controller\b/.test(f.text));
+}
+
 export function codeIgniterRoutes(project, add) {
   const php = phpClasses(project);
   const lists = php.files.filter((f) => dialectOf(f, project) === 'codeigniter');
@@ -47,6 +53,7 @@ export function codeIgniterRoutes(project, add) {
   const signUp = pages.some((p) => JOINS.test(`${p.path} ${p.fn?.name ?? ''}`) && !p.guards.length && !p.gate) || lists.some((f) => /service\(\s*['"]auth['"]\s*\)\s*->\s*routes\(/.test(f.text));
   const withRoles = hasRoles(project);
   const hook = hooksOf(project, php);
+  const isTame = takesFewSigns(project);
 
   for (const p of pages) {
     const { fn, method, path, guards, places: line } = p;
@@ -64,7 +71,7 @@ export function codeIgniterRoutes(project, add) {
     const role = guarded && (guards.some((g) => /admin|role|group|permission/i.test(g)) || p.gate?.role || (!signUp && !withRoles)); // When only staff has a login, everybody who is logged in may do this.
     const person = PERSON.test(withoutQuestions(text));
     add(fn, {
-      method, path, ...line, guards, central: Boolean(hook) || p.isCentral || p.isOpen, isOpen: p.isOpen, isDoubtful: open.length > 0 && !open.some(isServing),
+      method, path, ...line, place: { raw: p.raw ?? path, limited: p.limited, isTame }, guards, central: Boolean(hook) || p.isCentral || p.isOpen, isOpen: p.isOpen, isDoubtful: open.length > 0 && !open.some(isServing),
       more: {
         known: true, auth: Boolean(p.gate), role: Boolean(role), owner: person, self: person, writes: open.length > 0, reads: BY_ID.test(text) || /->get\w*\(|\bfindAll\(/.test(text), byForm: false,
         byId: signUp && (fn.params.some((x) => /id|slug|code|no$|num/i.test(x.name)) || SENT_ID.test(codeOf(fn))) && BY_ID.test(text), asksMethod: ASKS_METHOD.test(codeOf(fn)),
@@ -118,7 +125,7 @@ export function codeIgniterRoutes(project, add) {
     readList(file, 'codeigniter', { php, project }, (r) => {
       const { fn, cls } = r;
       if (fn) seen.add(fn);
-      out.push({ fn: fn ?? null, method: r.method, path: r.path, places: { file: file.path, line: r.line }, guards: [...filters.of(r.path, r.method), ...r.guards], isOpen: r.isOpen, isCentral: false, ...(fn ? aheadOf(fn, cls) : { gate: null, calls: [] }) });
+      out.push({ fn: fn ?? null, method: r.method, path: r.path, raw: r.raw, limited: r.limited, places: { file: file.path, line: r.line }, guards: [...filters.of(r.path, r.method), ...r.guards], isOpen: r.isOpen, isCentral: false, ...(fn ? aheadOf(fn, cls) : { gate: null, calls: [] }) });
     });
     const isAuto = /setAutoRoute\(\s*true/i.test(file.text) || /\$autoRoute\s*=\s*true/i.test(project.byPath.get(`${root}Config/Routing.php`)?.text ?? '');
     if (!isAuto) return out;

@@ -1,5 +1,6 @@
 // The addresses of Symfony apps: #[Route] above a method, and who may open them. That stands above the method too, or in security.yaml.
 import { parse } from 'yaml';
+import { letsAllThrough } from './address-parts.js';
 import { phpClasses } from './php-classes.js';
 import { joined } from './paths.js';
 import { written } from './read.js';
@@ -34,6 +35,7 @@ export function symfonyRoutes(project, add) {
       const top = notesOf(cls, file);
       const outer = top.find((n) => n.name === 'Route');
       const base = joined(app.prefixes.of(file.path), outer ? routeIn(outer.text).path : '');
+      const limits = outer ? limitedIn(outer.text) : [];
       const shared = checksIn(top);
       for (const fn of cls.methods) {
         const notes = notesOf(fn, file);
@@ -41,9 +43,10 @@ export function symfonyRoutes(project, add) {
         const older = notes.find((n) => n.name === 'Method')?.text; // @Method("POST")
         for (const n of notes) {
           if (n.name !== 'Route' && !(REST.test(n.name) && /\bFOS\\/.test(file.text))) continue;
-          const { path, methods, name } = routeIn(n.text);
+          const { path, raw, methods, name } = routeIn(n.text);
+          const place = { raw: joined(base, raw), limited: new Set([...limits, ...limitedIn(n.text)]), byOrder: false };
           const asked = REST.test(n.name) ? [n.name.toUpperCase()] : older ? verbsIn(older) : methods;
-          for (const method of asked) send(fn, cls, { method, path: joined(base, path), name, checks: [...shared, ...own] }, app);
+          for (const method of asked) send(fn, cls, { method, path: joined(base, path), name, place, checks: [...shared, ...own] }, app);
         }
       }
       // class OrderController { #[Route('/orders')] … __invoke() }
@@ -53,13 +56,13 @@ export function symfonyRoutes(project, add) {
     }
   }
 
-  function send(fn, cls, { method, path, name = '', checks }, app) {
+  function send(fn, cls, { method, path, name = '', place, checks }, app) {
     const rule = app.ruleFor(method, path, name);
     const guards = [...rule.guards, ...checks.filter((c) => c.guard).map((c) => c.guard)];
     const isOpen = !guards.length && (rule.isOpen || checks.some((c) => c.isOpen));
     const { code, isOwned } = { code: written(fn.info, [fn.head.items[0], fn.head.items.at(-1)]), isOwned: checks.some((c) => c.isOwned) };
     add(fn, {
-      method, path, file: fn.info.file.path, line: fn.line, guards, isOpen, central: isOpen || app.isWatched, before: php.calledBy(fn, { self: cls }),
+      method, path, place, file: fn.info.file.path, line: fn.line, guards, isOpen, central: isOpen || app.isWatched, before: php.calledBy(fn, { self: cls }),
       more: { asksMethod: ASKS_METHOD.test(code), ...(isOpen && { auth: false }), ...(isOwned && { owner: true, self: true }), ...(/\{\w/.test(path) && fn.params.some((p) => RECORD.test(p.type)) && { byId: true }) },
     });
   }
@@ -142,7 +145,13 @@ const verbsIn = (text) => [...text.matchAll(VERBS)].map((m) => m[1]);
 function routeIn(text) {
   const start = /^\s*(?:[[{]\s*["'][\w-]+["']\s*=>?\s*)?["']([^"']*)["']/.exec(text)?.[1] ?? /\bpath\s*[:=]\s*(?:[[{]\s*["'][\w-]+["']\s*=>?\s*)?["']([^"']*)["']/.exec(text)?.[1] ?? '';
   const asked = /\bmethods\s*[:=]\s*(\[[^\][]*\]|\{[^{}]*\}|["'][^"']*["']|[\w\\]+::METHOD_\w+)/.exec(text)?.[1];
-  return { path: start.replace(/\{(!?\w+)(?:<[^<>]*>)?(?:\?[^{}]*)?\}/g, '{$1}').replace(/\.\{_format\}$/, ''), methods: asked ? verbsIn(asked) : ['ALL'], name: /\bname\s*[:=]\s*["']([\w.-]+)/.exec(text)?.[1] ?? '' };
+  return { raw: start, path: start.replace(/\{(!?\w+)(?:<[^<>]*>)?(?:\?[^{}]*)?\}/g, '{$1}').replace(/\.\{_format\}$/, ''), methods: asked ? verbsIn(asked) : ['ALL'], name: /\bname\s*[:=]\s*["']([\w.-]+)/.exec(text)?.[1] ?? '' };
+}
+
+// requirements: ['id' => '\d+', 'page' => Requirement::POSITIVE_INT], or requirements={"id"="\d+"}
+function limitedIn(text) {
+  const inside = /\brequirements\s*[:=]\s*[[{]([^\][{}]{0,1000})/.exec(text)?.[1] ?? '';
+  return [...inside.matchAll(/["'](\w+)["']\s*=>?\s*(?:["']([^"']*)["']|[\w\\]*Requirement::(\w+))/g)].filter((m) => (m[3] ? m[3] !== 'CATCH_ALL' : !letsAllThrough(m[2]))).map((m) => m[1]);
 }
 
 const checksIn = (notes) => notes.map((n) => (/^(?:IsGranted|Security)$/.test(n.name) ? checkIn(n.name, n.text) : null)).filter(Boolean);

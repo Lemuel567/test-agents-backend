@@ -1,13 +1,22 @@
 // Flaws in PHP code. php-input.js works out which values a visitor can choose.
+import { textsFrom } from '../code/address-parts.js';
+import { readApp } from '../code/index.js';
+import { takesFewSigns } from '../code/routes-codeigniter.js';
 import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
 import { isDefaultSecret, isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
-import { readPhp } from './php-code.js';
+import { isQuoted, readPhp } from './php-code.js';
 import { checkPhpHabits } from './php-habits.js';
-import { assignmentIn, createPhpApp, followPhp, passOn } from './php-input.js';
-import { brief, callsIn, CODE_WORD, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
+import { assignmentIn, createPhpApp, endOfPart, followPhp, passOn, USES } from './php-input.js';
+import { brief, callsIn, closing, CODE_WORD, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
 
 const PASSWORD = /pass(word|wd|_word)?|pwd|passwort|motdepasse/i;
+const TAG = /<[a-z][^<>]*>/i;
+// Nobody can put these into a link that somebody else opens.
+const NOT_IN_LINK = /\$_(?:SERVER|COOKIE|FILES)\b|->(?:cookies?|headers|server|getCookie|getHeaderLine)\b|referer|getUri|\buri->/i;
+const IN_MAIL = /(?:^|\/)(?:e?-?mails?|newsletters?)\//i; // Mail programs run no scripts, but show links and pictures.
+const SENDS_PAGE = /^(?:Response|response|write)$|^\\?(?:[\w\\]+\\)(?:Html)?Response$|^HtmlResponse$|->(?:setContent|set_output|append_output|setBody|appendBody)$/;
+const SENDS_DATA = /content-?_?type['"]?\s*(?:,|=>|:|\()\s*['"]?\s*(?:application\/json|text\/plain|text\/csv|application\/pdf)|->setJSON\(|JsonResponse/i;
 const TIME_LIMIT = 60_000;
 
 export default {
@@ -23,6 +32,9 @@ export default {
     const infos = project.files.filter((f) => f.lang === 'php' && !f.isTest).map((f) => guard.run(f.path, () => readPhp(f))).filter(Boolean);
     const app = createPhpApp(infos);
     project.phpFiles = infos;
+    app.isTame = takesFewSigns(project);
+    app.cleansInput = project.ask('CodeIgniter cleans what visitors send', (text) => /\$config\['global_xss_filtering'\]\s*=\s*TRUE\b/i.test(text));
+    guard.run(infos[0]?.file.path, () => fromAddresses(project, infos, app));
     const results = new Map();
     const until = Date.now() + TIME_LIMIT;
     // A file whose functions turn out to receive input is read again, knowing where it came from.
@@ -38,6 +50,28 @@ export default {
   },
 };
 
+// delete($id) for /orders/delete/{id}: the function gets what somebody typed into the address.
+function fromAddresses(project, infos, app) {
+  const byPath = new Map(infos.map((info) => [info.file.path, info]));
+  for (const { of: fn, place, path } of readApp(project).routes) {
+    const info = place && fn && byPath.get(fn.info.file.path);
+    if (!info) continue;
+    const isClosure = !fn.name;
+    const target = isClosure ? [...info.closures.values()].find((c) => c.line >= fn.head.line) : [...info.functions.values()].find((f) => f.name === fn.name && f.owner === (fn.cls?.name ?? null));
+    if (!target) continue;
+    const params = isClosure ? target.params.map((name, i) => ({ name, type: target.types[i] })) : fn.params;
+    const safeFor = USES.filter((use) => place.isTame && use !== 'sql');
+    for (const name of textsFrom(params, place)) app.give(target, name, { from: `$${name} from the address ${brief(path, 60)}`, safeFor: new Set(safeFor), isTame: Boolean(place.isTame) });
+  }
+}
+
+// Where the command begins in "if ($ok) echo $name;" and "else echo $name;"
+function afterCondition(bare) {
+  const at = /^\s*(?:else\b\s*)?/i.exec(bare)[0].length;
+  const word = /^(?:elseif|if|foreach|for|while)\s*(?=\()/i.exec(bare.slice(at, at + 60));
+  return (word ? closing(bare, at + word[0].length) + 1 : 0) || at;
+}
+
 function checkFile(info, app, project, changed) {
   const { file, list, whole } = info;
   const hits = [];
@@ -50,33 +84,39 @@ function checkFile(info, app, project, changed) {
     const { code, bare, line } = s;
     for (const other of passOn(info, app, s, tools)) changed.add(other);
 
-    checkQueries(s, taintOf, checked, hit);
+    checkQueries(s, tools, file.path, hit);
 
     const html = (expression, written) => {
       const from = taintOf(expression, 'html');
-      if (from) hit('xss-from-input', line, sureOfPage(from), `${from} is written into the page`);
+      if (from) hit('xss-from-input', line, IN_MAIL.test(file.path) ? 'potential' : sureOfPage(from), `${from} is written into the ${IN_MAIL.test(file.path) ? 'e-mail' : 'page'}`);
       else {
         const field = /\$\w*(?:row|data|result|item|post|comment|user|record|product|fetch)\w*(?:\[['"](\w+)['"]\]|->(\w+))/i.exec(written.replace(new RegExp(`(?:htmlspecialchars|htmlentities|strip_tags|intval|esc_\\w+|number_format|date|e|h)\\([^)]*\\)`, 'g'), ''));
         if (field && /name|title|comment|desc|message|content|text|body|email|address|bio|subject|note|review/i.test(field[1] ?? field[2])) hit('html-from-variable', line, 'potential', `${brief(field[0])} is shown without htmlspecialchars()`);
       }
     };
-    const echo = /^\s*(?:echo|print|=)\s*\(?([\s\S]+)$/.exec(bare);
-    if (echo && !/header\(\s*['"]content-type:\s*(application\/json|text\/plain)/i.test(whole)) html(echo[1], code);
+    const start = afterCondition(bare);
+    const echo = /^\s*(?:(?:echo|print|die|exit|printf|print_r|var_dump)\b|=(?![=>]))\s*\(?([\s\S]+)$/.exec(bare.slice(start));
+    if (echo && !/header\(\s*['"]content-type:\s*(application\/json|text\/plain)/i.test(whole)) html(echo[1], code.slice(start));
+
+    // new Response("<p>$q</p>"), $response->getBody()->write("Hello $name"), $this->output->set_output($q), return "<p>$q</p>"
+    const sent = /^\s*(?:\w+\s+){0,3}function\b/.test(bare) ? [] : [...callsIn(bare, SENDS_PAGE).filter((c) => c.name !== 'write' || /getBody\(\)\s*->\s*write/.test(code)).map((c) => c.args[0] ?? ''), ...(/^\s*return\b/.test(bare) && s.strings.some((q) => TAG.test(q.value)) ? [bare] : [])];
+    const shown = sent.map((value) => taintOf(value, 'html')).find(Boolean);
+    if (shown && !SENDS_DATA.test(list.slice(Math.max(0, i - 12), i + 6).map((x) => x.code).join('\n'))) hit('xss-from-input', line, sureOfPage(shown), `${shown} is written into the page`);
 
     // return view('search', ['q' => $q])->with('page', $page), or view('search', compact('q'))
     if (callsIn(bare, /^(?:view|View::make|Inertia::render)$/).length) {
       const views = [/\b(?:view|make|render)\(\s*["']([\w./-]+)["']/.exec(code)?.[1].replace(/\./g, '/')].filter(Boolean); // 'shop.search' is shop/search.blade.php
-      const pairs = [...[...code.matchAll(/["'](\w+)["']\s*=>\s*([^,\]]+)/g), ...code.matchAll(/->with\(\s*["'](\w+)["']\s*,\s*([^;]+)\)/g)].map((m) => [m[1], m[2]]), ...[...code.matchAll(/\bcompact\(([^)]*)\)/g)].flatMap((m) => [...m[1].matchAll(/["'](\w+)["']/g)].map((x) => [x[1], `$${x[1]}`]))];
+      const pairs = [...[...code.matchAll(/["'](\w+)["']\s*=>\s*([^,\]]+)/g), ...code.matchAll(/->with\(\s*["'](\w+)["']\s*,\s*([^;]{1,400})\)/g)].map((m) => [m[1], m[2]]), ...[...code.matchAll(/\bcompact\(([^()]{0,400})\)/g)].flatMap((m) => [...m[1].matchAll(/["'](\w+)["']/g)].map((x) => [x[1], `$${x[1]}`]))];
       for (const [name, value] of pairs) {
         const from = taintOf(value.replace(/(["'])[^"'$]*\1/g, '""'), 'html');
-        if (from && !checked(value)) keepHandOver(project, { views, name, from, file: file.path, line });
+        if (from) keepHandOver(project, { views, name, from, file: file.path, line });
       }
     }
 
     const include = /^\s*(?:include|require)(?:_once)?\b\s*\(?([\s\S]+)$/.exec(bare);
     if (include) {
       const from = taintOf(include[1], 'file');
-      if (from && !checked(include[1])) hit('file-include-input', line, 'likely', `${from} decides which file is run`);
+      if (from) hit('file-include-input', line, 'likely', `${from} decides which file is run`);
     }
     for (const c of callsIn(bare, /^(exec|shell_exec|system|passthru|popen|proc_open|pcntl_exec)$/)) {
       const from = taintOf(c.inside, 'shell');
@@ -92,27 +132,41 @@ function checkFile(info, app, project, changed) {
     for (const c of callsIn(bare, /^unserialize$/)) if (!/allowed_classes/.test(code)) hit('unsafe-deserialization', line, taintOf(c.inside, 'code') ? 'likely' : 'potential', 'unserialize() can run code hidden in the data. Use json_decode()');
     for (const c of callsIn(bare, /^(file_get_contents|fopen|readfile|file|unlink|file_put_contents|show_source|highlight_file|copy|rename|curl_init|get_headers|simplexml_load_file)$/)) {
       const from = taintOf(c.args[0] ?? '', 'file');
-      if (!from || checked(c.args[0] ?? '') || /realpath|str_starts_with|\.\.\//.test(whole)) continue;
+      if (!from || /realpath|str_starts_with|\.\.\//.test(whole)) continue;
       if (/^(curl_init|get_headers)$/.test(c.name)) hit('ssrf', line, 'likely', `${from} decides which address is opened`);
       else if (!/^\$_FILES/.test(from)) hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
     }
+    // return response()->download($path), new BinaryFileResponse($path), force_download($path, null)
+    for (const c of callsIn(bare, /^(?:download|force_download)$|(?:^|\\)BinaryFileResponse$|^\$this->(?:file|response->download)$/)) {
+      if (c.name === 'download' && !/(?:response|response\(\))\s*->\s*download\s*\(/.test(code)) continue;
+      const from = taintOf(c.args[0] ?? '', 'file');
+      if (from && !/realpath|str_starts_with|\.\.\//.test(whole)) hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
+    }
     for (const c of callsIn(bare, /^mail$/)) {
       const from = c.args[3] && tools.inputsOf(c.args[3], 'mail').find((input) => !(/mail/i.test(input.from) && /FILTER_(?:VALIDATE|SANITIZE)_EMAIL/.test(whole)));
-      if (from && !checked(c.args[3])) hit('mail-header-injection', line, 'likely', `${named(from, file.path)} goes into the headers`);
+      if (from) hit('mail-header-injection', line, 'likely', `${named(from, file.path)} goes into the headers`);
     }
     if (/CURLOPT_URL\s*,/.test(bare)) {
-      const from = taintOf(bare.slice(bare.indexOf('CURLOPT_URL') + 12), 'url');
+      const from = taintOf(bare.slice(bare.indexOf('CURLOPT_URL') + 11).replace(/^\s*(?:,|=>)\s*/, ''), 'url');
       const literal = /CURLOPT_URL\s*,\s*["']https?:\/\/[^/"'$]+\//i.test(code);
       if (from && !literal) hit('ssrf', line, 'likely', `${from} decides which address is opened`);
     }
     if (/CURLOPT_SSL_VERIFY(PEER|HOST)\s*(,|=>)\s*(false|0)\b/i.test(code) || /['"]verify['"]\s*=>\s*false/i.test(code)) hit('tls-check-off', line, 'confirmed');
 
-    const move = /\bheader\s*\(\s*(["'])location:/i.exec(code);
-    if (move) {
-      const rest = bare.slice(code.toLowerCase().indexOf('location:'));
-      const from = taintOf(rest, 'url');
-      if (from && !/location:\s*[^"'$\s.]+\?/i.test(code) && !/PHP_SELF|REQUEST_URI|HTTP_REFERER|HTTP_HOST/.test(from) && !checked(rest)) hit('open-redirect', line, 'likely', `${from} decides where visitors are sent`);
+    if (/\bheader\s*\(\s*(["'])location:/i.test(code)) {
+      const target = callsIn(bare, /^header$/)[0]?.args[0] ?? '';
+      const from = taintOf(target, 'url');
+      if (from && !NOT_IN_LINK.test(from)) hit('open-redirect', line, 'likely', `${from} decides where visitors are sent`);
       checkExit(list, i, hit);
+    }
+
+    // redirect($next), redirect()->to($next), $this->redirect($next), new RedirectResponse($next). With "/orders/" in front, it stays on this website.
+    for (const c of callsIn(bare, /^(?:redirect|to|away|withHeader)$|(?:^|\\)(?:RedirectResponse|Redirect::(?:to|away))$|^\$(?:this|response)->(?:redirect|withRedirect)$|^\$response->withHeader$/)) {
+      const isHeader = /withHeader$/.test(c.name);
+      if ((/^(?:to|away)$/.test(c.name) && !/redirect\(\)\s*->\s*(?:to|away)\s*\(/.test(code)) || (isHeader && !/['"]Location['"]/i.test(code))) continue;
+      const target = c.args[isHeader ? 1 : 0] ?? '';
+      const from = taintOf(target, 'url');
+      if (from && !NOT_IN_LINK.test(from)) hit('open-redirect', line, 'likely', `${from} decides where visitors are sent`);
     }
 
     for (const c of callsIn(bare, /^mysql_(connect|query|fetch_\w+|select_db|num_rows|real_escape_string|error|pconnect|result)$/)) hit('removed-function', line, 'confirmed', `${c.name}()`);
@@ -121,6 +175,8 @@ function checkFile(info, app, project, changed) {
     if (/\b(die|exit|echo|print)\b[\s\S]{0,3000}?(mysqli_error|mysql_error|->error\b|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
     if (/^\s*extract\s*\(\s*\$_(GET|POST|REQUEST)/.test(code)) hit('mass-assignment', line, 'confirmed', 'extract() lets visitors set any variable');
     for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate)$/)) if (!/(?:Request|Response|Http|Validator|Mail\w*|Event|Job|Notification)::/.test(c.name) && /\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) hit('mass-assignment', line, 'likely', 'The whole request is passed on');
+    // $this->db->insert('users', $this->input->post())
+    for (const c of callsIn(bare, /->db->(?:insert|update|replace)$/)) if (/->input->post\(\s*\)|\$_(?:POST|REQUEST)\b(?!\s*\[)/.test(c.args[1] ?? '')) hit('mass-assignment', line, 'likely', 'The whole form is passed on');
     // Twig: $twig->createTemplate($text), Laravel: Blade::render($text)
     for (const c of callsIn(bare, /->createTemplate$|(?:^|\\)Blade::(?:render|compileString)$/)) {
       const from = taintOf(c.args[0] ?? '', 'code');
@@ -157,7 +213,7 @@ function checkFile(info, app, project, changed) {
     if (old) hit('weak-encryption', line, 'confirmed', `Uses ${old[0]}`);
     for (const c of callsIn(bare, /(^|->|::)(whereRaw|orWhereRaw|orderByRaw|havingRaw|selectRaw|groupByRaw|raw)$/)) {
       const from = taintOf(c.args[0] ?? '', 'sql');
-      if (from && !checked(c.args[0])) hit('sql-injection', line, 'likely', `${from} goes into the query`);
+      if (from) hit('sql-injection', line, 'likely', `${from} goes into the query`);
     }
 
     const a = assignmentIn(s);
@@ -165,8 +221,8 @@ function checkFile(info, app, project, changed) {
       if (CODE_WORD.test(a.name) && /\b(rand|mt_rand|uniqid|lcg_value|str_shuffle)\s*\(/.test(a.value)) hit('predictable-token', line, 'likely', `"$${a.name}" comes from ${/\b(rand|mt_rand|uniqid|lcg_value|str_shuffle)/.exec(a.value)[1]}()`);
       const literal = /^(["'])([^"'$]*)\1\s*;?\s*$/.exec(a.written);
       if (literal && SECRET_FIELD.test(a.name) && looksLikeSecret(literal[2], a.name)) hit('hardcoded-secret', line, 'likely', `The value of "$${a.name}" is written out`, [literal[2]]);
-      const from = checked(a.value) ? null : taintOf(a.value, 'html');
-      if (from && s.strings.some((q, k) => /<[a-z][^<>]*>/i.test(q.value) && holesOf(s, k).some((h) => taintOf(h.expression, 'html')))) hit('xss-from-input', line, sureOfPage(from), `${from} is joined into HTML`);
+      const from = taintOf(a.value, 'html');
+      if (from && s.strings.some((q, k) => TAG.test(q.value) && holesOf(s, k).some((h) => taintOf(h.expression, 'html')))) hit('xss-from-input', line, sureOfPage(from), `${from} is joined into HTML`);
     }
   });
 
@@ -186,40 +242,52 @@ function checkFile(info, app, project, changed) {
   return hits;
 }
 
-// The values inside a text or joined to it with dots: { expression, before }.
+const HOLE = /\{\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+(?:\([^(){}"]{0,80}\))?)*\}|\{?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+(?:\(\))?)*\}?/g;
+
+// The values inside a text or joined to it with dots: { expression, before, at }.
 function holesOf(s, k) {
   const q = s.strings[k];
   const holes = [];
-  if (q.quote !== "'") for (const m of q.value.matchAll(/\{?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+(?:\(\))?)*\}?/g)) holes.push({ expression: m[0], before: q.value.slice(0, m.index) });
+  const inside = (x) => { if (x.quote !== "'") for (const m of x.value.matchAll(HOLE)) holes.push({ expression: m[0], before: x.value.slice(0, m.index), at: x.start + 1 + m.index }); };
+  inside(q);
   const ahead = /(\$\w+(?:\[[^\]]*\]|->\w+)*)\s*\.\s*$/.exec(s.bare.slice(0, q.start));
-  if (ahead) holes.push({ expression: ahead[1], before: '' });
+  if (ahead) holes.push({ expression: ahead[1], before: '', at: ahead.index });
   let before = q.value;
   let at = q.end;
-  for (let n = k; n < s.strings.length; n++) {
-    const next = s.strings[n + 1];
-    const between = s.bare.slice(at, next?.start ?? s.bare.length);
-    if (!/^\s*\./.test(between)) break;
-    const expression = between.replace(/^\s*\.\s*|\s*\.\s*$/g, '').replace(/[;)]\s*$/, '');
-    if (/\$|\(/.test(expression)) holes.push({ expression, before });
-    if (!next || !/\.\s*$/.test(between)) break;
-    if (next.quote !== "'") for (const m of next.value.matchAll(/\{?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+)*\}?/g)) holes.push({ expression: m[0], before: next.value.slice(0, m.index) });
-    before = next.value;
-    at = next.end;
+  let n = k + 1;
+  for (;;) {
+    const dot = /^\s*\.(?!=)\s*/.exec(s.bare.slice(at, at + 200));
+    if (!dot) return holes;
+    at += dot[0].length;
+    while (s.strings[n]?.start < at) n++;
+    const next = s.strings[n]?.start === at ? s.strings[n] : null;
+    const end = next?.end ?? endOfPart(s.bare, at);
+    if (next) {
+      inside(next);
+      before = next.value;
+    } else if (/\$|\(/.test(s.bare.slice(at, end))) holes.push({ expression: s.bare.slice(at, end).trim(), before, at });
+    at = end;
   }
-  return holes;
 }
 
-function checkQueries(s, taintOf, checked, hit) {
+// ->where("name = '$name'"), ->andWhere('o.name = ' . $name): a part of a query, built from texts
+const CONDITION = /->\s*(?:where|and_?where|or_?where|having|and_?having|or_?having)\s*\(\s*$/i;
+const COMPARES = /=|<|>|\blike\b|\bin\s*\(/i;
+
+function checkQueries(s, { inputsOf, taintOf, checked }, path, hit) {
   for (let k = 0; k < s.strings.length; k++) {
     const q = s.strings[k];
-    if (!SQL.test(q.value) || !SQL_CASE.test(q.value)) continue;
+    const isPart = COMPARES.test(q.value) && CONDITION.test(s.bare.slice(Math.max(0, q.start - 60), q.start));
+    if (!isPart && (!SQL.test(q.value) || !SQL_CASE.test(q.value))) continue;
     const holes = holesOf(s, k);
     if (!holes.length) continue;
-    const bad = holes.map((h) => ({ h, from: taintOf(h.expression, 'sql') })).find((x) => x.from && !checked(x.h.expression));
-    if (bad) hit('sql-injection', s.line, 'likely', `${bad.from} goes into the query`);
-    else {
-      const weak = holes.find((h) => VALUE_SPOT.test(h.before) && /\$/.test(h.expression) && !/\b(int|intval|float|md5|sha1|escape|quote|password_hash|hash)\w*\s*\(|\((int|float)\)/i.test(h.expression) && !checked(h.expression) && taintOf(h.expression, 'code') === null);
-      if (weak && !/^\s*\{?\$(id|\w+_id|limit|offset|start|count|page|total|table|prefix|wpdb)\b/i.test(weak.expression)) hit('sql-string-building', s.line, 'potential', `${brief(weak.expression)} is joined into the query`);
+    // A value without quotes and brackets does no harm where it stands between quotes.
+    const inputIn = (h) => inputsOf(h.expression, 'sql').find((input) => !(input.isTame && isQuoted(s, h.at)));
+    const bad = holes.map((h) => ({ h, input: inputIn(h) })).find((x) => x.input);
+    if (bad) hit('sql-injection', s.line, 'likely', `${named(bad.input, path)} goes into the query`);
+    else if (!isPart && !/(?:^|\/)migrations?\//i.test(path)) {
+      const weak = holes.find((h) => VALUE_SPOT.test(h.before) && /\$/.test(h.expression) && !/\b(int|intval|float|md5|sha1|escape|quote|password_hash|hash|implode|join|str_repeat|count|prefix\w*)\w*\s*\(|\((int|float|double|integer|bool)\)/i.test(h.expression) && !checked(h.expression) && taintOf(h.expression, 'code') === null);
+      if (weak && !/^\s*\{?\$(id|\w+_id|limit|offset|start|count|page|total|table|prefix|wpdb)\b/i.test(weak.expression)) hit('sql-string-building', s.line, 'potential', `${brief(s.code.slice(weak.at, weak.at + weak.expression.length))} is joined into the query`);
     }
   }
 }

@@ -1,4 +1,5 @@
 // What a login needs besides a password: a limit on guesses, a rule for new passwords, and forms that carry a one-time code. In every language.
+import { withoutComments } from '../text/reading.js';
 
 // Paths that belong to logging in, or that are open on purpose. Tested on spacedPath(…).
 export const PUBLIC_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|sign-?up|register|registration|log-?out|log-?off|sign-?out|auth|oauth2?|sso|callback|forgot\w*|reset\w*|recover\w*|verify\w*|confirm\w*|activat\w*|refresh|token|session|otp|mfa|webhooks?|hooks?|contact\w*|newsletter|subscribe\w*|feedback|captcha|csrf|public|graphql)([/_.:-]|$)/i;
@@ -35,6 +36,7 @@ export function checkLogins(project, routes, report) {
   checkPasswordRule(project, routes, report);
   if (loads(project, SESSIONS)) checkExpressForms(project, routes, report);
   checkOtherForms(project, routes, report);
+  checkPhpForms(project, report);
 }
 
 export function isLimited(project) {
@@ -88,7 +90,7 @@ function checkExpressForms(project, routes, report) {
 
 // The same for the frameworks that do not add a one-time code by themselves: [language, reads a form, logs in with a cookie, has a protection]
 const FORMS = [
-  ['java', /\bgetParameter\(|@RequestParam\b|@ModelAttribute\b/, /\bgetSession\([^)]*\)[\s\S]{0,400}?\.setAttribute\(\s*"\w*(?:user|login|auth|name|account|member)/i, /csrf|xsrf|SameSite|springframework\.security|RestCsrf|csrfPrevention/i],
+  ['java', /\bgetParameter\(|@RequestParam\b|@ModelAttribute\b/, /\bgetSession\([^()]{0,80}\)[\s\S]{0,400}?\.setAttribute\(\s*"\w*(?:user|login|auth|name|account|member)/i, /csrf|xsrf|SameSite|springframework\.security|RestCsrf|csrfPrevention/i],
   ['csharp', /\[HttpPost\b[^\]]*\][^{;]*?\b(?:Action|View|Redirect\w*)Result\b/, /AddCookie\(|SignInManager|FormsAuthentication|AddIdentity|AddDefaultIdentity|HttpContext\.Session\.Set|\bSession\["/, /Anti-?[fF]orgery|SameSiteMode\.Strict/],
   ['go', /\.(?:PostFormValue|FormValue|ParseForm|PostForm)\(/, /gorilla\/sessions|gin-contrib\/sessions|securecookie|alexedwards\/scs|http\.SetCookie\(/, /csrf|nosurf|SameSite|CrossOriginProtection/i],
 ];
@@ -106,5 +108,24 @@ function checkOtherForms(project, routes, report) {
   }
 }
 
+// PHP frameworks where the one-time code is a setting: [file with the settings, whether it is switched off there, what the settings say]
+const CODE_SETTINGS = [
+  [/(^|\/)config\/config\.php$/, /^[ \t]*\$config\[\s*['"]csrf_protection['"]\s*\]\s*=\s*false\b/im, 'csrf_protection is FALSE'], // CodeIgniter 3
+  [/(^|\/)config\/[\w/-]+\.ya?ml$/, /^[ \t]+csrf_protection:[ \t]*(?:false\b|\n[ \t]+enabled:[ \t]*false\b)/m, 'csrf_protection is false'], // Symfony
+  [/\.php$/, /\$enableCsrfValidation\s*=\s*false\b|['"]enableCsrfValidation['"]\s*=>\s*false\b/, 'enableCsrfValidation is false'], // Yii
+  [/(^|\/)Config\/Filters\.php$/, /\$globals\s*=\s*\[(?![\s\S]*^[ \t]*['"]csrf['"]\s*(?:,|\]|=>\s*\[))/m, 'The filter "csrf" is not switched on'], // CodeIgniter 4
+];
+
+function checkPhpForms(project, report) {
+  if (!COOKIE_LOGIN.test(project.codeText) || !(hasForms(project) || project.files.some((f) => !f.isTest && /\$\.post\(|\b(?:type|method)\s*:\s*['"]post['"]/i.test(f.text)))) return;
+  const own = project.files.filter((f) => !f.isTest && !f.isExample);
+  if (own.some((f) => /^(php|yaml|config)$/.test(f.lang) && /same_?site['"\]\s:=>]{1,12}(?:lax|strict)\b/i.test(f.text))) return;
+  if (own.some((f) => f.lang === 'php' && /(^|\/)(controllers?|core|libraries|hooks|middlewares?)\//i.test(f.path) && /csrf|xsrf|nonce|form_token/i.test(f.text) && !/enableCsrfValidation/.test(f.text))) return;
+  for (const [place, isOff, note] of CODE_SETTINGS) for (const f of own) {
+    const m = place.test(f.path) && isOff.exec(f.lang === 'php' ? withoutComments(f.text, 'php') : f.text);
+    if (m) return void report({ rule: 'csrf-off', file: f.path, line: f.lineAt(m.index + m[0].search(/\S/)), certainty: 'likely', note: `${note}, and logins use a cookie` });
+  }
+}
+
 // Pages with a form that sends data.
-const hasForms = (project) => project.files.some((f) => /^(html|template)$/.test(f.lang) && !f.isTest && /<form\b[^>]{0,500}\bmethod\s*=\s*["']?post/i.test(f.text)) || project.files.some((f) => f.lang === 'template' && /Html\.BeginForm|form_with|<form\b[^<>]*asp-action/.test(f.text));
+const hasForms = (project) => project.files.some((f) => f.lang === 'php' && !f.isTest && /\bform_open(?:_multipart)?\s*\(|\bextends\s+AbstractType\b|<form\b[^>]{0,500}\bmethod\s*=\s*["']?post/i.test(f.text)) || project.files.some((f) => /^(html|template)$/.test(f.lang) && !f.isTest && /<form\b[^>]{0,500}\bmethod\s*=\s*["']?post/i.test(f.text)) || project.files.some((f) => f.lang === 'template' && /Html\.BeginForm|form_with|<form\b[^<>]*asp-action/.test(f.text));

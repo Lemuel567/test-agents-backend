@@ -22,7 +22,7 @@ export function phpRoutes(project, add) {
       const start = r.cls && dialect !== 'laravel' ? php.methodOf(r.cls, '__construct') : null;
       const outer = around.filter((a) => a.covers(r.path));
       add(fn ?? r.closure, {
-        method: r.method, path: r.path, file: file.path, line: r.line, isOpen: r.isOpen,
+        method: r.method, path: r.path, file: file.path, line: r.line, isOpen: r.isOpen, place: { raw: r.raw, limited: r.limited, isSlim: dialect === 'slim' },
         before: [...forms, ...(start ? [start] : []), ...(fn ? php.calledBy(fn, { self: r.cls }) : [])],
         guards: [...outer.filter((a) => !a.isDoubtful).map((a) => a.name), ...r.guards], central: r.isOpen || outer.some((a) => a.isDoubtful),
       });

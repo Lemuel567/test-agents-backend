@@ -1,6 +1,7 @@
 // PHP apps that write their addresses down in a list: Laravel, Lumen, Slim and CodeIgniter 4. And the checks in front of each.
 import { hasOtherJob } from '../login-names.js';
 import { AUTH } from './about.js';
+import { letsAllThrough } from './address-parts.js';
 import { joined } from './paths.js';
 import { codeOf } from './text.js';
 import { pathOf, valuesOf } from './trees.js';
@@ -52,7 +53,9 @@ export function readList(file, dialect, { php, project, prefix = '', guards = []
   const info = php.read(file);
   const isLaravel = dialect === 'laravel';
   const isFirst = (v) => (isLaravel ? v.name === 'Route' : ROUTER.test(v.name));
-  const top = { path: prefix, guards, controller: null, space: isLaravel || dialect !== 'codeigniter' ? '' : 'App\\Controllers' };
+  // Route::pattern('id', '[0-9]+') counts for the whole app.
+  const patterns = isLaravel ? project.files.filter((f) => f.lang === 'php' && f.text.includes('::pattern(')).flatMap((f) => [...f.text.matchAll(/\bRoute::pattern\(\s*['"](\w+)['"]\s*,\s*['"]([^'"\n]*)['"]/g)]) : [];
+  const top = { path: prefix, guards, limited: new Set(patterns.filter((m) => !letsAllThrough(m[2])).map((m) => m[1])), controller: null, space: isLaravel || dialect !== 'codeigniter' ? '' : 'App\\Controllers' };
   for (const s of info.statements) if (!s.inside) line(s, top);
 
   function walk(block, ctx) {
@@ -65,7 +68,7 @@ export function readList(file, dialect, { php, project, prefix = '', guards = []
       for (const w of s.items) if (w.t === 'block') walk(w, ctx);
       return;
     }
-    const own = { ...ctx, guards: [...ctx.guards] };
+    const own = { ...ctx, guards: [...ctx.guards], limited: new Set(ctx.limited) };
     const checksIn = (names) => own.guards.push(...names.filter((n) => isCheck(n, file, php, project)));
     let route = null;
     const limits = {};
@@ -99,6 +102,7 @@ export function readList(file, dialect, { php, project, prefix = '', guards = []
       } else if (/^(only|except)$/.test(step.name)) limits[step.name] = args.flatMap(textsIn);
       else if (step.name === 'middleware') checksIn(args.flatMap(textsIn));
       else if (step.name === 'withoutMiddleware') own.guards = own.guards.filter((g) => !args.flatMap(textsIn).includes(g));
+      else if (/^where(?:Number|Uuid|Ulid|Alpha|AlphaNumeric|In)?$/.test(step.name)) limitedBy(step).forEach((n) => own.limited.add(n));
       else if (step.name === 'prefix') own.path = joined(own.path, args.flatMap(textsIn)[0] ?? '');
       else if (step.name === 'controller') own.controller = args.flatMap(textsIn)[0] ?? null;
       else if (step.name === 'group') {
@@ -130,7 +134,8 @@ export function readList(file, dialect, { php, project, prefix = '', guards = []
       const closure = block ? { name: '', owner: '', params: [], notes: [], type: '', info, head: s, list: info.statements.slice(block.from, block.to), from: 0, to: 0 } : null;
       const inside = found && isLaravel ? inConstructor(found, name) : { guards: [], isOpen: false };
       const isOpen = inside.isOpen && !ctx.guards.length && !inside.guards.length;
-      emit({ method, path: tidy(joined(ctx.path, path)), cls: found, action: name, fn, closure, guards: [...ctx.guards, ...inside.guards], isOpen, file, line: s.line });
+      const raw = joined(ctx.path, path);
+      emit({ method, path: tidy(raw), raw, limited: ctx.limited, cls: found, action: name, fn, closure, guards: [...ctx.guards, ...inside.guards], isOpen, file, line: s.line });
     };
     if (route.resource === undefined) {
       const methods = route.methods.filter((m) => !/^(?:OPTIONS|HEAD|CLI)$/.test(m));
@@ -165,6 +170,14 @@ export function readList(file, dialect, { php, project, prefix = '', guards = []
 
 // /users/{id:[0-9]+}, /hello[/{name}], and orders/(:num) in CodeIgniter
 export const tidy = (path) => path.replace(/\{(\w+):[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, '{$1}').replace(/\((?::\w+|[^()/]*)\)/g, '{id}').replace(/\[\/|[[\]]/g, (m) => (m === '[/' ? '/' : ''));
+
+// ->where('id', '[0-9]+'), ->where(['id' => '[0-9]+']), ->whereNumber('id'): the parts of the address that cannot hold every text
+function limitedBy({ name, args }) {
+  if (name !== 'where') return textsIn(args?.[0]);
+  const list = listOf(args?.[0]);
+  const rules = list ? list.args.map((a) => [a.label, textsIn(a)[0]]) : [[textsIn(args?.[0])[0], textsIn(args?.[1])[0]]];
+  return rules.filter(([n, rule]) => n && rule && !letsAllThrough(rule)).map(([n]) => n);
+}
 
 // ->add($auth), ->add(new Auth()), ->add(Auth::class)
 const oneName = (seq) => (seq.length === 1 && seq[0].kind === 'name' && seq[0].name.startsWith('$') ? [seq[0].steps.at(-1)?.name || seq[0].name.slice(1)] : textsIn(seq));

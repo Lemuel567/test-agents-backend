@@ -1,5 +1,5 @@
 // Splits PHP files into statements, and finds the functions and methods in them.
-import { DEEPEST, LONGEST, splitArguments } from './reading.js';
+import { closing, DEEPEST, LONGEST, splitArguments } from './reading.js';
 
 // Keeps only the PHP parts of a file. Everything else becomes spaces, so positions stay the same.
 function phpOnly(text) {
@@ -17,6 +17,9 @@ function phpOnly(text) {
   }
   return out + text.slice(at).replace(/[^\n]/g, ' ');
 }
+
+// "Hello $name", "{$user['name']}", "{$this->input->post('name')}"
+export const IN_TEXT = /^(?:\{\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+(?:\([^(){}"]{0,80}\))?)*\}|(?:\{\s*)?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+)*(?:\s*\})?)/;
 
 // Splits code into statements, without comments. `bare` has plain text blanked but keeps variables inside double quotes.
 function statements(text) {
@@ -64,7 +67,7 @@ function statements(text) {
           continue;
         }
         if (text[i] === '\n') line++;
-        const variable = c !== "'" ? /^(\{\s*)?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+)*(\s*\})?/.exec(text.slice(i, i + 80)) : null;
+        const variable = c !== "'" ? IN_TEXT.exec(text.slice(i, i + 160)) : null;
         if (variable) {
           push(variable[0]);
           i += variable[0].length;
@@ -100,25 +103,54 @@ function statements(text) {
   return out;
 }
 
+/** Whether this place of a statement stands between quotes inside the text that the statement puts together: "WHERE day = '$year-$month'" */
+export function isQuoted(s, at) {
+  let single = 0;
+  let double = 0;
+  for (const q of s.strings) {
+    if (q.start >= at) break;
+    for (const c of q.value.slice(0, Math.max(0, at - q.start - 1))) if (c === "'") single++; else if (c === '"') double++;
+  }
+  return single % 2 === 1 || double % 2 === 1;
+}
+
+// Where the code goes on behind marks such as #[Route('/orders', methods: ['GET'])]
+function afterMarks(bare) {
+  let at = 0;
+  for (;;) {
+    const mark = /^\s*#\[/.exec(bare.slice(at, at + 200));
+    const end = mark ? closing(bare, at + mark[0].length - 1) : -1;
+    if (end < 0) return at;
+    at = end + 1;
+  }
+}
+
+const namesIn = (params) => splitArguments(params).map((p) => /\$(\w+)/.exec(p)?.[1] ?? '');
+
 // One file: its statements, its code as one text, and its functions with their class, values and range.
 export function readPhp(file) {
   const list = statements(phpOnly(file.text));
-  const info = { file, list, whole: list.map((s) => s.code).join('\n'), functions: new Map() };
+  const info = { file, list, whole: list.map((s) => s.code).join('\n'), functions: new Map(), closures: new Map() };
   const endOf = (i) => {
     const k = list.findIndex((s, at) => at > i && s.code === '}' && s.level === list[i].level);
     return k < 0 ? list.length : k;
   };
   let owner = null;
   for (let i = 0; i < list.length; i++) {
-    const { code, end } = list[i];
+    const { end } = list[i];
     if (owner && i > owner.end) owner = null;
     if (end !== '{') continue;
+    const code = list[i].code.slice(afterMarks(list[i].bare));
     const kind = /^\s*(?:(?:final|abstract|readonly)\s+)*(?:class|trait)\s+(\w+)/.exec(code);
     if (kind) owner = { name: kind[1], end: endOf(i) };
     const fn = /^\s*(?:(?:public|private|protected|static|final|abstract)\s+)*function\s*&?\s*(\w+)\s*\(([\s\S]*)\)/.exec(code);
+    const closure = fn ? null : /\bfunction\s*&?\s*\(([^()]*)\)[^(){}]*(?:\([^()]*\)[^(){}]*)?\{$/.exec(code);
+    if (closure) info.closures.set(i, { info, line: list[i].line, params: namesIn(closure[1]), types: splitArguments(closure[1]).map((p) => /^\s*([\w\\|?]*)\s*&?\$/.exec(p)?.[1] ?? '') });
     if (!fn) continue;
-    const params = splitArguments(fn[2]).map((p) => /\$(\w+)/.exec(p)?.[1] ?? '');
-    info.functions.set(i, { info, name: fn[1], owner: owner?.name ?? null, params, start: i, end: endOf(i) });
+    const params = namesIn(fn[2]);
+    // function pay(Order $order): what is handed over is a whole object, not a text.
+    const objects = new Set(splitArguments(fn[2]).flatMap((p, k) => (/^\s*(?:(?:public|protected|private|readonly)\s+)*\??\\?[A-Z][\w\\]*\s+&?\$/.test(p) ? [k] : [])));
+    info.functions.set(i, { info, objects, name: fn[1], owner: owner?.name ?? null, params, start: i, end: endOf(i) });
   }
   return info;
 }
