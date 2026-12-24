@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import yauzl from 'yauzl';
 import { assetKind, foldersToSkip, LOCK_FILES } from './files.js';
+import { libraryInName } from './libraries.js';
 import { Project } from './project.js';
 
 export const LIMITS = {
@@ -12,6 +13,8 @@ export const LIMITS = {
   fileBytes: 1_500_000,
   lockBytes: 25_000_000,
   totalBytes: 120_000_000,
+  copies: 100,
+  copyBytes: 10_000_000,
 };
 
 // A problem the person can do something about. Its message is shown to them as it is.
@@ -84,7 +87,29 @@ async function buildProject(list, { name, origin }) {
   if (stopped) notes.push(`The app is very large. Only the first ${MANY.format(texts.length)} files were read.`);
   if (tooBig.length) notes.push(`${tooBig.length === 1 ? 'One file was' : `${MANY.format(tooBig.length)} files were`} too big to read: ${tooBig.slice(0, 3).join(', ')}${tooBig.length > 3 ? ' and others' : ''}.`);
   if (!texts.length) throw new UserError('No readable files were found. Check that you sent the folder with your code in it.');
-  return new Project({ name, origin, texts, assets, skippedFolders: [...folders.values()].filter((f) => f.kind !== 'tool'), notes, incomplete: stopped });
+  const copies = stopped ? [] : await readCopies(list, decide);
+  return new Project({ name, origin, texts, assets, copies, skippedFolders: [...folders.values()].filter((f) => f.kind !== 'tool'), notes, incomplete: stopped });
+}
+
+// Pages often load jQuery and the like from a folder such as "vendor". Of all that is in there, only those files are read, to see which version they are.
+async function readCopies(list, decide) {
+  // Tools for PHP, Go and Ruby keep their own packages in such a folder. Nothing in there is loaded by a page.
+  const byTool = new Set(list.map((e) => /^(.*\/)?(?=(?:autoload\.php|modules\.txt)$)/.exec(e.path)?.[0].slice(0, -1)).filter(Boolean));
+  const isOpen = (e) => {
+    const skip = decide(e.path);
+    return skip?.kind === 'installed' && /(^|\/)(vendor|bower_components|third[_-]?party|3rdparty)$/i.test(skip.dir) && !byTool.has(skip.dir) && !/\/(bundle|cache|gems|src|tests?|node_modules)\//i.test(e.path.slice(skip.dir.length));
+  };
+  const out = [];
+  let total = 0;
+  for (const e of list) {
+    if (out.length >= LIMITS.copies) break;
+    if (!libraryInName(e.path) || e.size > LIMITS.fileBytes || total + e.size > LIMITS.copyBytes || !isOpen(e)) continue;
+    const buffer = await e.read();
+    total += buffer.length;
+    const text = decode(buffer);
+    if (text) out.push({ path: e.path, text });
+  }
+  return out;
 }
 
 function openZip(buffer) {

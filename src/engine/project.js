@@ -93,7 +93,7 @@ export class Project {
   #resolve = null;
   #languages = null;
 
-  constructor({ name, origin, texts, assets = [], skippedFolders = [], notes = [], incomplete = false }) {
+  constructor({ name, origin, texts, assets = [], copies = [], skippedFolders = [], notes = [], incomplete = false }) {
     this.name = name;
     this.origin = origin;
     this.assets = assets;
@@ -110,6 +110,8 @@ export class Project {
       if (reason) this.skippedFiles.push({ path, reason });
       else this.files.push(file);
     }
+    // Well-known libraries in folders that are left out otherwise. Only their version matters.
+    this.copies = copies.map(({ path, text }) => new SourceFile(path, text));
     this.byPath = new Map(this.all.map((f) => [f.path, f]));
     this.paths = new Set([...this.byPath.keys(), ...assets.map((a) => a.path)]);
     this.isIgnored = createIgnore(this.all.filter((f) => f.name === '.gitignore'));
@@ -129,6 +131,11 @@ export class Project {
   resolveImport(from, module) {
     const found = this.resolve(from, module);
     return (found.kind === 'file' && this.byPath.get(found.path)) || null;
+  }
+
+  // Any file that was read, for showing its lines.
+  fileAt(path) {
+    return this.byPath.get(path) ?? this.copies.find((f) => f.path === path) ?? null;
   }
 
   ofLanguage(...langs) {

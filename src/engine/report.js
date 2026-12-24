@@ -24,7 +24,8 @@ export function buildFindings(hits, project) {
   const findings = [...groups].map(([key, list]) => {
     const rule = RULES[list[0].rule];
     const own = list.find((h) => h.title) ?? {};
-    list.sort((a, b) => byList(CERTAINTIES, 'certainty')(a, b) || (a.file ?? a.url ?? '').localeCompare(b.file ?? b.url ?? '') || (a.line ?? 0) - (b.line ?? 0));
+    // Files come before pages, because the file is what gets changed.
+    list.sort((a, b) => byList(CERTAINTIES, 'certainty')(a, b) || Number(!a.file) - Number(!b.file) || (a.file ?? a.url ?? '').localeCompare(b.file ?? b.url ?? '') || (a.line ?? 0) - (b.line ?? 0));
     const vector = own.cvss !== undefined ? own.cvss : own.severity ? null : rule.cvss ?? null;
     return {
       key, rule: list[0].rule, check: list[0].check, field: rule.field, severity: own.severity ?? rule.severity, certainty: list[0].certainty,
@@ -42,7 +43,7 @@ export function buildFindings(hits, project) {
 }
 
 function placeOf(hit, project, withCode) {
-  const file = hit.file ? project?.byPath.get(hit.file) : null;
+  const file = hit.file ? project?.fileAt(hit.file) : null;
   const mask = file && /^(env|yaml|config|json|docker|terraform)$/.test(file.lang) ? maskConfigLine : maskSecrets;
   const place = { certainty: hit.certainty };
   if (hit.file) place.file = hit.file;
@@ -130,7 +131,7 @@ export function buildReport({ name, project = null, site = null, hits, runs, not
       status: did.length ? (failed.length ? 'partial' : 'checked') : 'not-checked',
       why: did.length ? whys.join(' ') || null : whys[0] ?? (project ? about.map((r) => r.why).find(Boolean) : null) ?? nothing,
       // Without its most important check, a field gets no score. A good score would be misleading.
-      isScored: did.length > 0 && !about.some((r) => r.isEssential && r.status === 'failed'),
+      isScored: did.some((r) => !r.isExtra) && !about.some((r) => r.isEssential && r.status === 'failed'),
     };
   });
   return judge({

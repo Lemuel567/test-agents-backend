@@ -31,6 +31,7 @@ import siteBrowser from './site/browser.js';
 import sitePages from './site/pages.js';
 import siteLinks from './site/links.js';
 import siteSpeed from './site/speed.js';
+import siteVersions from './site/versions.js';
 
 // `step` is shown while the check runs. `share` is roughly how much of the time it takes.
 export const CODE_CHECKS = [
@@ -69,4 +70,5 @@ export const SITE_CHECKS = [
   { check: sitePages, step: 'Reading the live pages', share: 8 },
   { check: siteLinks, step: 'Following the links', share: 20 },
   { check: siteSpeed, step: 'Checking the speed', share: 12 },
+  { check: siteVersions, step: 'Looking up the versions that the site shows', share: 4 },
 ];

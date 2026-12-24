@@ -25,7 +25,7 @@ export async function runChecks(list, subject, context, { onProgress = async () 
   for (const { check, step, share } of list) {
     const at = (part) => Math.round(from + ((done + share * part) / total) * (to - from));
     const fields = typeof check.fields === 'function' ? check.fields(subject) : check.fields;
-    const run = { id: check.id, surface: check.surface, fields, isEssential: Boolean(typeof check.isEssential === 'function' ? check.isEssential(subject) : check.isEssential), status: 'checked', why: null };
+    const run = { id: check.id, surface: check.surface, fields, isEssential: Boolean(typeof check.isEssential === 'function' ? check.isEssential(subject) : check.isEssential), isExtra: Boolean(check.isExtra), status: 'checked', why: null };
     runs.push(run);
     const left = skip.find((s) => s.id === check.id);
     if (left) {
@@ -88,7 +88,7 @@ export async function runChecks(list, subject, context, { onProgress = async () 
 export async function scanApp({ project = null, site = null }, { online = true, services, allowLocal = false, skip, onProgress, signal } = {}) {
   const middle = project && site ? 65 : project ? 100 : 0;
   const code = project ? await runChecks(CODE_CHECKS, project, { project, online, ...(services && { services }) }, { onProgress, signal, skip, from: 0, to: middle }) : null;
-  const live = site ? await runChecks(SITE_CHECKS, site, { site, allowLocal }, { onProgress, signal, skip, from: middle, to: 100 }) : null;
+  const live = site ? await runChecks(SITE_CHECKS, site, { site, project, allowLocal, online, ...(services && { services }) }, { onProgress, signal, skip, from: middle, to: 100 }) : null;
   return {
     hits: tidy([...(code?.hits ?? []), ...(live?.hits ?? [])], project),
     runs: [...(code?.runs ?? []), ...(live?.runs ?? [])],

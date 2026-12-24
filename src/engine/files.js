@@ -1,4 +1,6 @@
 // What each file in an app is: its language, whether it is a test, and which folders hold code nobody here wrote.
+import { beginsAsLibrary } from './libraries.js';
+
 const LANGUAGES = {
   javascript: 'js jsx mjs cjs',
   typescript: 'ts tsx mts cts',
@@ -184,6 +186,7 @@ export function notHandWritten(path, text) {
   const head = text.slice(0, 1500);
   if (MADE_BY_TOOL.some((pattern) => pattern.test(head)) && !/create[- ]react[- ]app|bootstrapped/i.test(head)) return 'generated file';
   if (LIBRARY_NAME.test(path) && (text.length > 30000 || /@license|\(c\)|copyright|licensed under|^\s*\/\*!/i.test(head))) return 'copy of a library';
+  if (/\.(js|mjs|cjs|css)$/i.test(path) && beginsAsLibrary(text)) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && text.length > 4000) {
     let newlines = 0;
     for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) newlines++;

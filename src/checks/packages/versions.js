@@ -26,31 +26,36 @@ export default {
   notApplicable: 'No file says which versions the app runs on.',
   applies: (project) => placesOf(project).length > 0,
 
-  async run({ project, report, now = new Date() }) {
-    const month = monthOf(now);
-    const answers = new Map(); // large apps name the same version in many places
-    const endedOnce = (x) => {
-      const key = [x.image ?? x.product, x.version, x.range].join('\n');
-      return answers.has(key) ? answers.get(key) : answers.set(key, ended(x, month)).get(key);
-    };
-    const places = placesOf(project).map((place) => ({ ...place, ended: place.holds.map(endedOnce).find(Boolean) }));
-    // Tests often run on old versions on purpose. They only say something when none of them runs on a version that still gets updates.
-    const isTested = new Set(places.filter((p) => p.inAutomation && !p.ended).flatMap((p) => p.holds.map((x) => x.product)));
-    const groups = new Map();
-    for (const place of places) {
-      if (!place.ended || (place.inAutomation && isTested.has(place.ended.product))) continue;
-      const { name } = place.ended;
-      (groups.get(name) ?? groups.set(name, []).get(name)).push(place);
-    }
-    for (const [name, list] of groups) {
-      const what = list[0].ended;
-      // The code of a Go program holds parts of Go itself, so the version that builds it matters as much.
-      const runs = list.some((p) => p.runs || (p.isBuild && what.product === 'Go'));
-      const texts = { severity: severityOf(what, runs, month), cvss: null, ...(what.isImage ? textsForImage(name) : textsFor(name, what, runs, month)) };
-      for (const p of list) report({ rule: 'version-without-updates', group: name, ...texts, file: p.file.path, line: p.line, certainty: p.certainty, note: p.note });
-    }
+  async run({ project, report, now }) {
+    reportEnded(placesOf(project), report, now);
   },
 };
+
+// places: see places.js. Those of a live site have a url instead of a file, and can say themselves how to change it.
+export function reportEnded(all, report, now = new Date()) {
+  const month = monthOf(now);
+  const answers = new Map(); // large apps name the same version in many places
+  const endedOnce = (x) => {
+    const key = [x.image ?? x.product, x.version, x.range].join('\n');
+    return answers.has(key) ? answers.get(key) : answers.set(key, ended(x, month)).get(key);
+  };
+  const places = all.map((place) => ({ ...place, ended: place.holds.map(endedOnce).find(Boolean) }));
+  // Tests often run on old versions on purpose. They only say something when none of them runs on a version that still gets updates.
+  const isTested = new Set(places.filter((p) => p.inAutomation && !p.ended).flatMap((p) => p.holds.map((x) => x.product)));
+  const groups = new Map();
+  for (const place of places) {
+    if (!place.ended || (place.inAutomation && isTested.has(place.ended.product))) continue;
+    const { name } = place.ended;
+    (groups.get(name) ?? groups.set(name, []).get(name)).push(place);
+  }
+  for (const [name, list] of groups) {
+    const what = list[0].ended;
+    // The code of a Go program holds parts of Go itself, so the version that builds it matters as much.
+    const runs = list.some((p) => p.runs || (p.isBuild && what.product === 'Go'));
+    const texts = { severity: severityOf(what, runs, month), cvss: null, ...(what.isImage ? textsForImage(name) : textsFor(name, what, runs, month, list.every((p) => p.how) ? list[0].how : null)) };
+    for (const p of list) report({ rule: 'version-without-updates', group: name, ...texts, ...(p.url ? { url: p.url } : { file: p.file.path, line: p.line }), certainty: p.certainty, note: p.note });
+  }
+}
 
 function ended({ product, version, range, image }, month) {
   if (image) return Object.hasOwn(GIVEN_UP, image) ? { product: image, name: image, end: GIVEN_UP[image].end, isImage: true } : null;
@@ -65,13 +70,13 @@ function severityOf({ product, end, isImage }, runs, month) {
   return months > 48 && !isImage && !NEVER_HIGH.has(product) ? 'high' : 'medium';
 }
 
-function textsFor(name, { product, end, isAtLeast }, runs, month) {
+function textsFor(name, { product, end, isAtLeast }, runs, month, how) {
   const best = bestOf(product, month);
   const move = best ? `Move to a version that still gets updates, such as ${product} ${best.version}${best.end ? ` (until ${inWords(best.end)})` : ''}.` : NO_NEWER[product] ?? 'Move to something that still gets updates.';
   return {
     title: `${name} gets no more security updates`,
     why: `Its makers stopped closing security holes in it in ${inWords(end)}${isAtLeast ? ' or earlier' : ''}. New ones are still found and published, so attackers can look up how to get in.${runs ? '' : ' It is only used to build or test the app here, so it matters less.'}`,
-    fix: `${move} ${DATABASES.includes(product) ? 'Make a copy of the data first, because a newer version may store it in another way.' : 'Change it in every place listed here.'} Test the app afterwards.`,
+    fix: `${move} ${DATABASES.includes(product) ? 'Make a copy of the data first, because a newer version may store it in another way.' : how ?? 'Change it in every place listed here.'} Test the app afterwards.`,
     links: [{ title: `Which versions of ${product} still get updates`, url: pageAbout(product) }],
   };
 }

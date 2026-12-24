@@ -31,7 +31,8 @@ function join(dir, rel) {
 
 // JSON with comments and trailing commas, as used by tsconfig.json.
 export function looseJson(text) {
-  const clean = text.replace(/"(?:\\.|[^"\\])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => (m.startsWith('"') ? m : '')).replace(/,(\s*[}\]])/g, '$1');
+  // A text or comment that never ends takes all of the rest, so that it is searched only once.
+  const clean = text.replace(/"(?:\\[\s\S]|[^"\\])*"?|\/\*(?:[\s\S]*?\*\/|[\s\S]*)|\/\/[^\n]*/g, (m) => (m.startsWith('"') ? m : '')).replace(/,(\s*[}\]])/g, '$1');
   try {
     return JSON.parse(clean);
   } catch {

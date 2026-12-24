@@ -92,6 +92,8 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 - **APIs,** including GraphQL: every address, and whether it asks for a login
 - **Servers and cloud accounts:** Docker, Kubernetes, Terraform, CloudFormation, nginx, Apache and GitHub Actions
 
+**Packages.** The packages of JavaScript, Python, PHP, Java, Kotlin, .NET, Go, Ruby, Rust, Dart and Swift apps are looked up in public databases of known security problems. So are well-known libraries that pages load by themselves, such as an old jQuery, also on a live site.
+
 **How sure it is.** Every finding says so: *Confirmed*, *Likely* or *Check by hand*. Mark one as "Not a problem" and it stays out of the score, also in later reports of the same app.
 
 ## What is in a report
@@ -109,7 +111,7 @@ It can be printed, saved as a PDF or downloaded as text.
 
 - **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.
 - **It looks at live sites and never attacks them.** It opens up to 8 pages with at most 120 requests, 5 a second. It sends no forms, guesses no passwords and follows no links that could change something. People have to confirm that a site is theirs or that they may check it.
-- **It sends out very little.** Names and versions of packages go to the npm registry, PyPI and the OSV database, to look up known security problems. For a Spring Boot app, its version goes to Maven Central (or to Google's copy of it), to find out which packages it brings in. Code never leaves the computer that SENTINEL runs on.
+- **It sends out very little.** Names and versions of packages and libraries go to the npm registry, PyPI and the OSV database, to look up known security problems. For a Spring Boot app, its version goes to Maven Central (or to Google's copy of it), to find out which packages it brings in. Code never leaves the computer that SENTINEL runs on.
 
 ## What it cannot do
 
@@ -193,4 +195,4 @@ The tests need no internet. The browser tests are skipped when no browser is ins
 
 To add a check, describe the flaw in `src/rules`, report it from a file in `src/checks`, and add a test with one flawed and one clean example. A test fails when a rule is incomplete or never used.
 
-The dates on which versions of languages, frameworks, databases and systems stop getting security updates are in `src/checks/packages/ends.js`. Add the new versions once or twice a year. A version that is missing there is never reported as old.
+The dates on which versions of languages, frameworks, databases and systems stop getting security updates are in `src/checks/packages/ends.js`. Add the new versions once or twice a year. A version that is missing there is never reported as old. The libraries that are known by their file or their address are in `src/engine/libraries.js`.

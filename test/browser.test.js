@@ -30,6 +30,7 @@ test('sees what only a browser can see', { timeout: 120_000 }, async (t) => {
   assert.match(hits.find((h) => h.rule === 'site-page-errors').note, /cart is not defined/);
   assert.match(hits.find((h) => h.rule === 'mobile-overflow').element, /^<div class="table"/);
   assert.match(site.start.rendered, /Wide box/);
+  assert.deepEqual(site.start.libraries, { jquery: '1.11.1' });
   assert.ok(site.pictures.phone && site.pictures.computer);
 });
 

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { startBrowser } from '../../engine/browser.js';
 import { isSameSite } from '../../engine/net.js';
 import { linksIn } from '../../engine/site.js';
+import { readVersions } from './versions.js';
 
 const MOST_PAGES = 6;
 const MOST_TIME = 90_000;
@@ -109,6 +110,7 @@ async function look(context, page, site, { isPhone = false } = {}) {
     if (page === site.start) site.pictures[isPhone ? 'phone' : 'computer'] = (await tab.screenshot({ type: 'jpeg', quality: 60, scale: 'css', timeout: 8_000 }).catch(() => null))?.toString('base64') ?? null;
     if (!isPhone) {
       page.rendered = await tab.content();
+      page.libraries = await tab.evaluate(readVersions).catch(() => ({}));
       visit.speed = await tab.evaluate(() => new Promise((resolve) => {
         const seen = { paint: 0, shift: 0 };
         const watch = (type, use) => {

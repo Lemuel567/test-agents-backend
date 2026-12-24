@@ -3,11 +3,12 @@ import { sideOf } from '../js/side.js';
 import { fillIn, imagesIn, isCompose, isWorkflow } from '../project/containers.js';
 import { inImage, NODE_NAMES } from './images.js';
 import { otherLists } from './others.js';
+import { pageLibraries } from './page-libraries.js';
 import { json, npmPackages, pythonPackages } from './read.js';
 
 const LANGUAGES = { node: 'Node.js', nodejs: 'Node.js', python: 'Python', ruby: 'Ruby', php: 'PHP', java: 'Java', go: 'Go', golang: 'Go', dotnet: '.NET', dotnetcore: '.NET', 'dotnet-core': '.NET' };
 const VERSION_FILES = { '.nvmrc': 'Node.js', '.node-version': 'Node.js', '.python-version': 'Python', '.ruby-version': 'Ruby', '.php-version': 'PHP', '.java-version': 'Java', '.go-version': 'Go' };
-const FRAMEWORKS = {
+export const FRAMEWORKS = {
   npm: { '@angular/core': 'Angular', angular: 'AngularJS', vue: 'Vue', nuxt: 'Nuxt', next: 'Next.js', electron: 'Electron', bootstrap: 'Bootstrap', 'react-native': 'React Native' },
   PyPI: { django: 'Django' },
   Packagist: { 'laravel/framework': 'Laravel', 'symfony/framework-bundle': 'Symfony', 'symfony/symfony': 'Symfony', 'drupal/core': 'Drupal', 'drupal/core-recommended': 'Drupal' },
@@ -188,9 +189,9 @@ function* fromPackages(project) {
     const range = p.range && !(p.version && p.exact) ? p.range : null;
     // Electron is listed under the tools, but it becomes part of the app.
     if (!product || p.direct === false || (p.dev && product !== 'Electron') || !(range || p.version)) return [];
-    return [{ holds: [range ? { product, range } : { product, version: p.version }], file: project.byPath.get(p.file), line: p.line, note: `${p.name} ${range ?? p.version}`, certainty: range ? 'likely' : 'confirmed', runs: true }];
+    return [{ holds: [range ? { product, range } : { product, version: p.version }], file: project.fileAt(p.file), line: p.line, note: `${p.name} ${range ?? p.version}`, certainty: range || p.isGuess ? 'likely' : 'confirmed', runs: true }];
   };
-  for (const p of npmPackages(project)) yield* from('npm', p);
+  for (const p of [...npmPackages(project), ...pageLibraries(project).packages]) yield* from('npm', p);
   for (const p of pythonPackages(project)) yield* from('PyPI', p);
   const { packages, springBoot } = otherLists(project);
   for (const p of packages) yield* from(p.ecosystem, p);

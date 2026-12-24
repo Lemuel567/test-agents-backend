@@ -10,7 +10,7 @@ const FLAWED = {
 <a href="/about">About</a> <a href="/lost">Old offer</a> <a href="/logout">Log out</a> <a href="/items/delete/4">Delete</a> <a href="https://elsewhere.example/">Partner</a>
 <script>setTimeout(() => { throw new Error('cart is not defined'); }, 10); document.cookie = '_ga=GA1.1.1';</script></body></html>`,
   '/about': '<html><head><title>About us</title><meta name="viewport" content="width=device-width"></head><body><h1>About</h1><h4>Team</h4><div class="table" style="width:900px">Prices</div></body></html>',
-  '/lib.js': `/* ${'x'.repeat(9000)} */`,
+  '/lib.js': `/* ${'x'.repeat(9000)} */ window.jQuery = { fn: { jquery: '1.11.1' } };`,
 };
 
 const HEAD = (title, more = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><meta name="description" content="A small and tidy example site."><meta property="og:title" content="${title}"><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css">${more}</head>`;
