@@ -123,6 +123,25 @@ const CASES = [
   // --- Whole forms
   ['CodeIgniter 3: the whole form is saved', CI3("  public function save() { $this->db->insert('users', $this->input->post()); }"), ['mass-assignment']],
   ['CodeIgniter 3: chosen fields are saved', CI3("  public function save() { $this->db->insert('users', ['name' => $this->input->post('name')]); }"), []],
+  ['CodeIgniter 3: the form waits in a variable', CI3("  public function save() {\n    $data = $this->input->post();\n    $this->db->where('id', 5)->update('users', $data);\n  }"), ['mass-assignment']],
+  ['CodeIgniter 4: the whole form goes into a table', CI4("  public function save() { $this->db->table('users')->insert($this->request->getPost()); }"), ['mass-assignment']],
+  ['CodeIgniter 4: the whole form changes a row', CI4("  public function save() {\n    $data = $this->request->getRawInput();\n    $this->db->table('users')->where('id', 5)->update($data);\n  }"), ['mass-assignment']],
+  ['CodeIgniter 4: a builder in a variable', CI4("  public function save() {\n    $builder = $this->db->table('users');\n    $builder->insert($this->request->getPost());\n  }"), ['mass-assignment']],
+  ['CodeIgniter 4: a model has a list of its own', CI4('  public function save() { $this->model->insert($this->request->getPost()); }'), []],
+  ['CodeIgniter 4: a model without its list', { 'app/Models/UserModel.php': "<?php\nnamespace App\\Models;\nclass UserModel extends Model {\n  protected $table = 'users';\n  protected $protectFields = false;\n}\n" }, ['mass-assignment']],
+  ['CodeIgniter 4: chosen fields', CI4("  public function save() {\n    $data = $this->request->getPost(['name', 'email']);\n    $this->db->table('users')->insert($data);\n  }"), []],
+  ['CodeIgniter 4: the fields are written out', CI4("  public function save() {\n    $data = $this->request->getPost();\n    $data = ['name' => $data['name']];\n    $this->db->table('users')->insert($data);\n  }"), []],
+  ['Laravel: everything but the token goes into a table', LARAVEL("  public function store(Request $request) { DB::table('orders')->insert($request->except('_token')); }"), ['mass-assignment']],
+  ['Laravel: checked fields go into a table', LARAVEL("  public function store(Request $request) {\n    $data = $request->validate(['title' => 'required']);\n    DB::table('orders')->insert($data);\n  }"), []],
+  ['Slim: the whole form goes into a table', SLIM("$app->post('/users', function ($request, $response) use ($conn) {\n  $conn->insert('users', $request->getParsedBody());\n  return $response;\n});"), ['mass-assignment']],
+  ['Symfony: the whole form goes into a table', SYMFONY("  #[Route('/save', methods: ['POST'])]\n  public function save(Request $request, Connection $connection): Response { $connection->insert('users', $request->request->all()); return new Response('ok'); }"), ['mass-assignment']],
+  ['WordPress: the whole form goes into a table', { 'wp-content/plugins/shop/shop.php': "<?php\nfunction shop_save() {\n  global $wpdb;\n  check_admin_referer('save');\n  $wpdb->insert($wpdb->prefix . 'orders', $_POST);\n}\n" }, ['mass-assignment']],
+  ['WordPress: chosen fields go into a table', { 'wp-content/plugins/shop/shop.php': "<?php\nfunction shop_save() {\n  global $wpdb;\n  check_admin_referer('save');\n  $wpdb->insert($wpdb->prefix . 'orders', ['name' => sanitize_text_field($_POST['name'])]);\n}\n" }, []],
+  ['CakePHP: an entity that takes every field', { 'src/Model/Entity/User.php': "<?php\nnamespace App\\Model\\Entity;\nclass User extends Entity {\n  protected array $_accessible = [\n    '*' => true,\n    'id' => false,\n  ];\n}\n" }, ['mass-assignment']],
+  ['plain PHP: the form chooses which fields of an object are set', { 'save.php': '<?php\nforeach ($_POST as $name => $value) {\n  $user->$name = $value;\n}\n' }, ['mass-assignment']],
+  ['plain PHP: the form chooses which variables are set', { 'save.php': '<?php\nforeach ($_POST as $name => $value) $$name = $value;\n' }, ['mass-assignment']],
+  ['plain PHP: only names from a list are set', { 'save.php': "<?php\nforeach ($_POST as $name => $value) {\n  if (!in_array($name, ['title', 'text'])) continue;\n  $post->$name = $value;\n}\n" }, []],
+  ['plain PHP: fields that the database gave', { 'show.php': '<?php\nforeach ($row as $name => $value) $order->$name = $value;\n' }, []],
 ];
 
 for (const [name, files, want] of CASES) {

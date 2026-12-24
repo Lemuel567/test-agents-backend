@@ -1,5 +1,6 @@
 // Docker, Docker Compose and GitHub Actions files.
 import { isDefaultSecret, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { findStoppedJobs } from './stopped-jobs.js';
 
 export const DATABASE_PORTS = { 5432: 'PostgreSQL', 3306: 'MySQL', 27017: 'MongoDB', 6379: 'Redis', 9200: 'Elasticsearch', 1433: 'SQL Server', 11211: 'Memcached', 5984: 'CouchDB', 9042: 'Cassandra', 26257: 'CockroachDB', 8086: 'InfluxDB' };
 export const isCompose = (f) => /(^|\/)(docker-)?compose[\w.-]*\.ya?ml$/i.test(f.path);
@@ -10,7 +11,7 @@ export const isWorkflow = (f) => /(^|\/)\.github\/(workflows|actions)\/.*\.ya?ml
 export default {
   id: 'containers',
   surface: 'Docker and automation files',
-  fields: ['security', 'reliability'],
+  fields: ['security', 'reliability', 'setup'],
   notApplicable: 'The app has no Docker or GitHub Actions files.',
   applies: (project) => project.files.some((f) => f.lang === 'docker' || isCompose(f) || isWorkflow(f)),
 
@@ -22,7 +23,10 @@ export default {
       const hit = (rule, line, certainty, note, secrets) => report({ rule, file: file.path, line, certainty, note, secrets });
       if (file.lang === 'docker') readDockerfile(file, hit, setsUser);
       else if (isCompose(file)) readCompose(file, hit);
-      else if (isWorkflow(file)) readWorkflow(file, hit);
+      else if (isWorkflow(file)) {
+        readWorkflow(file, hit);
+        findStoppedJobs(file, hit);
+      }
     }
   },
 };

@@ -8,6 +8,7 @@ import { RULES } from './index.js';
 const WRITTEN_IN = {
   any: `firebase-open-rules slow-pattern table-open-to-all old-tls cloud-port-open cloud-storage-public cloud-not-encrypted
     cloud-all-rights cluster-no-limits docker-root compose-open-database docker-latest phone-no-internet phone-no-reason-text phone-text-size
+    phone-no-privacy-file phone-backup job-cannot-run cookie-for-subdomains
     email-not-unique money-rounding column-no-index password-in-address missing-dependency borrowed-dependency unused-dependency loose-version
     placeholder-test-script no-start-command image-no-alt input-no-label no-autofill control-no-name frame-no-title focus-hidden
     no-page-language no-page-title no-description no-icon no-viewport script-no-integrity site-render-blocking site-not-cached site-no-hsts

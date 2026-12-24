@@ -15,6 +15,13 @@ export default {
     why: 'Whoever can read this file, for example through a backup, can use the account without the password.',
     fix: `Use protected storage: ${SAFE_STORAGE}.`,
   },
+  'phone-backup': {
+    field: 'security', severity: 'low', cwe: 'CWE-922', cvss: V('AV:P/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N'),
+    title: 'The saved login is copied into backups of the phone',
+    why: 'Android copies what an app has saved to the cloud and to new phones, unless the app says no. A login that is saved there goes along.',
+    fix: 'Switch these backups off, or name the files that have to stay on the phone in android:dataExtractionRules.',
+    example: '<application android:allowBackup="false">',
+  },
   'phone-no-https': {
     field: 'security', severity: 'medium', cwe: 'CWE-319', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N'),
     title: 'The app may send data without protection',
@@ -110,6 +117,22 @@ export default {
     title: 'Google Play no longer accepts this version',
     why: 'New apps and updates have to be made for a recent version of Android. An app for an older version also misses newer protections.',
     fix: 'Raise targetSdk, then test the app on a phone with that version of Android.',
+  },
+  'phone-no-privacy-file': {
+    field: 'setup', severity: 'medium',
+    title: 'The App Store may refuse the iPhone app, because its privacy file is missing',
+    why: 'Since May 2024, an app has to say why it uses certain functions, such as UserDefaults. Apple can refuse apps that do not.',
+    fix: 'In Xcode, add a file of the type "App Privacy" and list each of these functions with its reason.',
+    example: `<!-- PrivacyInfo.xcprivacy: the app reads and writes its own settings -->
+<key>NSPrivacyAccessedAPITypes</key>
+<array>
+  <dict>
+    <key>NSPrivacyAccessedAPIType</key>
+    <string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+    <key>NSPrivacyAccessedAPITypeReasons</key>
+    <array><string>CA92.1</string></array>
+  </dict>
+</array>`,
   },
   'phone-debug-signing': {
     field: 'setup', severity: 'low',

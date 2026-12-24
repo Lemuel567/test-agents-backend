@@ -15,8 +15,19 @@ const L = 'app/src/main/res/layout/main.xml';
 const G = 'app/build.gradle';
 const release = (inside) => `android {\n  compileSdk 36\n  buildTypes {\n    release {\n      minifyEnabled true\n      ${inside}\n    }\n    debug {\n      debuggable true\n      signingConfig signingConfigs.debug\n    }\n  }\n}`;
 
+const DARK = 'import UIKit\nUserDefaults.standard.set(true, forKey: "dark")';
+const MAUI = { 'Shop.csproj': '<Project>\n<PropertyGroup>\n<TargetFrameworks>net10.0-android;net10.0-ios</TargetFrameworks>\n<UseMaui>true</UseMaui>\n</PropertyGroup>\n</Project>', 'Platforms/iOS/Info.plist': plist(''), 'Platforms/Android/AndroidManifest.xml': manifest('') };
+const KEEP = { 'app/src/main/java/a.kt': activity('fun keep() { getSharedPreferences("x", 0).edit().putString("authToken", token).apply() }') };
+
 // [rule, what, files with the flaw, files without it]
 const CASES = [
+  ['phone-no-privacy-file', 'saved settings', { 'App/Info.plist': plist(''), 'App/a.swift': DARK }, { 'App/Info.plist': plist(''), 'App/a.swift': DARK, 'App/PrivacyInfo.xcprivacy': '<plist version="1.0">\n<dict/>\n</plist>' }],
+  ['phone-no-privacy-file', 'none of these functions', { 'App/Info.plist': plist(''), 'App/a.swift': DARK }, { 'App/Info.plist': plist(''), 'App/a.swift': 'import UIKit\nlet a = 1' }],
+  ['phone-no-privacy-file', '.NET MAUI', MAUI, { ...MAUI, 'Platforms/iOS/PrivacyInfo.xcprivacy': '<plist version="1.0">\n<dict/>\n</plist>' }],
+  ['phone-backup', 'a login in the settings', { [M]: manifest(''), ...KEEP }, { [M]: manifest('', 'android:allowBackup="false"'), ...KEEP }],
+  ['phone-backup', 'switched on', { [M]: manifest('', 'android:allowBackup="true"'), ...KEEP }, { [M]: manifest('', 'android:allowBackup="true" android:dataExtractionRules="@xml/rules"'), ...KEEP }],
+  ['phone-backup', 'the app that saves the login', { [M]: manifest(''), ...KEEP }, { [M]: manifest('', 'android:allowBackup="false"'), ...KEEP, 'other/src/main/AndroidManifest.xml': manifest('') }],
+  ['phone-backup', 'nothing secret is saved', { [M]: manifest(''), ...KEEP }, { [M]: manifest('', 'android:allowBackup="true"') }],
   ['phone-debuggable', 'manifest', { [M]: manifest('', 'android:debuggable="true"') }, { [M]: manifest('', 'android:debuggable="false"') }],
   ['phone-debuggable', 'release version', { [G]: release('debuggable true'), [M]: manifest('') }, { [G]: release(''), [M]: manifest('') }],
   ['phone-debug-signing', 'release version', { [G]: release('signingConfig signingConfigs.debug'), [M]: manifest('') }, { [G]: release('signingConfig signingConfigs.release'), [M]: manifest('') }],
@@ -91,6 +102,11 @@ test('React Native: a button around another one is judged by everything in it', 
 test('an app that Expo builds writes its own iPhone settings', async () => {
   const project = makeProject({ 'app.json': '{"expo":{"plugins":["expo-camera"]}}' }, { pkg: { dependencies: { expo: '^54.0.0', 'react-native': '0.81.0', 'react-native-vision-camera': '^4.0.0' } } });
   assert.deepEqual(await runCheck(phone, project), []);
+});
+
+test('an app for a Mac needs no privacy file', async () => {
+  const project = makeProject({ 'App/Info.plist': '<plist version="1.0">\n<dict>\n<key>CFBundleExecutable</key>\n<string>App</string>\n<key>LSMinimumSystemVersion</key>\n<string>14.0</string>\n</dict>\n</plist>', 'App/a.swift': 'import AppKit\nUserDefaults.standard.set(true, forKey: "dark")' }, { pkg: null });
+  assert.ok(!rulesOf(await runCheck(phone, project)).includes('phone-no-privacy-file'));
 });
 
 test('a server in Java is not a phone app', () => {

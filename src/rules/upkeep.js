@@ -163,6 +163,13 @@ export default {
     why: 'Someone has to remember to run them.',
     fix: 'Run them on every push, for example with a GitHub Actions workflow.',
   },
+  'job-cannot-run': {
+    field: 'setup', severity: 'medium',
+    title: 'An automatic job on GitHub can no longer run',
+    why: 'It asks for a machine or a step that GitHub has switched off. The tests, the checks or the release that the job should take care of no longer happen.',
+    fix: 'Use "ubuntu-latest" as the machine, and the newest version of the step.',
+    example: 'runs-on: ubuntu-latest\nsteps:\n  - uses: actions/checkout@v7',
+  },
 
   // --- Docs and setup ---
   'no-readme': {

@@ -13,6 +13,15 @@ const REASONS = [
   { keys: ['NSFaceIDUsageDescription'], what: 'Face ID', swift: /\.deviceOwnerAuthenticationWithBiometrics\b/, packages: /^(local_auth|react-native-biometrics|react-native-touch-id)$/ },
 ];
 
+// The App Store asks why an app uses these. The answer stands in PrivacyInfo.xcprivacy.
+// https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api
+const ASKED_ABOUT = [
+  [/\bUserDefaults\b|@AppStorage\b/, 'UserDefaults'],
+  [/\bsystemUptime\b|\bmach_absolute_time\s*\(/, 'the time since the phone was started'],
+  [/\bvolumeAvailableCapacity\w*|\bsystemFreeSize\b/, 'the free space on the phone'],
+  [/\b(?:contentModificationDate|creationDate)Key\b/, 'the dates of files'],
+];
+
 export function checkApple(project, packages, hit) {
   const plists = project.files.filter((f) => /(^|[/-])Info\.plist$/.test(f.path) && !f.isTest && f.text.includes('<plist'));
   // Newer Xcode projects keep these settings in the project file instead.
@@ -30,6 +39,8 @@ export function checkApple(project, packages, hit) {
     if (at) hit('phone-no-reason-text', main ?? at.file, main ? 1 : at.line, 'likely', `${keys[0]} is missing. ${at.file.path} uses ${what}`);
   }
 
+  checkPrivacyFile(project, main, said, swift, hit);
+
   for (const { file, code } of swift) {
     const line = (index) => file.lineAt(index);
     if (!/SecTrustEvaluate|evaluateWithError|pinned/i.test(code)) for (const m of code.matchAll(/\.useCredential\s*,\s*URLCredential\s*\(\s*trust\s*:/g)) hit('tls-check-off', file, line(m.index), 'likely', 'Any certificate is accepted');
@@ -39,6 +50,18 @@ export function checkApple(project, packages, hit) {
 }
 
 const place = (file, pattern) => file && { file, line: file.lineAt(file.text.search(pattern)) };
+
+function checkPrivacyFile(project, main, said, swift, hit) {
+  if ([...project.paths].some((p) => p.endsWith('.xcprivacy'))) return;
+  if (!/iphoneos/.test(said) && !/LSRequiresIPhoneOS|UILaunch|UIApplicationSceneManifest/.test(main?.text ?? '')) return; // Only for a Mac, for example.
+  for (const { file, code } of swift) {
+    const [pattern, what] = ASKED_ABOUT.find(([call]) => call.test(code)) ?? [];
+    if (pattern) return hit('phone-no-privacy-file', file, file.lineAt(code.search(pattern)), 'likely', `The app uses ${what}, and it has no PrivacyInfo.xcprivacy`);
+  }
+  // .NET uses some of these functions itself.
+  const maui = project.files.find((f) => /\.csproj$/.test(f.name) && /<UseMaui>\s*true/i.test(f.text) && /-ios\b/.test(f.text));
+  if (maui) hit('phone-no-privacy-file', maui, maui.lineAt(maui.text.search(/<UseMaui>/i)), 'likely', '.NET itself uses some of these functions, and the app has no PrivacyInfo.xcprivacy');
+}
 
 function readPlist(file, hit) {
   const text = file.text.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));

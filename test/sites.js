@@ -7,9 +7,11 @@ const FLAWED = {
 <div style="width:900px;background:#eee">Wide box</div>
 <p style="color:#bbb;background:#fff">Hard to read</p>
 <img src="/photo.png"><button><i></i></button><input placeholder="Email" type="email">
-<a href="/about">About</a> <a href="/lost">Old offer</a> <a href="/logout">Log out</a> <a href="/items/delete/4">Delete</a> <a href="https://elsewhere.example/">Partner</a>
+<a href="/about">About</a> <a href="/files/">Price lists</a> <a href="/lost">Old offer</a> <a href="/logout">Log out</a> <a href="/items/delete/4">Delete</a> <a href="https://elsewhere.example/">Partner</a>
 <script>setTimeout(() => { throw new Error('cart is not defined'); }, 10); document.cookie = '_ga=GA1.1.1';</script></body></html>`,
   '/about': '<html><head><title>About us</title><meta name="viewport" content="width=device-width"></head><body><h1>About</h1><h4>Team</h4><div class="table" style="width:900px">Prices</div></body></html>',
+  '/files/': '<html><head><title>Index of /files/</title></head><body><h1>Index of /files/</h1><pre><a href="../">../</a>\n<a href="prices.txt">prices.txt</a></pre></body></html>',
+  '/files/prices.txt': 'Bread 12',
   '/lib.js': `/* ${'x'.repeat(9000)} */ window.jQuery = { fn: { jquery: '1.11.1' } };`,
 };
 
@@ -35,7 +37,7 @@ export async function startSites() {
     return { url: `http://127.0.0.1:${server.address().port}/`, server };
   };
   const flawed = await start((req, res) => {
-    const headers = { 'x-powered-by': 'Express 4.1', 'set-cookie': 'session=abc123; Path=/', ...(req.headers.origin && { 'access-control-allow-origin': req.headers.origin, 'access-control-allow-credentials': 'true' }) };
+    const headers = { 'x-powered-by': 'Express 4.1', 'set-cookie': 'session=abc123; Path=/; Domain=.shop.example', ...(req.headers.origin && { 'access-control-allow-origin': req.headers.origin, 'access-control-allow-credentials': 'true' }) };
     if (FLAWED[req.url]) return res.writeHead(200, { ...headers, 'content-type': typeOf(req.url) }).end(FLAWED[req.url]);
     if (/^\/(gone\.js|photo\.png|favicon\.ico|robots\.txt)/.test(req.url)) return res.writeHead(404, headers).end();
     if (req.url === '/lost') return res.writeHead(404, headers).end('Not here');

@@ -1,6 +1,6 @@
 // Phone apps for Android and iPhone, also when they are made with Flutter or React Native.
 import { withoutComments } from '../text/reading.js';
-import { checkAndroid } from './android.js';
+import { checkAndroid, checkBackups } from './android.js';
 import { checkApple } from './apple.js';
 import { checkFlutter, pubspecPackages } from './flutter.js';
 
@@ -22,7 +22,11 @@ export default {
   applies: isPhoneApp,
 
   async run({ project, report }) {
-    const hit = (rule, file, line, certainty, note, secrets) => report({ rule, file: file.path, line, certainty, note, secrets });
+    const savedIn = []; // The files that save a login where Android copies it from.
+    const hit = (rule, file, line, certainty, note, secrets) => {
+      if (/^phone-(?:token|password)-stored$/.test(rule) && file.lang !== 'swift') savedIn.push(file.path);
+      report({ rule, file: file.path, line, certainty, note, secrets });
+    };
     const listed = project.packages.filter((p) => !p.file.isTest).flatMap((p) => Object.keys(p.json.dependencies ?? {}).map((name) => ({ name, file: p.file, line: p.file.lineAt(Math.max(0, p.file.text.indexOf(`"${name}"`))) })));
     const pubspec = pubspecPackages(project);
     const isManaged = project.hasPackage('expo') && !project.files.some((f) => /(^|\/)ios\/.*Info\.plist$/.test(f.path)); // Expo writes the settings files itself.
@@ -35,6 +39,7 @@ export default {
       checkAddresses(file, project, hit);
       if (/^(javascript|typescript)$/.test(file.lang) && project.hasPackage('react-native')) checkReactNative(file, hit);
     }
+    if (savedIn.length) checkBackups(project, savedIn, hit);
   },
 };
 

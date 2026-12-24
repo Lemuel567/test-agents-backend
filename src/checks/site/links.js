@@ -7,6 +7,9 @@ const MOST = 40;
 const DETAILS = /Traceback \(most recent call last\)|\bat [\w.<>$ [\]]{1,200} \((?:\/|[A-Z]:\\|file:|node:)[^)\n]+:\d+:\d+\)|\/(?:home|var\/www|usr\/src|app)\/[\w./-]+\.(?:js|ts|py|php|rb)\b|DEBUG = True|(?:Fatal error|Warning|Notice): .{0,200} on line \d+|Whitelabel Error Page|Werkzeug Debugger|ActionController::RoutingError|Stack trace:/;
 const strip = (html) => html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/nonce="[^"]*"|\b[0-9a-f]{16,}\b/gi, '').replace(/\s+/g, ' ');
 
+// The lists that Apache, nginx, Python and Node.js make of a folder without a start page
+const isFileList = (html) => /<title>\s*(?:Index of \/|Directory listing for|listing directory)/i.test(html);
+
 export default {
   id: 'site-links',
   surface: 'Links and error pages',
@@ -30,6 +33,8 @@ export default {
       if (err.name === 'AbortError') throw err;
     }
 
+    for (const page of site.pages) if (isFileList(page.html)) report({ rule: 'directory-listing', url: page.url, certainty: 'confirmed' });
+
     const links = new Map();
     for (const page of site.pages) {
       for (const { url, el } of linksIn(page.rendered ?? page.html, page.url)) {
@@ -41,7 +46,9 @@ export default {
     const list = [...links].slice(0, MOST);
     const check = async ([url, { el, from }]) => {
       try {
-        let answer = await site.visitor.visit(url, { method: 'HEAD', maxBytes: 1000 });
+        const isFolder = /\/$/.test(new URL(url).pathname);
+        let answer = await site.visitor.visit(url, isFolder ? { maxBytes: 4000 } : { method: 'HEAD', maxBytes: 1000 });
+        if (isFolder && answer.status === 200 && isFileList(answer.body.toString('utf8'))) report({ rule: 'directory-listing', url, certainty: 'confirmed', note: `The page ${from} links to it` });
         if (/^(400|403|404|405|501)$/.test(answer.status)) answer = await site.visitor.visit(url, { maxBytes: 1000 });
         if (/^(404|410|5\d\d)$/.test(answer.status) && !answer.leadsTo) {
           const words = textOf(el.node).replace(/\s+/g, ' ').trim().slice(0, 40);

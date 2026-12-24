@@ -11,6 +11,7 @@ export function checkSettings({ project, report }) {
     if (!usable(file) || file.text.length > 600_000) continue;
     if (CODE.test(file.lang) || file.lang === 'json') checkUnsigned(file, report);
     if (CODE.test(file.lang)) checkLongLogin(file, report);
+    checkWideCookie(file, report);
   }
   checkSignUp(project, report);
 }
@@ -56,6 +57,27 @@ function checkSupabase(project, report) {
       } else report({ rule: 'table-open-to-all', file: p.file, line: p.line, certainty: 'likely', note: `the rule "${brief(p.name, 60)}" lets ${who} ${kind === 'all' ? 'read, change and delete' : kind === 'update' ? 'change' : 'delete'} everything in ${name}` });
     }
   }
+}
+
+// --- Login cookies that go to every subdomain ---
+const ADDRESS = String.raw`(["'\x60])\.?[\w-]+\.[\w.-]+\1`;
+const WIDE_COOKIE = {
+  __proto__: null,
+  javascript: new RegExp(String.raw`\b(?:cookie\s*:\s*\{|\.cookie\(\s*["'][\w.-]*(?:sess|sid|token|auth|jwt|login)[\w.-]*["'])[^{}]{0,300}(?:\{[^{}]{0,300})?\bdomain\s*:\s*${ADDRESS}`, 'i'),
+  python: new RegExp(String.raw`^[ \t]*(?:SESSION_COOKIE_DOMAIN|REMEMBER_COOKIE_DOMAIN)\s*=\s*${ADDRESS}`, 'm'),
+  ruby: /\bsession_store\b[^\n]{0,200}\bdomain:\s*(?::all\b|["']\.?[\w-]+\.[\w.-]+["'])/,
+  php: new RegExp(String.raw`["'](?:session\.)?cookie_domain["']\s*(?:\]\s*=|,|=>)\s*${ADDRESS}`),
+  csharp: new RegExp(String.raw`\bCookie\.Domain\s*=\s*${ADDRESS}`),
+  env: /^SESSION_DOMAIN\s*=\s*["']?\.?[\w-]+\.[\w.-]+/m,
+  config: /^[ \t]*server\.servlet\.session\.cookie\.domain\s*[=:]\s*\.?[\w-]+\.[\w.-]+/m,
+};
+WIDE_COOKIE.typescript = WIDE_COOKIE.javascript;
+
+function checkWideCookie(file, report) {
+  const pattern = WIDE_COOKIE[file.lang];
+  if (!pattern || !/domain/i.test(file.text)) return;
+  const m = pattern.exec(CODE.test(file.lang) ? withoutComments(file.text, file.lang) : file.text);
+  if (m) report({ rule: 'cookie-for-subdomains', file: file.path, line: file.lineAt(m.index + m[0].length - 1), certainty: 'potential', note: brief(m[0].slice(m[0].toLowerCase().lastIndexOf('domain')), 80) });
 }
 
 // --- Logins from another service ---

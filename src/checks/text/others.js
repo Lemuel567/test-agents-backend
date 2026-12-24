@@ -162,6 +162,10 @@ function checkFile(file, seen, report, project) {
     }
   }
 
+  // text/template has the same functions as html/template, but it writes every value as it is.
+  const plain = file.lang === 'go' && !/"html\/template"|text\/(?:plain|css|xml|javascript)|application\/\w/.test(code) ? /"text\/template"/.exec(code) : null;
+  if (plain && /\.Execute(?:Template)?\(\s*(?:w|rw|res|resp|writer|(?:c|ctx|gc)\.(?:Writer|Response\(\)(?:\.Writer)?))\s*,/.test(code)) report({ rule: 'html-from-variable', file: file.path, line: file.lineAt(plain.index), certainty: 'likely', note: 'text/template shows every value as it is', example: 'import "html/template"' });
+
   if (!FLOW_LANGS.includes(file.lang)) checkQueries(file, code, hit);
   checkOrigins(code, hit);
   checkWaits(file, code, project, hit);

@@ -8,7 +8,7 @@ const XPATH = /xpath|SelectSingleNode|SelectNodes|selectNodes|\b(?:xml|html)quer
 const WHERE = /["'`]?\$where["'`]?\s*(?:=>|:|,)\s*[@$fr]{0,2}$/;
 // Scripts that click through pages or collect them also use XPath, but nobody's input is at stake there.
 const ROBOT = /selenium|webdriver|playwright|puppeteer|cypress|scrapy|appium|document\.evaluate/i;
-const CLEANS_LDAP = /escape_?filter|ldap_escape|EscapeFilter|filterEncode|encodeForLDAP|escape_?ldap|ldap-escape|LdapFilterEncode|ldapEscape/i;
+const CLEANS_LDAP = /escape_?filter|ldap_escape|EscapeFilter|filterEncode|encodeForLDAP|escape_?ldap|ldap-escape|LdapFilterEncode|ldapEscape|Filter\.escape\(/i;
 const CLEANS_XPATH = /escape_?xpath|xpath_?escape|encodeForXPath|XPathVariable|setXPathVariableResolver|quote_?xpath|XsltArgumentList/i;
 
 const FROM_REQUEST = /\breq(?:uest)?\.(?:body|query|params|args|form|json|values|GET|POST)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b|\bparams\[|getParameter\(|Request\.(?:Query|Form)|\br\.(?:FormValue|URL)/;
@@ -35,6 +35,7 @@ export default {
         [LDAP.test(file.text) && !CLEANS_LDAP.test(file.text), LDAP_TEXT, LDAP_SPOT, 'ldap-injection'],
         [XPATH.test(file.text) && !CLEANS_XPATH.test(file.text) && !ROBOT.test(file.text), XPATH_TEXT, XPATH_SPOT, 'xpath-injection'],
       ].filter(([isUsed]) => isUsed);
+      if (file.lang === 'ruby' && look.length) findRubyFilters(file, report);
       const runsScripts = !/script$/.test(file.lang) && file.text.includes('$where'); // JavaScript has its own check for this.
       if (!look.length && !runsScripts) continue;
       for (const { text, holes, index } of textsWithHoles(file)) {
@@ -55,6 +56,15 @@ export default {
 };
 
 const usable = (f) => !f.isTest && CODE.test(f.lang);
+
+// Net::LDAP::Filter.eq('uid', params[:name]) takes signs such as * as they are. Filter.equals cleans them.
+function findRubyFilters(file, report) {
+  for (const m of withoutComments(file.text, 'ruby').matchAll(/\bFilter\.(?:eq|ge|le)\(\s*[^,()\n]{1,80},\s*((?:[^()\n]|\([^()\n]*\)){1,200})\)/g)) {
+    const value = m[1].trim();
+    if (FIXED.test(value) || !(FROM_REQUEST.test(value) || TYPED.test(value))) continue;
+    report({ rule: 'ldap-injection', file: file.path, line: file.lineAt(m.index), certainty: 'likely', note: `${brief(value)} becomes part of the question. Filter.equals() cleans it` });
+  }
+}
 
 // Texts with something put into them: { text, holes: [{ expression, before }], index }. The parts of a joined text count as one.
 export function textsWithHoles(file) {

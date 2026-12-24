@@ -65,6 +65,37 @@ function fromAddresses(project, infos, app) {
   }
 }
 
+// Everything that was sent, as it was sent: $_POST, $this->request->getPost(), $request->except('_token')
+const REQUEST = String.raw`(?:\$(?:this->)?request|\brequest\(\)|\$this->getRequest\(\))`;
+const WHOLE_FORM = new RegExp(String.raw`^\s*(?:\(array\)\s*)?(?:array_merge\(\s*|\[\s*\.\.\.)?(?:\$_(?:POST|REQUEST)\b(?:\[[^\][]*\])?|${REQUEST}->(?:getPost|getVar|getRawInput|getParsedBody|getData|post|input|all|toArray)\(\s*\)|${REQUEST}->getJSON\(\s*true\s*\)|${REQUEST}->except\([^()]*\)|${REQUEST}->(?:request|getPayload\(\))->all\(\s*\)|\$this->input->post\(\s*\)|\bInput::(?:all|except)\([^()]*\))\s*(?:[,;)\]]|$)`);
+// $db->table('users')->insert(…), DB::table('users')->where(…)->update(…)
+const WRITES_ROW = /(?:^|->)(?:insert|insertGetId|insertOrIgnore|update|updateOrInsert|upsert|replace|ignore|insertOne|import)$/;
+
+// Whether a statement writes a whole form into a table: every field that somebody adds to it is saved as well.
+// Models are left out. They have a list of the fields that may be filled in.
+function savesWholeForm(bare, list, i) {
+  const isWhole = (value = '') => {
+    if (WHOLE_FORM.test(value)) return true;
+    const name = /^\s*(\$\w+)\s*$/.exec(value)?.[1];
+    // $data = $this->request->getPost();  …  ->insert($data)
+    for (let k = i - 1; name && k >= Math.max(0, i - 40) && !/\bfunction\b/.test(list[k].bare); k--) {
+      const set = assignmentIn(list[k]);
+      if (set?.operator === '=' && `$${set.name}` === name && !/^\s*\$\w+\s*\[/.test(list[k].bare)) return WHOLE_FORM.test(set.value);
+    }
+    return false;
+  };
+  return callsIn(bare, WRITES_ROW).some((c) => {
+    const before = bare.slice(0, c.index);
+    const name = c.name.split('->').at(-1);
+    if (name === 'insertOne') return isWhole(c.args[0]);
+    if (name === 'import') return c.args.length === 1 && /R::(?:dispense|load)/.test(list.slice(Math.max(0, i - 6), i + 1).map((s) => s.code).join('\n')) && isWhole(c.args[0]);
+    // $wpdb->insert('orders', $data), $connection->update('users', $data, …)
+    if (/^\s*(?:["']|\$\w+->prefix\b)/.test(c.args[0] ?? '') || /->db->\w+$|^\$wpdb->/.test(c.name)) return isWhole(c.args[1]);
+    const isTable = /^\$\w*builder->/i.test(c.name) || (/->\s*$/.test(before.slice(-20)) && /(?:->|::)table\(/.test(before));
+    return isTable && c.args.some(isWhole);
+  });
+}
+
 // Where the command begins in "if ($ok) echo $name;" and "else echo $name;"
 function afterCondition(bare) {
   const at = /^\s*(?:else\b\s*)?/i.exec(bare)[0].length;
@@ -176,8 +207,13 @@ function checkFile(info, app, project, changed) {
     if (!isProgram && /\b(die|exit|echo|print)\b[\s\S]{0,3000}?(mysqli_error|mysql_error|->error\b(?!\s*\()|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
     if (/^\s*extract\s*\(\s*\$_(GET|POST|REQUEST)/.test(code)) hit('mass-assignment', line, 'confirmed', 'extract() lets visitors set any variable');
     for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate)$/)) if (!/(?:Request|Response|Http|Validator|Mail\w*|Event|Job|Notification)::/.test(c.name) && /\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) hit('mass-assignment', line, 'likely', 'The whole request is passed on');
-    // $this->db->insert('users', $this->input->post())
-    for (const c of callsIn(bare, /->db->(?:insert|update|replace)$/)) if (/->input->post\(\s*\)|\$_(?:POST|REQUEST)\b(?!\s*\[)/.test(c.args[1] ?? '')) hit('mass-assignment', line, 'likely', 'The whole form is passed on');
+    if (savesWholeForm(bare, list, i)) hit('mass-assignment', line, 'likely', 'The whole form is passed on');
+    // foreach ($_POST as $name => $value) $user->$name = $value;
+    const own = /^\s*(?:foreach\s*\(\s*(\$\w+)\s+as\s+\$(\w+)[^()]*\)\s*)?(\$\w+->\s*\{?|\$\{?)\$(\w+)\s*\}?\s*=(?![=>])/.exec(bare);
+    const chosenBy = own && (own[2] === own[4] ? own[1] : tools.tainted.get(own[4])?.from);
+    if (/^\$_(?:GET|POST|REQUEST)\b/.test(chosenBy ?? '') && !checked(`$${own[4]}`)) hit('mass-assignment', line, 'likely', `Visitors choose which ${own[3].includes('->') ? 'fields' : 'variables'} are set`);
+    if (/\$protectFields\s*=\s*false\b/.test(code)) hit('mass-assignment', line, 'likely', '$protectFields = false lets every field be filled in');
+    if (/\$_accessible\s*=\s*(?:\[|array\()\s*['"]\*['"]\s*=>\s*true\b/.test(code)) hit('mass-assignment', line, 'potential', '\'*\' => true lets every field be filled in');
     // Twig: $twig->createTemplate($text), Laravel: Blade::render($text)
     for (const c of callsIn(bare, /->createTemplate$|(?:^|\\)Blade::(?:render|compileString)$/)) {
       const from = taintOf(c.args[0] ?? '', 'code');

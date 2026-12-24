@@ -135,6 +135,24 @@ $stmt->execute([$_POST['name'], $_POST['bio'], $_SESSION['user_id']]);
 == [laravel] mass-assignment
 $user->update($request->only(['name', 'bio']));
 
+== [symfony] mass-assignment
+$connection->update('users', ['name' => $request->request->get('name')], ['id' => $this->getUser()->getId()]);
+
+== [slim] mass-assignment
+$form = $request->getParsedBody();
+$connection->update('users', ['name' => $form['name'], 'bio' => $form['bio']], ['id' => $userId]);
+
+== [codeigniter 3] mass-assignment
+$this->db->update('users', ['name' => $this->input->post('name')], ['id' => $this->session->user_id]);
+
+== [codeigniter 4] mass-assignment
+$data = $this->request->getPost(['name', 'bio']);
+$this->db->table('users')->where('id', session('user_id'))->update($data);
+
+== [wordpress] mass-assignment
+$title = sanitize_text_field(wp_unslash($_POST['title']));
+$wpdb->update("{$wpdb->prefix}orders", ['title' => $title], ['id' => $id]);
+
 == error-details-leak
 error_log($e);
 http_response_code(500);

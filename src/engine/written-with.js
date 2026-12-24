@@ -59,7 +59,7 @@ const FAMILIES = {
   },
 
   html(path, text) {
-    const own = /\bth:\w+\s*=/.test(text) ? ['thymeleaf']
+    const own = /\bth:\w+\s*=|\bxmlns:th\s*=|\[[[(]\s*\$\{/.test(text) ? ['thymeleaf']
       : /\*ng(?:If|For)\b|\[innerHTML\]|\((?:click|submit)\)\s*=/.test(text) ? ['angular']
         : /\bv-(?:html|if|for|model|bind|on)\b[:\w.]*\s*=/.test(text) ? ['vue']
           : /\{\{-?\s*(?:\.|range\b|template\b|define\b|end\b)/.test(text) ? ['go template']

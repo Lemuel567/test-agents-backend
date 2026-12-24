@@ -105,6 +105,23 @@ test('Compose files', async () => {
   assert.deepEqual(await list(containers, { 'docker-compose.yml': 'services:\n  db:\n    image: postgres:17\n    ports:\n      - "127.0.0.1:5432:5432"\n  app:\n    ports:\n      - "3000:3000"\n' }), []);
 });
 
+test('GitHub Actions: machines and steps that GitHub has switched off', async () => {
+  const flow = (job, steps = '') => ({ '.github/workflows/a.yml': `on: push\njobs:\n  a:\n${job}\n    steps:\n      - run: npm test\n${steps}` });
+  const lines = async (...parts) => (await list(containers, flow(...parts))).map((x) => x.replace(/^job-cannot-run .*yml:(\d+) confirmed$/, '$1'));
+  assert.deepEqual(await lines('    runs-on: ubuntu-20.04'), ['4']);
+  assert.deepEqual(await lines('    runs-on:\n      - macos-13'), ['5']);
+  assert.deepEqual(await lines('    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [ubuntu-latest, "windows-2019"]'), ['7']);
+  assert.deepEqual(await lines('    runs-on: ${{ matrix.on.image }}\n    strategy:\n      matrix:\n        on:\n          - { name: Linux, image: ubuntu-20.04 }\n          - { name: Windows, image: windows-latest }'), ['8']);
+  assert.deepEqual(await lines('    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n          - os: ubuntu-18.04'), ['9']);
+  assert.deepEqual(await lines('    runs-on: ubuntu-latest', '      - uses: actions/upload-artifact@v3\n      - uses: actions/cache@v2 # faster\n      - uses: "actions/cache/restore@v3.0.11"\n'), ['7', '8', '9']);
+  // Fine: what is still there, machines of their own, names, and lists that no job runs on.
+  assert.deepEqual(await lines('    runs-on: ubuntu-24.04', '      - uses: actions/upload-artifact@v4\n      - uses: actions/cache@v3\n      - uses: actions/cache@v4.2.0\n'), []);
+  assert.deepEqual(await lines('    runs-on: [self-hosted, ubuntu-20.04]'), []);
+  assert.deepEqual(await lines('    name: Build on ubuntu-20.04\n    # runs-on: ubuntu-20.04\n    runs-on: ubuntu-latest'), []);
+  assert.deepEqual(await lines('    runs-on: ubuntu-latest\n    container: our/${{ matrix.image }}\n    strategy:\n      matrix:\n        image: [ubuntu-20.04]'), []);
+  for (const odd of ['jobs: a\n', 'jobs:\n  a:\n  b: [1]\n', '[1, 2', '- a\n- b\n', 'jobs:\n  a:\n    runs-on: ${{ matrix.__proto__ }}\n    strategy: x\n']) assert.deepEqual(await list(containers, { '.github/workflows/a.yml': odd }), []);
+});
+
 test('GitHub Actions', async () => {
   assert.deepEqual(await list(containers, { '.github/workflows/a.yml': 'on: pull_request_target\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v5\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - run: |\n          echo "${{ github.event.pull_request.title }}"\n      - uses: someone/deploy@main\n' }),
     ['workflow-runs-strangers-code .github/workflows/a.yml:7 likely', 'workflow-runs-strangers-code .github/workflows/a.yml:9 likely', 'workflow-unpinned-action .github/workflows/a.yml:10 confirmed']);

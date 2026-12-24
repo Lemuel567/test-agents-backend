@@ -65,6 +65,8 @@ export function checkCookies(site, report) {
       seen.add(name);
       const has = (flag) => flags.some((f) => f.toLowerCase().split('=')[0] === flag);
       const missing = [!has('httponly') && 'HttpOnly', isSecure && !has('secure') && 'Secure', !has('samesite') && 'SameSite'].filter(Boolean);
+      const domain = /^domain=\.?(.+)$/i.exec(flags.find((f) => /^domain=/i.test(f)) ?? '')?.[1];
+      if (domain) report({ rule: 'cookie-for-subdomains', url: page.url, certainty: 'potential', note: `The cookie "${name.slice(0, 40)}" goes to every address that ends in ${domain.slice(0, 80)}` });
       if (missing.some((m) => m !== 'SameSite')) report({ rule: 'site-weak-cookie', url: page.url, certainty: 'likely', note: `The cookie "${name.slice(0, 40)}" has no ${missing.join(', ')}` });
     }
   }

@@ -322,6 +322,13 @@ export default {
     fix: 'Set httpOnly, secure and sameSite on every login cookie.',
     example: "res.cookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax' })",
   },
+  'cookie-for-subdomains': {
+    field, severity: 'low', cwe: 'CWE-668', cvss: V('AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:L/A:N'),
+    title: 'The login cookie goes to every subdomain',
+    why: 'An old test site or a blog on another subdomain gets the cookie too. If someone takes over one of them, they have the logins of the whole app.',
+    fix: 'Leave "domain" out, so that only the address that set the cookie gets it. Keep it if the subdomains share one login on purpose.',
+    example: 'Set-Cookie: __Host-session=…; Path=/; Secure; HttpOnly; SameSite=Lax',
+  },
   'login-cookie-not-signed': {
     field, severity: 'high', cwe: 'CWE-565', cvss: V('AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N'),
     title: 'Visitors can change the cookie that says who they are',

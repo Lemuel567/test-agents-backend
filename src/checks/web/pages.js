@@ -30,13 +30,19 @@ const RAW = [
   [/\.(cshtml|razor)$/, /@\(?Html\.Raw\(((?:[^()]|\([^()]*\)){1,500})\)|\(MarkupString\)\s*\(?([\w.@?[\]"]+)/g, 'Html.Raw'],
   [/\.(erb|rhtml)$/, /<%==([^%]{1,500})%>|<%=\s*raw[\s(]([^%]{1,500})%>|<%=([^%"']{1,500}?)(?<!\.(?:to_json|inspect))\.html_safe\s*-?%>/g, 'raw'],
   [/\.html$/, /\bth:utext\s*=\s*"([^"]+)"/g, 'th:utext'],
+  [/\.html$/, /\[\(\s*\$\{([^{}\n]{1,300})\}\s*\)\]/g, '[(${ })]'],
   [/\.html$/, /\bng-bind-html\s*=\s*"([^"]+)"/g, 'ng-bind-html'],
+  [/\.ftl$/, /\$\{([^{}!?\n]{1,300})(?:![^{}?\n]{0,200})?\}/g, '${ } and without ?html'],
   [/\.jsp[xf]?$/, /<%=(?=[^%"]*\w\.get\w+\(\))([^%"]{1,500}?);?\s*%>/g, '<%= %>'],
   [/\.(?:aspx|ascx|master)$/, /<%=\s*([\w.[\]]+\.\w+)\s*;?\s*%>|<%#\s*((?:Eval|Bind|DataBinder\.Eval)\([^%]*?\))\s*%>/g, '<%= %>'],
 ];
-// What JSP and ASPX pages show is never cleaned. Only words that people typed matter there: names, comments, messages.
+// What JSP, ASPX and older FreeMarker pages show is never cleaned. Only words that people typed matter there: names, comments, messages.
 const TYPED = /(?:name|title|content|comment|message|description|text|body|bio|about|address|subject|note|review|caption|answer|question|email|phone|city)s?["']?\s*(?:\(\)|\))*$/i;
-const NOT_CLEANED = /\.(?:jsp[xf]?|aspx|ascx|master)$/;
+const NOT_CLEANED = /\.(?:jsp[xf]?|aspx|ascx|master|ftl)$/;
+// FreeMarker cleans the values when the page or the app says that it makes HTML. The login pages of Keycloak always do.
+const FREEMARKER_CLEANS = /<#escape\b|output_format\s*=|<#outputformat\b|<#autoesc\b|HTMLOutputFormat|setAutoEscapingPolicy|\bkcSanitize\b|@layout\.registrationLayout\b|\bproperties\.kc[A-Z]/;
+// msg("welcomeText") shows a text of the app itself.
+const OWN_TEXT = /^[\w.@]+\(\s*(?:"[^"]*"|'[^']*')\s*\)$/;
 // {{ price|floatformat|safe }}: filters that leave nothing dangerous.
 const CLEANED = /\|\s*(?:e|bleach\w*|striptags|int|float\w*|length|urlencode|date|time\w*|number_format|intcomma|slugify)\b/;
 // Input that a template reads by itself: {{ request.args.q|safe }}, {!! request('q') !!}
@@ -102,12 +108,13 @@ function onlyMarkup(text, whole = false) {
 }
 
 function findRawHtml(file, project, report) {
+  if (file.path.endsWith('.ftl') && (IS_MAIL.test(file.path) || FREEMARKER_CLEANS.test(file.text) || project.ask('freemarker cleans', (code) => FREEMARKER_CLEANS.test(code)))) return;
   for (const [name, pattern, how] of RAW) {
     if (!name.test(file.path)) continue;
     for (const m of file.text.matchAll(pattern)) {
       const value = (m[1] ?? m[2] ?? m[3] ?? '').trim();
       if (!value || CLEANED.test(value) || /sanitize|purify|escape|JSON|csrf|asset|url\(|icon|svg|i18n|translate|\bt\(|csp|nonce|messages?\.\w*html/i.test(value)) continue;
-      if (NOT_CLEANED.test(file.path) && !TYPED.test(value)) continue;
+      if (NOT_CLEANED.test(file.path) && (!TYPED.test(value) || (file.path.endsWith('.ftl') && OWN_TEXT.test(value)))) continue;
       const shown = value.replace(/\s+/g, ' ').slice(0, 60);
       const line = file.lineAt(m.index);
       const given = handedOver(project, file, value);

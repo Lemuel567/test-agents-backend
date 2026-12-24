@@ -33,6 +33,26 @@ export function checkAndroid(project, hit) {
   }
 }
 
+// Android copies what an app has saved to the cloud, unless the app says no. savedIn: the files that save a login.
+export function checkBackups(project, savedIn, hit) {
+  const apps = project.files.filter((f) => f.name === 'AndroidManifest.xml' && !f.isTest && !NOT_RELEASED.test(f.path))
+    .map((file) => ({ file, app: elementsOf(file.text).find((e) => e.name === 'application') })).filter((x) => x.app);
+  // A project can hold several apps. The one that saves the login is the closest one.
+  const shared = (a, b) => {
+    const [x, y] = [a.split('/'), b.split('/')];
+    return x.findIndex((part, i) => part !== y[i]);
+  };
+  const closest = new Set(savedIn.flatMap((path) => {
+    const most = Math.max(...apps.map((x) => shared(x.file.path, path)));
+    return apps.filter((x) => shared(x.file.path, path) === most);
+  }));
+  for (const { file, app } of closest) {
+    const get = (name) => app.attributes[`android:${name}`];
+    if (get('allowBackup') === 'false' || get('dataExtractionRules') || get('fullBackupContent')) continue;
+    hit('phone-backup', file, file.lineAt(app.index), 'likely', get('allowBackup') ? 'android:allowBackup="true"' : 'android:allowBackup is not switched off');
+  }
+}
+
 function readManifest(file, hit) {
   for (const e of elementsOf(file.text)) {
     const get = (name) => e.attributes[`android:${name}`];

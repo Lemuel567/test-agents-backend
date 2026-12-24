@@ -70,6 +70,14 @@ const SETTINGS = {
     ['gunicorn.conf.py', "bind = '0.0.0.0:8000'\npermit_obsolete_folding = True\n", "bind = '0.0.0.0:8000'\npermit_obsolete_folding = False\n"],
     ['server.xml', '<Server>\n  <Connector port="8080" rejectIllegalHeader="false" />\n</Server>\n', '<Server>\n  <Connector port="8080" rejectIllegalHeader="true" />\n</Server>\n'],
   ],
+  'cookie-for-subdomains': [
+    ['server.js', "app.use(session({ secret: process.env.KEY, cookie: { secure: true, httpOnly: true, domain: '.shop.example' } }));", "app.use(session({ secret: process.env.KEY, cookie: { secure: true, httpOnly: true } }));"],
+    ['login.ts', "res.cookie('session', id, { httpOnly: true, secure: true, domain: 'shop.example' });", "res.cookie('theme', name, { domain: 'shop.example' });"],
+    ['settings.py', 'SESSION_COOKIE_DOMAIN = ".shop.example"\n', 'SESSION_COOKIE_DOMAIN = None\n'],
+    ['config/initializers/session_store.rb', "Rails.application.config.session_store :cookie_store, key: '_shop', domain: :all\n", "Rails.application.config.session_store :cookie_store, key: '_shop'\n"],
+    ['application/config/config.php', "<?php\n$config['cookie_domain'] = '.shop.example';\n", "<?php\n$config['cookie_domain'] = '';\n"],
+    ['Startup.cs', 'class Startup {\n  void Add(CookieAuthenticationOptions options) { options.Cookie.Domain = ".shop.example"; }\n}\n', 'class Startup {\n  void Add(CookieAuthenticationOptions options) { options.Cookie.Name = "shop"; }\n}\n'],
+  ],
   'outside-login-unsigned': [
     ['saml.js', "module.exports = new Strategy({ issuer: 'shop', idpCert, wantAssertionsSigned: false, wantAuthnResponseSigned: false }, done);", "module.exports = new Strategy({ issuer: 'shop', idpCert, wantAssertionsSigned: true, wantAuthnResponseSigned: false }, done);"],
     ['saml.py', "CONFIG = {'service': {'sp': {'want_assertions_signed': False, 'want_response_signed': False}}}\n", "CONFIG = {'service': {'sp': {'want_assertions_signed': True, 'want_response_signed': False}}}\n"],
@@ -82,6 +90,16 @@ for (const [rule, list] of Object.entries(SETTINGS)) for (const [path, flawed, c
     assert.ok(!rulesOf((await look({ [path]: clean })).hits).includes(rule), 'the clean text is reported as well');
   });
 }
+
+test('cookie-for-subdomains: settings outside the code', async () => {
+  const rules = async (files) => rulesOf((await look(files)).hits).filter((r) => r === 'cookie-for-subdomains');
+  const php = { 'routes/web.php': "<?php\nRoute::get('/', fn () => view('home'));\n" };
+  const java = { 'src/main/java/shop/App.java': 'package shop;\n@SpringBootApplication\npublic class App {}\n' };
+  assert.equal((await rules({ ...php, '.env.example': 'APP_NAME=Shop\nSESSION_DOMAIN=.shop.example\n' })).length, 1);
+  assert.equal((await rules({ ...php, '.env.example': 'APP_NAME=Shop\nSESSION_DOMAIN=null\n' })).length, 0);
+  assert.equal((await rules({ ...java, 'src/main/resources/application.properties': 'server.servlet.session.cookie.domain=shop.example\n' })).length, 1);
+  assert.equal((await rules({ ...java, 'src/main/resources/application.properties': 'server.servlet.session.cookie.name=shop\n' })).length, 0);
+});
 
 const VERIFY = `app.post('/verify-otp', async (req, res) => {
   const { email, otp } = req.body;

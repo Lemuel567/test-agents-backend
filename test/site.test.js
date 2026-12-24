@@ -33,10 +33,11 @@ test('finds the flaws of a live site', { timeout: 60_000 }, async () => {
   const { report, hits } = await scanSite(sites.flawed);
   const rules = [...new Set(hits.map((h) => h.rule))].sort();
   assert.deepEqual(rules, [
-    'broken-link', 'control-no-name', 'heading-order', 'image-no-alt', 'input-no-label', 'missing-image', 'no-description', 'no-icon', 'no-link-preview', 'no-main-heading', 'no-page-language', 'no-page-title', 'no-privacy-page', 'no-viewport',
+    'broken-link', 'control-no-name', 'cookie-for-subdomains', 'directory-listing', 'heading-order', 'image-no-alt', 'input-no-label', 'missing-image', 'no-description', 'no-icon', 'no-link-preview', 'no-main-heading', 'no-page-language', 'no-page-title', 'no-privacy-page', 'no-viewport',
     'site-any-site-login', 'site-can-be-framed', 'site-error-details', 'site-failed-requests', 'site-no-csp', 'site-no-nosniff', 'site-no-referrer-policy', 'site-render-blocking', 'site-shows-version', 'site-weak-cookie',
   ]);
   assert.match(hits.find((h) => h.rule === 'broken-link').note, /^"Old offer" leads to .*\/lost \(answer 404\)$/);
+  assert.match(hits.find((h) => h.rule === 'directory-listing').url, /\/files\/$/);
   // Only pages that are linked are opened, and nothing that could change something.
   assert.ok(sites.seen.every((s) => /^(GET|HEAD) /.test(s)));
   assert.ok(!sites.seen.some((s) => /logout|delete/.test(s)), sites.seen.join('\n'));
