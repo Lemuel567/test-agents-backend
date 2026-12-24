@@ -1,6 +1,6 @@
 // How the database tables are made: two accounts with the same email address, money in types that round, links without an index, and code that empties everything.
 import { MONEY_NAME } from '../names.js';
-import { closing, splitArguments, withoutComments } from '../text/reading.js';
+import { closing, replaceComments, splitArguments, withoutComments } from '../text/reading.js';
 
 const plain = (name) => (name ?? '').replace(/^[\s"'`[:]+|["'`\]\s]+$/g, '').split('.').at(-1).replace(/^["'`[]+/, '');
 const key = (name) => plain(name).toLowerCase().replace(/_/g, '');
@@ -47,7 +47,7 @@ const READERS = {
 
 // --- SQL ---
 function readSql(file, add, extra) {
-  const text = file.text.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+  const text = replaceComments(file.text, /--[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
   const isMysql = /ENGINE\s*=|AUTO_INCREMENT|\bmysql/i.test(file.text);
   const cols = (list) => splitArguments(list).map((c) => plain(c.replace(/\(\d+\)|\s+(?:asc|desc)\b/gi, '')));
   for (const m of text.matchAll(/\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?([\w."'`[\]]+)\s*\(/gi)) {

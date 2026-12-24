@@ -191,6 +191,8 @@ const GIVEN_FOLDER = /(^|\/)(?:assets?|public|static|resources|webapp|webcontent
 // hasTools: a package.json stands above the file. Then its own code can carry such a comment too.
 export function saysItIsLibrary(path, text, hasTools = false) {
   if (OWN_NAME.test(path) || (hasTools && (/(^|\/)src\//.test(path) || !GIVEN_FOLDER.test(path)))) return false;
+  // The first lines of many libraries ask how the page loads its scripts. Nobody does that in the scripts of an app.
+  if (GIVEN_FOLDER.test(path) && /\bdefine\.amd\b/.test(text.slice(0, 1500))) return true;
   const [, mark, written] = /^[\s;]*(?:(?:['"]use strict['"]|@charset "[\w-]+");?\s*)?\/\*([!*]?)([\s\S]{15,1800}?)\*\//.exec(text.slice(0, 2600)) ?? [];
   if (!written || /\b(?:Theme|Plugin) Name\s*:/.test(written)) return false;
   const comment = written.replace(LICENCE_WORDS, ' licence ');

@@ -1,0 +1,426 @@
+How each flaw is fixed in Kotlin. "==" is followed by the rules that show the example below it.
+[ktor] is for servers made with Ktor, [android kotlin] for phone apps. What has no mark is written for Spring or for any Kotlin program.
+
+== sql-injection, sql-string-building
+val stmt = connection.prepareStatement("SELECT * FROM users WHERE id = ?")
+stmt.setLong(1, id)
+
+== [android kotlin] sql-injection, sql-string-building
+val cursor = db.rawQuery("SELECT * FROM notes WHERE id = ?", arrayOf(id))
+
+== command-injection, command-string-building
+ProcessBuilder("convert", path, "small.png").start()
+
+== nosql-injection
+val user = users.find(Filters.eq("email", email)).firstOrNull()
+
+== path-traversal
+val file = uploads.resolve(Paths.get(name).fileName)
+
+== xss-from-input, html-from-variable
+out.println(Encode.forHtml(name)) // OWASP Java Encoder
+
+== [ktor] xss-from-input, html-from-variable
+call.respondHtml { body { p { +name } } }
+
+== plain-text-password
+user.password = encoder.encode(password) // when it is saved
+val isRight = encoder.matches(password, user.password) // at login
+
+== [android kotlin] plain-text-password, predictable-token, login-lasts-years
+-
+
+== fast-password-hash, same-salt
+val hash = BCryptPasswordEncoder().encode(password)
+
+== low-hash-rounds
+val encoder = BCryptPasswordEncoder(12)
+
+== weak-encryption, unsealed-encryption
+val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, iv))
+
+== old-rsa-padding
+val cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+
+== predictable-token
+val token = ByteArray(32).also { SecureRandom().nextBytes(it) }
+
+== short-code
+val code = 100000 + SecureRandom().nextInt(900000)
+
+== short-key
+val generator = KeyPairGenerator.getInstance("RSA").apply { initialize(3072) }
+
+== hardcoded-secret
+val secret = System.getenv("JWT_SECRET")
+
+== [android kotlin] hardcoded-secret, default-secret
+-
+
+== default-secret
+val secret = System.getenv("JWT_SECRET") ?: error("JWT_SECRET is not set")
+
+== jwt-not-verified
+val token = JWT.require(Algorithm.HMAC256(secret)).build().verify(text)
+
+== jwt-no-expiry
+val token = JWT.create().withClaim("id", user.id)
+    .withExpiresAt(Instant.now().plus(1, ChronoUnit.HOURS)).sign(Algorithm.HMAC256(secret))
+
+== login-lasts-years
+val token = JWT.create().withClaim("id", user.id)
+    .withExpiresAt(Instant.now().plus(1, ChronoUnit.DAYS)).sign(Algorithm.HMAC256(secret))
+
+== cors-any-site, cors-any-site-login
+@CrossOrigin(origins = ["https://your-app.com"])
+
+== [ktor] cors-any-site, cors-any-site-login
+install(CORS) { allowHost("your-app.com", schemes = listOf("https")) }
+
+== weak-login-cookie
+cookie.isHttpOnly = true
+cookie.secure = true
+cookie.setAttribute("SameSite", "Lax")
+
+== [ktor] weak-login-cookie
+cookie<UserSession>("login") {
+    cookie.httpOnly = true
+    cookie.secure = true
+    cookie.extensions["SameSite"] = "lax"
+}
+
+== login-cookie-not-signed
+request.session.setAttribute("userId", user.id)
+
+== [ktor] login-cookie-not-signed
+cookie<UserSession>("login") {
+    transform(SessionTransportTransformerMessageAuthentication(secretSignKey))
+}
+
+== mass-assignment
+user.name = form.name
+user.bio = form.bio
+
+== error-details-leak
+log.error("The order failed", e)
+return ResponseEntity.status(500).body("Something went wrong")
+
+== [ktor] error-details-leak
+call.application.log.error("The order failed", cause)
+call.respond(HttpStatusCode.InternalServerError, "Something went wrong")
+
+== login-no-rate-limit
+if (!limits.of(email).tryConsume(1)) return ResponseEntity.status(429).build() // Bucket4j
+
+== [ktor] login-no-rate-limit
+install(RateLimit) {
+    register(RateLimitName("login")) { rateLimiter(limit = 10, refillPeriod = 15.minutes) }
+}
+
+== login-reveals-users
+return ResponseEntity.status(401).body("Wrong email or password")
+
+== [ktor] login-reveals-users
+call.respond(HttpStatusCode.Unauthorized, "Wrong email or password")
+
+== reset-link-host
+val link = "$siteUrl/reset/$token" // siteUrl comes from your settings
+
+== reset-token-no-end
+user.resetToken = token
+user.resetExpires = Instant.now().plus(1, ChronoUnit.HOURS)
+
+== shared-between-visitors
+val user = users.findByName(principal.name) // inside the function
+
+== session-not-renewed
+request.changeSessionId()
+request.session.setAttribute("userId", user.id)
+
+== no-password-rule
+@field:Size(min = 12) val password: String
+
+== [ktor] no-password-rule
+if (password.length < 12) return@post call.respond(HttpStatusCode.BadRequest, "Use at least 12 characters")
+
+== price-from-browser
+val total = product.price * quantity.toBigDecimal()
+
+== webhook-not-verified
+val event = Webhook.constructEvent(body, signature, secret)
+
+== negative-amount
+@field:Positive val amount: BigDecimal
+
+== [ktor] negative-amount
+if (amount <= BigDecimal.ZERO) return@post call.respond(HttpStatusCode.BadRequest)
+
+== race-on-balance
+@Modifying
+@Query("update Account a set a.balance = a.balance - :amount where a.id = :id and a.balance >= :amount")
+fun take(id: Long, amount: BigDecimal): Int // 1 means that it was paid
+
+== no-login-check
+@PreAuthorize("isAuthenticated()")
+@DeleteMapping("/posts/{id}")
+fun deletePost(@PathVariable id: Long) { … }
+
+== [ktor] no-login-check
+authenticate("login") {
+    delete("/posts/{id}") { … }
+}
+
+== admin-no-role-check
+@PreAuthorize("hasRole('ADMIN')")
+
+== [ktor] admin-no-role-check
+if (!user.isAdmin) return@get call.respond(HttpStatusCode.Forbidden)
+
+== no-owner-check
+val order = orders.findByIdAndUserId(id, user.id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+
+== [ktor] no-owner-check
+val order = orders.find(id, userId = user.id) ?: return@get call.respond(HttpStatusCode.NotFound)
+
+== upload-unrestricted
+val ending = file.originalFilename?.substringAfterLast('.')
+if (ending !in listOf("jpg", "png")) return ResponseEntity.badRequest().build()
+file.transferTo(uploads.resolve("${UUID.randomUUID()}.$ending"))
+
+== xxe
+factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+
+== code-in-answer
+mailer.send(user.email, code)
+return ResponseEntity.ok("If this account exists, we sent a code")
+
+== [ktor] code-in-answer
+mailer.send(user.email, code)
+call.respond("If this account exists, we sent a code")
+
+== check-fails-open
+} catch (e: JWTVerificationException) {
+    return ResponseEntity.status(401).build()
+}
+
+== [ktor] check-fails-open
+} catch (e: JWTVerificationException) {
+    return@get call.respond(HttpStatusCode.Unauthorized)
+}
+
+== role-from-browser
+user.role = Role.USER
+
+== paid-from-browser
+val payment = PaymentIntent.retrieve(order.paymentId)
+if (payment.status == "succeeded" && payment.amount == order.total) order.isPaid = true
+
+== empty-code-accepted
+if (user.code.isNullOrEmpty() || user.code != sent) return ResponseEntity.badRequest().build()
+
+== [ktor] empty-code-accepted
+if (user.code.isNullOrEmpty() || user.code != sent) return@post call.respond(HttpStatusCode.BadRequest)
+
+== identity-from-browser
+order.userName = principal.name // not from the request
+
+== password-change-no-check
+if (!encoder.matches(currentPassword, user.password)) return ResponseEntity.status(403).build()
+
+== [ktor] password-change-no-check
+if (!encoder.matches(currentPassword, user.password)) return@post call.respond(HttpStatusCode.Forbidden)
+
+== code-no-limit
+if (user.codeTries >= 5) return ResponseEntity.status(429).build()
+
+== [ktor] code-no-limit
+if (user.codeTries >= 5) return@post call.respond(HttpStatusCode.TooManyRequests)
+
+== secret-compared-plainly
+val isRight = MessageDigest.isEqual(expected.toByteArray(), received.toByteArray())
+
+== used-twice-at-once
+@Modifying
+@Query("update Coupon c set c.used = true where c.code = :code and c.used = false")
+fun use(code: String): Int // 0 means that it was used already
+
+== personal-answer-cached
+response.setHeader("Cache-Control", "private, no-store")
+
+== [ktor] personal-answer-cached
+call.response.headers.append("Cache-Control", "private, no-store")
+
+== mail-html-from-input
+val html = "<p>${HtmlUtils.htmlEscape(message)}</p>"
+
+== csv-formula
+val safe = if (text.firstOrNull() in "=+-@\t\r".toSet()) "'$text" else text
+
+== page-size-open
+val size = minOf(limit, 100)
+
+== missing-record
+val order = orders.findByIdOrNull(id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND)
+
+== [ktor] missing-record
+val order = orders.find(id) ?: return@get call.respond(HttpStatusCode.NotFound)
+
+== left-open
+connection.prepareStatement(sql).use { stmt -> … }
+
+== money-rounding
+val price: BigDecimal
+
+== request-no-timeout
+val request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).build()
+
+== [ktor] request-no-timeout
+install(HttpTimeout) { requestTimeoutMillis = 10_000 }
+
+== whole-user-sent
+return PublicUser(user.name, user.avatar)
+
+== [ktor] whole-user-sent
+call.respond(PublicUser(user.name, user.avatar))
+
+== query-in-loop
+val users = userRepository.findAllById(ids)
+
+== load-everything
+val page = products.findAll(PageRequest.of(number, 20))
+
+== blocking-call
+val text = withContext(Dispatchers.IO) { file.readText() }
+
+== hardcoded-localhost
+val apiUrl = System.getenv("API_URL")
+
+== [android kotlin] hardcoded-localhost
+buildConfigField("String", "API_URL", "\"https://api.your-app.com\"") // in build.gradle.kts
+
+== test-no-check
+assertEquals(42, total)
+
+== [android kotlin] phone-no-description
+Icon(Icons.Default.Delete, contentDescription = "Delete")
+
+== ldap-injection
+ctx.search(base, "(uid={0})", arrayOf(name), controls)
+
+== xpath-injection
+xpath.setXPathVariableResolver { name }
+xpath.evaluate("//user[name=\$name]", doc)
+
+== template-injection
+model.addAttribute("name", name)
+return "hello"
+
+== token-in-redirect
+val cookie = ResponseCookie.from("token", token).httpOnly(true).secure(true).sameSite("Lax").build()
+response.addHeader("Set-Cookie", cookie.toString())
+return "redirect:/welcome"
+
+== [ktor] token-in-redirect
+call.sessions.set(UserSession(user.id))
+call.respondRedirect("/welcome")
+
+== graphql-no-limit
+@Bean
+fun depthLimit() = MaxQueryDepthInstrumentation(6)
+
+== email-not-unique
+@Column(unique = true, nullable = false)
+var email: String
+
+== [ktor] email-not-unique
+val email = varchar("email", 255).uniqueIndex()
+
+== column-no-index
+@Table(indexes = [Index(columnList = "user_id")])
+
+== [ktor] column-no-index
+val user = reference("user_id", Users).index()
+
+== old-tls
+val context = SSLContext.getInstance("TLSv1.3")
+
+== ai-input-in-instructions
+val answer = chatClient.prompt().system(RULES).user(question).call().content() // Spring AI
+
+== ssrf
+if (URI(url).host != "api.your-partner.com") return ResponseEntity.badRequest().build()
+
+== [ktor] ssrf
+if (Url(url).host != "api.your-partner.com") return@get call.respond(HttpStatusCode.BadRequest)
+
+== open-redirect
+return "redirect:" + if (Regex("/(?![/\\\\]).*").matches(next)) next else "/"
+
+== [ktor] open-redirect
+call.respondRedirect(if (Regex("/(?![/\\\\]).*").matches(next)) next else "/")
+
+== unsafe-deserialization
+val order = Json.decodeFromString<Order>(text)
+
+== csrf-off
+http { csrf { } }
+
+== change-by-link
+@PostMapping("/orders/{id}/delete")
+
+== [ktor] change-by-link
+delete("/orders/{id}") { … }
+
+== code-from-input, code-from-text
+val action = mapOf("open" to ::open, "close" to ::close)[name]
+
+== weak-hash
+val digest = MessageDigest.getInstance("SHA-256")
+
+== hardcoded-login
+val isRight = user != null && encoder.matches(password, user.password)
+
+== [android kotlin] hardcoded-login, change-by-link, csrf-off, open-redirect, ssrf
+-
+
+== personal-data-in-logs
+log.info("Login of user {}", user.id)
+
+== swallowed-error
+} catch (e: IOException) {
+    log.error("The file could not be saved", e)
+    throw e
+}
+
+== no-tests, few-tests
+@Test
+fun `adds up the cart`() {
+    assertEquals(5, cart.total(listOf(2, 3)))
+}
+
+== no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./gradlew test
+
+== [maven] no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: mvn test
+
+== [android kotlin] personal-data-in-logs
+Log.i("Login", "user ${user.id}")
+
+== [android kotlin] phone-open-part
+val settings = getSharedPreferences("settings", Context.MODE_PRIVATE)

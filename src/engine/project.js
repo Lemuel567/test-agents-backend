@@ -1,5 +1,6 @@
 // The app being checked, held in memory. Nothing from it is ever run or written to disk.
 import semver from 'semver';
+import { replaceComments } from '../checks/text/reading.js';
 import { cutEndless } from './endless.js';
 import { CODE_LANGUAGES, isExamplePath, isTestPath, LANGUAGE_NAMES, languageOf, languageOfFirstLine, notHandWritten, unreadLanguage } from './files.js';
 import { createIgnore } from './gitignore.js';
@@ -188,15 +189,22 @@ export class Project {
   get codeText() {
     this.#code ??= this.files
       .filter((f) => f.isCode && !f.isTest)
-      .map((f) => (/^(python|ruby|shell)$/.test(f.lang) ? f.text.replace(/^[ \t]*#.*$/gm, '') : f.text.replace(/\/\*[\s\S]*?\*\/|^[ \t]*\/\/.*$|\s\/\/ .*$/gm, '')))
+      .map((f) => (/^(python|ruby|shell)$/.test(f.lang) ? f.text.replace(/^[ \t]*#.*$/gm, '') : replaceComments(f.text, /^[ \t]*\/\/.*$|\s\/\/ .*$/gm, () => '')))
       .join('\n');
     return this.#code;
   }
 
   // The package lists of all languages but JavaScript, as one text.
   get packageText() {
-    this.#lists ??= this.all.filter((f) => !f.isTest && PACKAGE_LISTS.test(f.path)).map((f) => f.text).join('\n');
-    return this.#lists;
+    return this.packageTextFor('');
+  }
+
+  // The same, but only the lists that apply to one file: those in the closest folder above it that has any.
+  packageTextFor(path) {
+    this.#lists ??= this.all.filter((f) => !f.isTest && PACKAGE_LISTS.test(f.path)).map((f) => ({ dir: f.path.slice(0, f.path.lastIndexOf('/') + 1), text: f.text }));
+    const above = path ? this.#lists.filter((l) => path.startsWith(l.dir)) : [];
+    const closest = Math.max(...above.map((l) => l.dir.length));
+    return (above.length ? above.filter((l) => l.dir.length === closest) : this.#lists).map((l) => l.text).join('\n');
   }
 
   ask(name, question) {

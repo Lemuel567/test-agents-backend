@@ -89,8 +89,23 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 
 - **Phone apps** for Android and iPhone, also made with Flutter or React Native: logins kept on the phone, open parts, missing permissions, and what the app stores ask for
 - **AI features:** who can read the key, what a visitor can make the model do, and who pays for endless questions
-- **APIs,** including GraphQL: every address, and whether it asks for a login
+- **APIs,** including GraphQL: every address, and whether it asks for a login (see the table below)
 - **Servers and cloud accounts:** Docker, Kubernetes, Terraform, CloudFormation, nginx, Apache and GitHub Actions
+
+**Addresses.** SENTINEL lists the addresses that a server answers, and says which ones open without a login. For this it has to know the framework:
+
+| Language | Frameworks |
+|---|---|
+| JavaScript, TypeScript | Express, Fastify, Koa, Hono, Elysia, hapi, NestJS, Next.js, SvelteKit, Nuxt, Remix, Astro, tRPC, and servers written with plain Node.js, Deno or Bun |
+| Python | Django, Flask, FastAPI, Connexion |
+| PHP | Laravel, Lumen, Slim, Symfony, API Platform, CodeIgniter, and pages in plain PHP |
+| Java, Kotlin | Spring, JAX-RS, servlets, Ktor |
+| C# | ASP.NET |
+| Go | net/http, gorilla/mux, chi, gin, echo, fiber |
+| Ruby | Rails, Sinatra |
+| Cloud functions | AWS Lambda, Cloudflare, Firebase, Netlify, Supabase, Vercel |
+
+An app made with another framework still gets all the other checks.
 
 **Packages.** The packages of JavaScript, Python, PHP, Java, Kotlin, .NET, Go, Ruby, Rust, Dart and Swift apps are looked up in public databases of known security problems. So are well-known libraries that pages load by themselves, such as an old jQuery, also on a live site. A problem in a tool that only helps to make the app, such as `react-scripts` or `eslint`, counts as low, because the finished app runs without it. The report also names packages whose licence can ask for the source code of your app, or for money.
 
@@ -100,7 +115,7 @@ To check an app that runs on your computer, such as `http://localhost:3000`, sta
 
 - **A score for each field,** and one for the whole app. No score is better than the worst flaw allows: at most 39 with a critical flaw, 69 with a high one and 89 with a medium one. An app without any tests gets at most 20 for its tests.
 - **Flaws that make each other worse.** Endless tries at a login are bad. Together with short passwords they are much worse.
-- **Every flaw,** with the lines of code, a fix, and a button that copies it as a task for a developer or an AI coding helper
+- **Every flaw,** with the lines of code, a fix, often an example in the language of your app, and a button that copies it all as a task for a developer or an AI coding helper
 - **Things to try yourself.** Some flaws only show up when a person uses the app, such as paying less than an order costs. The report lists tests that fit the app, with the steps and what should happen.
 - **What changed** since the last check of the same app
 - **What was checked and what was not,** and why
@@ -189,7 +204,7 @@ The tests need no internet. The browser tests are skipped when no browser is ins
 | Folder | What is in it |
 |---|---|
 | `src/checks` | The checks, one file for each subject. When one gets stuck on an app, it is left out and the report says so |
-| `src/rules` | What the report says about each kind of flaw: severity, reason, fix and example |
+| `src/rules` | What the report says about each kind of flaw: severity, reason, fix and example. The examples for each language and framework are in `src/rules/examples` |
 | `src/engine` | Reading apps, visiting sites, scoring and building the report |
 | `src/routes`, `src/app.js` | The server and its addresses |
 

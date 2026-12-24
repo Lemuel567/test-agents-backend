@@ -1,5 +1,6 @@
 // Card numbers, bank accounts and identity numbers that go into the database as plain text, and copies of databases among the code.
 import { isExamplePath, isSampleData, isTestPath } from '../../engine/files.js';
+import { replaceComments } from '../text/reading.js';
 import { reportStuckAccounts } from './leaving.js';
 
 const FIELD = String.raw`(?:ssn|social_?security(?:_?(?:number|no|num))?|(?:credit_?|debit_?|bank_?)?card_?(?:number|no|num)|ccn|cvv2?|cvc2?|card_?(?:cvv|cvc)|passport_?(?:number|no|num)|national_?id(?:_?(?:number|no|num))?|ghana_?card(?:_?(?:number|no|num))?|bank_?acc(?:ount)?(?:_?(?:number|no|num))?|(?:bank_?)?account_?(?:number|no|num)|routing_?(?:number|no|num)|iban|tax_?id(?:_?(?:number|no|num))?|driver_?s?_?licen[cs]e(?:_?(?:number|no|num))?|atm_?pin|card_?pin)`;
@@ -23,7 +24,8 @@ const DECLARATIONS = [
 // DbSet<Customer> Customers: the classes that Entity Framework keeps in tables
 const entitiesOf = (project) => project.ask('dotnet tables', (text) => new Set([...text.matchAll(/\bDbSet<\s*(?:[\w.]+\.)?(\w+)\s*>/g)].map((m) => m[1])));
 
-const withoutComments = (text, lang) => text.replace(/^python$|^ruby$/.test(lang) ? /^[ \t]*#.*$/gm : /\/\*[\s\S]*?\*\/|^[ \t]*(?:\/\/|--).*$/gm, (m) => m.replace(/[^\n]/g, ' '));
+const blank = (m) => m.replace(/[^\n]/g, ' ');
+const withoutComments = (text, lang) => (/^python$|^ruby$/.test(lang) ? text.replace(/^[ \t]*#.*$/gm, blank) : replaceComments(text, /^[ \t]*(?:\/\/|--).*$/gm, blank));
 
 // Databases, copies of databases and lists of people that ended up between the code.
 const DATABASE_FILE = /\.(?:sqlite3?|db3?|mdb|accdb|rdb|dump|dmp|bak)$|\.sql\.(?:gz|zip|bz2|xz)$|(?:^|\/)(?:db|database)?[-_]?(?:dump|backup)[^/]*\.(?:gz|zip|tar)$/i;

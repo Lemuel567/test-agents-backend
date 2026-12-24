@@ -1,0 +1,734 @@
+How each flaw is fixed in PHP. "==" is followed by the rules that show the example below it.
+[laravel], [symfony], [slim], [wordpress], [codeigniter 3] and [codeigniter 4] are for apps made with these.
+
+== sql-injection, sql-string-building
+$stmt = $pdo->prepare('SELECT * FROM users WHERE id = ?');
+$stmt->execute([$id]);
+
+== [laravel] sql-injection, sql-string-building
+$users = DB::select('SELECT * FROM users WHERE id = ?', [$id]);
+
+== [wordpress] sql-injection, sql-string-building
+$order = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$wpdb->prefix}orders WHERE id = %d", $id));
+
+== command-injection, command-string-building
+exec('convert ' . escapeshellarg($file) . ' small.png');
+
+== [laravel] command-injection, command-string-building
+Process::run(['convert', $file, 'small.png']);
+
+== nosql-injection
+$user = $users->findOne(['email' => (string) $_POST['email']]);
+
+== ldap-injection
+$filter = '(uid=' . ldap_escape($name, '', LDAP_ESCAPE_FILTER) . ')';
+
+== xpath-injection
+if (!preg_match('/^[\w.-]{1,50}$/D', $name)) {
+    http_response_code(400);
+    exit;
+}
+
+== path-traversal
+$path = UPLOADS . '/' . basename($_GET['file']);
+
+== [laravel] path-traversal
+return Storage::download('reports/' . basename($request->query('file')));
+
+== xss-from-input, html-from-variable
+echo htmlspecialchars($name);
+
+== [wordpress] xss-from-input, html-from-variable
+echo esc_html($name);
+
+== template-injection
+echo $twig->render('hello.html.twig', ['name' => $name]);
+
+== [laravel] template-injection
+return view('hello', ['name' => $name]);
+
+== plain-text-password
+$hash = password_hash($password, PASSWORD_DEFAULT); // when it is saved
+$ok = password_verify($password, $hash); // at login
+
+== [laravel] plain-text-password
+$user->password = Hash::make($password); // when it is saved
+$ok = Hash::check($password, $user->password); // at login
+
+== [wordpress] plain-text-password, fast-password-hash, same-salt
+$hash = wp_hash_password($password); // when it is saved
+$ok = wp_check_password($password, $hash); // at login
+
+== fast-password-hash, same-salt
+$hash = password_hash($password, PASSWORD_DEFAULT);
+
+== [laravel] fast-password-hash, same-salt
+$user->password = Hash::make($password);
+
+== low-hash-rounds
+$hash = password_hash($password, PASSWORD_BCRYPT, ['cost' => 12]);
+
+== weak-encryption
+$iv = random_bytes(12);
+$box = openssl_encrypt($text, 'aes-256-gcm', $key, 0, $iv, $tag);
+
+== [laravel] weak-encryption, unsealed-encryption
+$box = Crypt::encryptString($text);
+
+== unsealed-encryption
+$text = openssl_decrypt($box, 'aes-256-gcm', $key, 0, $iv, $tag);
+
+== old-rsa-padding
+openssl_public_encrypt($text, $box, $publicKey, OPENSSL_PKCS1_OAEP_PADDING);
+
+== predictable-token
+$token = bin2hex(random_bytes(32));
+
+== short-code
+$code = random_int(100000, 999999);
+
+== short-key
+$key = openssl_pkey_new(['private_key_bits' => 3072]);
+
+== hardcoded-secret
+$secret = getenv('JWT_SECRET');
+
+== [laravel] hardcoded-secret
+'secret' => env('JWT_SECRET'), // in config/services.php
+
+== default-secret
+$secret = getenv('JWT_SECRET') ?: throw new RuntimeException('JWT_SECRET is not set');
+
+== jwt-not-verified
+$data = JWT::decode($token, new Key($secret, 'HS256'));
+
+== jwt-no-expiry
+$token = JWT::encode(['id' => $user['id'], 'exp' => time() + 3600], $secret, 'HS256');
+
+== login-lasts-years
+$token = JWT::encode(['id' => $user['id'], 'exp' => time() + 86400], $secret, 'HS256');
+
+== cors-any-site, cors-any-site-login
+header('Access-Control-Allow-Origin: https://your-app.com');
+
+== [laravel] cors-any-site, cors-any-site-login
+'allowed_origins' => [env('FRONTEND_URL')], // in config/cors.php
+
+== weak-login-cookie
+setcookie('login', $id, ['httponly' => true, 'secure' => true, 'samesite' => 'Lax']);
+// For PHP sessions, before session_start():
+session_set_cookie_params(['httponly' => true, 'secure' => true, 'samesite' => 'Lax']);
+
+== [laravel] weak-login-cookie
+return response($page)->cookie('login', $id, 60, secure: true, httpOnly: true, sameSite: 'lax');
+
+== login-cookie-not-signed
+$_SESSION['user_id'] = $user['id'];
+
+== [laravel] login-cookie-not-signed
+Auth::login($user);
+
+== mass-assignment
+$stmt = $pdo->prepare('UPDATE users SET name = ?, bio = ? WHERE id = ?');
+$stmt->execute([$_POST['name'], $_POST['bio'], $_SESSION['user_id']]);
+
+== [laravel] mass-assignment
+$user->update($request->only(['name', 'bio']));
+
+== error-details-leak
+error_log($e);
+http_response_code(500);
+echo 'Something went wrong';
+
+== [laravel] error-details-leak
+report($e);
+return response()->json(['error' => 'Something went wrong'], 500);
+
+== login-no-rate-limit
+if (countTries($email, $_SERVER['REMOTE_ADDR']) >= 10) {
+    http_response_code(429);
+    exit('Please wait 15 minutes');
+}
+
+== [laravel] login-no-rate-limit
+Route::post('/login', [LoginController::class, 'login'])->middleware('throttle:10,15');
+
+== login-reveals-users
+exit('Wrong email or password');
+
+== [laravel] login-reveals-users
+return back()->withErrors(['email' => 'Wrong email or password']);
+
+== reset-link-host
+$link = SITE_URL . '/reset.php?token=' . $token;
+
+== [laravel] reset-link-host
+$link = config('app.url') . "/reset/$token";
+
+== reset-token-no-end
+$stmt = $pdo->prepare('UPDATE users SET reset_token = ?, reset_expires = ? WHERE id = ?');
+$stmt->execute([$token, date('Y-m-d H:i:s', time() + 3600), $user['id']]);
+
+== [laravel] reset-token-no-end
+$user->update(['reset_token' => $token, 'reset_expires' => now()->addHour()]);
+
+== oauth-no-state
+$_SESSION['state'] = bin2hex(random_bytes(16));
+$link .= '&state=' . $_SESSION['state'];
+
+== [laravel] oauth-no-state
+return Socialite::driver('github')->redirect(); // without stateless()
+
+== session-not-renewed
+session_regenerate_id(true);
+$_SESSION['user_id'] = $user['id'];
+
+== [laravel] session-not-renewed
+$request->session()->regenerate();
+
+== no-password-rule
+if (strlen($password) < 12) {
+    exit('Use at least 12 characters');
+}
+
+== [laravel] no-password-rule
+'password' => ['required', 'confirmed', Password::min(12)],
+
+== price-from-browser
+$stmt = $pdo->prepare('SELECT price FROM products WHERE id = ?');
+$stmt->execute([$_POST['product_id']]);
+$total = $stmt->fetchColumn() * $quantity;
+
+== [laravel] price-from-browser
+$total = Product::findOrFail($request->product_id)->price * $quantity;
+
+== webhook-not-verified
+$event = \Stripe\Webhook::constructEvent($body, $_SERVER['HTTP_STRIPE_SIGNATURE'], $secret);
+
+== negative-amount
+if (!($amount > 0)) {
+    exit('The amount must be above zero');
+}
+
+== [laravel] negative-amount
+'amount' => ['required', 'numeric', 'gt:0'],
+
+== race-on-balance
+$stmt = $pdo->prepare('UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?');
+$stmt->execute([$amount, $id, $amount]);
+$isPaid = $stmt->rowCount() === 1;
+
+== [laravel] race-on-balance
+$isPaid = Account::where('id', $id)->where('balance', '>=', $amount)->decrement('balance', $amount) === 1;
+
+== no-login-check
+session_start();
+if (empty($_SESSION['user_id'])) {
+    header('Location: login.php');
+    exit;
+}
+
+== [laravel] no-login-check
+Route::delete('/posts/{post}', [PostController::class, 'destroy'])->middleware('auth');
+
+== [wordpress] no-login-check, admin-no-role-check
+if (!current_user_can('manage_options')) {
+    wp_die('Only for administrators');
+}
+
+== admin-no-role-check
+if (($_SESSION['role'] ?? '') !== 'admin') {
+    http_response_code(403);
+    exit;
+}
+
+== [laravel] admin-no-role-check
+Route::middleware(['auth', 'can:admin'])->prefix('admin')->group(base_path('routes/admin.php'));
+
+== no-owner-check
+$stmt = $pdo->prepare('SELECT * FROM orders WHERE id = ? AND user_id = ?');
+$stmt->execute([$id, $_SESSION['user_id']]);
+
+== [laravel] no-owner-check
+$order = $request->user()->orders()->findOrFail($id);
+
+== upload-unrestricted
+$endings = ['image/jpeg' => '.jpg', 'image/png' => '.png'];
+$ending = $endings[mime_content_type($file['tmp_name'])] ?? exit('Please send a picture');
+move_uploaded_file($file['tmp_name'], UPLOADS . '/' . bin2hex(random_bytes(16)) . $ending);
+
+== [laravel] upload-unrestricted
+$request->validate(['photo' => ['required', 'image', 'max:5000']]);
+$path = $request->file('photo')->store('photos');
+
+== [wordpress] upload-unrestricted
+$upload = wp_handle_upload($_FILES['photo'], ['test_form' => false]);
+
+== debug-mode-on
+ini_set('display_errors', '0');
+ini_set('log_errors', '1');
+
+== [laravel] debug-mode-on
+'debug' => (bool) env('APP_DEBUG', false),
+
+== [wordpress] debug-mode-on
+define('WP_DEBUG', false);
+
+== xxe
+$doc = new DOMDocument();
+$doc->loadXML($xml, LIBXML_NONET); // without LIBXML_NOENT
+
+== code-in-answer
+mail($user['email'], 'Your code', $code);
+echo json_encode(['message' => 'If this account exists, we sent a code']);
+
+== check-fails-open
+} catch (Exception $e) {
+    http_response_code(401);
+    exit;
+}
+
+== role-from-browser
+$stmt = $pdo->prepare("INSERT INTO users (email, password_hash, role) VALUES (?, ?, 'user')");
+$stmt->execute([$_POST['email'], $hash]);
+
+== [laravel] role-from-browser
+$user = new User($request->only(['name', 'email']));
+$user->role = 'user';
+
+== paid-from-browser
+$payment = $stripe->paymentIntents->retrieve($order['payment_id']);
+if ($payment->status === 'succeeded' && $payment->amount === $order['total']) {
+    markAsPaid($order['id']);
+}
+
+== empty-code-accepted
+if (empty($user['code']) || !hash_equals($user['code'], (string) $_POST['code'])) {
+    http_response_code(400);
+    exit;
+}
+
+== identity-from-browser
+$userId = $_SESSION['user_id']; // not $_POST['user_id']
+
+== [laravel] identity-from-browser
+$request->user()->orders()->create($data);
+
+== password-change-no-check
+if (!password_verify($_POST['current_password'], $user['password_hash'])) {
+    http_response_code(403);
+    exit;
+}
+
+== [laravel] password-change-no-check
+'current_password' => ['required', 'current_password'],
+
+== code-no-limit
+if ($user['code_tries'] >= 5) {
+    http_response_code(429);
+    exit;
+}
+
+== [laravel] code-no-limit
+Route::post('/code', [CodeController::class, 'check'])->middleware('throttle:5,10');
+
+== secret-compared-plainly
+$isRight = hash_equals($expected, $received);
+
+== used-twice-at-once
+$stmt = $pdo->prepare('UPDATE coupons SET used = 1 WHERE code = ? AND used = 0');
+$stmt->execute([$code]);
+if ($stmt->rowCount() !== 1) exit('This code was used already');
+
+== [laravel] used-twice-at-once
+$isNew = Coupon::where('code', $code)->where('used', false)->update(['used' => true]);
+abort_if(!$isNew, 400);
+
+== token-in-redirect
+setcookie('token', $token, ['httponly' => true, 'secure' => true, 'samesite' => 'Lax']);
+header('Location: /welcome');
+exit;
+
+== [laravel] token-in-redirect
+return redirect('/welcome')->cookie('token', $token, 60, secure: true, httpOnly: true, sameSite: 'lax');
+
+== personal-answer-cached
+header('Cache-Control: private, no-store');
+
+== [laravel] personal-answer-cached
+return response()->json($profile)->header('Cache-Control', 'private, no-store');
+
+== mail-html-from-input
+$html = '<p>' . htmlspecialchars($message) . '</p>';
+
+== csv-formula
+$safe = preg_match('/^[=+\-@\t\r]/', $text) ? "'" . $text : $text;
+
+== page-size-open
+$size = min((int) ($_GET['limit'] ?? 20), 100);
+
+== [laravel] page-size-open
+$size = min($request->integer('limit', 20), 100);
+
+== ai-input-in-instructions
+'messages' => [
+    ['role' => 'system', 'content' => RULES],
+    ['role' => 'user', 'content' => $question],
+],
+
+== [laravel] graphql-no-limit
+'max_query_depth' => 6, // in config/lighthouse.php
+
+== missing-record
+if (!$order) {
+    http_response_code(404);
+    exit('Order not found');
+}
+
+== [laravel] missing-record
+$order = Order::findOrFail($id);
+
+== request-no-timeout
+curl_setopt($curl, CURLOPT_TIMEOUT, 10);
+
+== [laravel] request-no-timeout
+$answer = Http::timeout(10)->get($url);
+
+== [wordpress] request-no-timeout
+$answer = wp_remote_get($url, ['timeout' => 10]);
+
+== whole-user-sent
+echo json_encode(['name' => $user['name'], 'avatar' => $user['avatar']]);
+
+== [laravel] whole-user-sent
+protected $hidden = ['password', 'remember_token']; // in the User model
+
+== query-in-loop
+$rows = $pdo->query('SELECT o.*, u.name FROM orders o JOIN users u ON u.id = o.user_id');
+
+== [laravel] query-in-loop
+$orders = Order::with('user')->get();
+
+== load-everything
+$stmt = $pdo->prepare('SELECT * FROM products ORDER BY id LIMIT 20 OFFSET ?');
+
+== [laravel] load-everything
+$products = Product::paginate(20);
+
+== [laravel] email-not-unique
+$table->string('email')->unique();
+
+== [laravel] column-no-index
+$table->index('user_id');
+
+== [laravel] money-rounding
+$table->decimal('price', 10, 2);
+
+== [symfony] sql-injection, sql-string-building
+$user = $connection->fetchAssociative('SELECT * FROM users WHERE id = ?', [$id]);
+
+== [symfony] fast-password-hash, same-salt, plain-text-password
+$user->setPassword($hasher->hashPassword($user, $password));
+
+== [symfony] hardcoded-secret, default-secret
+public function __construct(#[Autowire(env: 'JWT_SECRET')] private string $secret) {}
+
+== [symfony] no-login-check
+#[IsGranted('ROLE_USER')]
+#[Route('/posts/{id}', methods: ['DELETE'])]
+
+== [symfony] admin-no-role-check
+#[IsGranted('ROLE_ADMIN')]
+
+== [symfony] no-owner-check
+$order = $orders->findOneBy(['id' => $id, 'user' => $this->getUser()]);
+
+== [symfony] identity-from-browser
+$order->setUser($this->getUser());
+
+== [symfony] missing-record
+if (!$order) {
+    throw $this->createNotFoundException('Order not found');
+}
+
+== [symfony] error-details-leak
+$logger->error($e->getMessage());
+return $this->json(['error' => 'Something went wrong'], 500);
+
+== [symfony] login-no-rate-limit
+login_throttling: { max_attempts: 10, interval: '15 minutes' } # in security.yaml
+
+== [symfony] no-password-rule
+#[Assert\Length(min: 12)]
+private string $password;
+
+== [symfony] negative-amount
+#[Assert\Positive]
+private string $amount;
+
+== [symfony] upload-unrestricted
+#[Assert\Image(maxSize: '5M')]
+private ?File $photo = null;
+
+== [symfony] load-everything
+$products = $repository->findBy([], ['id' => 'ASC'], 20, $page * 20);
+
+== [symfony] debug-mode-on
+APP_ENV=prod
+APP_DEBUG=0
+
+== test-no-check
+$this->assertSame(42, $total);
+
+== old-tls
+curl_setopt($ch, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
+
+== graphql-no-limit
+DocumentValidator::addRule(new QueryDepth(6));
+
+== hardcoded-localhost
+$apiUrl = getenv('API_URL');
+
+== [laravel] hardcoded-localhost
+$apiUrl = config('services.api.url');
+
+== [slim] no-login-check
+$app->delete('/posts/{id}', DeletePost::class)->add(RequireLogin::class);
+
+== [slim] admin-no-role-check
+$app->group('/admin', AdminRoutes::class)->add(RequireAdmin::class);
+
+== [slim] missing-record
+if (!$order) {
+    return $response->withStatus(404);
+}
+
+== [slim] cors-any-site, cors-any-site-login
+return $response->withHeader('Access-Control-Allow-Origin', 'https://your-app.com');
+
+== [codeigniter 3, codeigniter 4] sql-injection, sql-string-building
+$query = $this->db->query('SELECT * FROM users WHERE id = ?', [$id]);
+
+== [codeigniter 3] xss-from-input, html-from-variable
+<p>Hello <?= html_escape($name) ?></p>
+
+== [codeigniter 4] xss-from-input, html-from-variable
+<p>Hello <?= esc($name) ?></p>
+
+== [codeigniter 3] no-login-check
+if (!$this->session->userdata('user_id')) {
+    redirect('login');
+}
+
+== [codeigniter 4] no-login-check
+$routes->delete('posts/(:num)', 'Posts::delete/$1', ['filter' => 'login']);
+
+== [codeigniter 3] admin-no-role-check
+if ($this->session->userdata('role') !== 'admin') {
+    show_error('Not allowed', 403);
+}
+
+== [codeigniter 4] admin-no-role-check
+$routes->group('admin', ['filter' => 'admin'], function ($routes) { … });
+
+== [codeigniter 3] no-owner-check
+$mine = ['id' => $id, 'user_id' => $this->session->userdata('user_id')];
+$order = $this->db->get_where('orders', $mine)->row();
+
+== [codeigniter 4] no-owner-check
+$order = $orders->where('user_id', session('user_id'))->find($id);
+
+== [codeigniter 3] identity-from-browser
+$userId = $this->session->userdata('user_id'); // not from the form
+
+== [codeigniter 4] identity-from-browser
+$userId = session('user_id'); // not from the form
+
+== [codeigniter 3] session-not-renewed
+$this->session->sess_regenerate(true);
+$this->session->set_userdata('user_id', $user->id);
+
+== [codeigniter 4] session-not-renewed
+session()->regenerate(true);
+session()->set('user_id', $user['id']);
+
+== [codeigniter 3] missing-record
+if (!$order) {
+    show_404();
+}
+
+== [codeigniter 4] missing-record
+if (!$order) {
+    throw PageNotFoundException::forPageNotFound('Order not found');
+}
+
+== [codeigniter 3] error-details-leak
+log_message('error', $e->getMessage());
+show_error('Something went wrong', 500);
+
+== [codeigniter 4] error-details-leak
+log_message('error', $e->getMessage());
+return $this->response->setStatusCode(500)->setBody('Something went wrong');
+
+== [codeigniter 4] login-no-rate-limit
+if (!service('throttler')->check(md5($email), 10, 15 * MINUTE)) {
+    return $this->response->setStatusCode(429);
+}
+
+== [codeigniter 3] upload-unrestricted
+$rules = ['upload_path' => $folder, 'allowed_types' => 'jpg|png', 'max_size' => 5000, 'encrypt_name' => true];
+$this->load->library('upload', $rules);
+
+== [codeigniter 4] upload-unrestricted
+if ($this->validate(['photo' => 'uploaded[photo]|is_image[photo]|max_size[photo,5000]'])) {
+    $photo->move($folder, $photo->getRandomName());
+}
+
+== [codeigniter 3] load-everything
+$products = $this->db->limit(20, $page * 20)->get('products')->result();
+
+== [codeigniter 4] load-everything
+$products = $products->paginate(20);
+
+== [codeigniter 3] debug-mode-on
+define('ENVIRONMENT', 'production'); // in index.php
+
+== [codeigniter 4] debug-mode-on
+putenv('CI_ENVIRONMENT=production'); // or in the file .env
+
+== [yii] debug-mode-on
+defined('YII_DEBUG') || define('YII_DEBUG', false);
+
+== [symfony] email-not-unique
+#[ORM\Column(length: 180, unique: true)]
+private ?string $email = null;
+
+== [symfony] money-rounding
+#[ORM\Column(type: 'decimal', precision: 10, scale: 2)]
+private ?string $price = null;
+
+== ssrf
+if (parse_url($url, PHP_URL_HOST) !== 'api.your-partner.com') {
+    http_response_code(400);
+    exit;
+}
+
+== [laravel] ssrf
+abort_unless(parse_url($url, PHP_URL_HOST) === 'api.your-partner.com', 400);
+
+== open-redirect
+$next = $_GET['next'] ?? '/';
+header('Location: ' . (preg_match('#^/(?![/\\\\])#', $next) ? $next : '/'));
+exit;
+
+== [laravel] open-redirect
+return redirect()->intended('/');
+
+== [wordpress] open-redirect
+wp_safe_redirect($next);
+exit;
+
+== [symfony] open-redirect
+return $this->redirect(preg_match('#^/(?![/\\\\])#', $next) ? $next : '/');
+
+== unsafe-deserialization
+$data = json_decode($text, true);
+
+== csrf-off
+if (!hash_equals($_SESSION['csrf'], $_POST['csrf'] ?? '')) {
+    http_response_code(403);
+    exit;
+}
+
+== [laravel] csrf-off
+<form method="post" action="/orders">@csrf … </form>
+
+== [symfony] csrf-off
+if (!$this->isCsrfTokenValid('delete', $request->request->get('_token'))) {
+    throw $this->createAccessDeniedException();
+}
+
+== [wordpress] csrf-off
+check_admin_referer('save_order');
+
+== [yii] csrf-off
+'enableCsrfValidation' => true,
+
+== [codeigniter 3] csrf-off
+$config['csrf_protection'] = true; // in application/config/config.php
+
+== [codeigniter 4] csrf-off
+public array $globals = ['before' => ['csrf'], 'after' => []]; // in app/Config/Filters.php
+
+== change-by-link
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    exit;
+}
+
+== [laravel] change-by-link
+Route::delete('/orders/{order}', [OrderController::class, 'destroy']);
+
+== [symfony] change-by-link
+#[Route('/orders/{id}/delete', methods: ['POST'])]
+
+== [slim] change-by-link
+$app->delete('/orders/{id}', DeleteOrder::class);
+
+== [codeigniter 3] change-by-link
+if ($this->input->method() !== 'post') {
+    show_error('Not allowed', 405);
+}
+
+== [codeigniter 4] change-by-link
+$routes->post('orders/(:num)/delete', 'Orders::delete/$1');
+
+== tls-check-off
+curl_setopt($ch, CURLOPT_CAINFO, __DIR__ . '/company-ca.pem');
+
+== code-from-input, code-from-text
+$action = ['open' => 'openOrder', 'close' => 'closeOrder'][$name] ?? null;
+
+== weak-hash
+$hash = hash('sha256', $data);
+
+== hardcoded-login
+$isRight = $user && password_verify($password, $user['password_hash']);
+
+== [laravel] hardcoded-login
+Auth::attempt(['email' => $email, 'password' => $password]);
+
+== db-no-password
+$db = new mysqli('localhost', getenv('DB_USER'), getenv('DB_PASSWORD'), 'shop');
+
+== personal-data-in-logs
+error_log('Login of user ' . $user['id']);
+
+== [laravel] personal-data-in-logs
+Log::info('Login of user ' . $user->id);
+
+== swallowed-error
+} catch (PDOException $e) {
+    error_log($e->getMessage());
+    echo 'Saving did not work. Please try again.';
+}
+
+== no-tests, few-tests
+public function testTotal(): void
+{
+    $this->assertSame(5, total([2, 3]));
+}
+
+== no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: composer install
+      - run: vendor/bin/phpunit
+
+== [symfony] personal-data-in-logs
+$this->logger->info('Login of user ' . $user->getId());

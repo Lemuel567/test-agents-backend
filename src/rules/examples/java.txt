@@ -1,0 +1,541 @@
+How each flaw is fixed in Java. "==" is followed by the rules that show the example below it.
+[servlet] is for servlets and JSP, [jax-rs] for REST services without Spring, [android java] for phone apps.
+What has no mark is written for Spring or for any Java program.
+
+== sql-injection, sql-string-building
+PreparedStatement stmt = connection.prepareStatement("SELECT * FROM users WHERE id = ?");
+stmt.setLong(1, id);
+
+== [android java] sql-injection, sql-string-building
+Cursor cursor = db.rawQuery("SELECT * FROM notes WHERE id = ?", new String[] { id });
+
+== command-injection, command-string-building
+new ProcessBuilder("convert", path, "small.png").start();
+
+== nosql-injection
+User user = users.find(Filters.eq("email", email)).first();
+
+== ldap-injection
+ctx.search(base, "(uid={0})", new Object[] { name }, controls);
+
+== xpath-injection
+xpath.setXPathVariableResolver(variable -> name);
+xpath.evaluate("//user[name=$name]", doc);
+
+== path-traversal
+Path file = uploads.resolve(Paths.get(name).getFileName());
+
+== xss-from-input, html-from-variable
+out.println(Encode.forHtml(name)); // OWASP Java Encoder
+
+== template-injection
+model.addAttribute("name", name);
+return "hello";
+
+== plain-text-password
+user.setPassword(passwordEncoder.encode(password)); // when it is saved
+boolean isRight = passwordEncoder.matches(password, user.getPassword()); // at login
+
+== [android java] plain-text-password, predictable-token, login-lasts-years
+-
+
+== fast-password-hash, same-salt
+PasswordEncoder encoder = new BCryptPasswordEncoder();
+String hash = encoder.encode(password);
+
+== low-hash-rounds
+PasswordEncoder encoder = new BCryptPasswordEncoder(12);
+
+== weak-encryption, unsealed-encryption
+Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv));
+
+== predictable-token
+byte[] token = new byte[32];
+new SecureRandom().nextBytes(token);
+
+== short-code
+int code = 100000 + new SecureRandom().nextInt(900000);
+
+== short-key
+KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+generator.initialize(3072);
+
+== hardcoded-secret
+@Value("${jwt.secret}")
+private String secret;
+
+== [servlet] hardcoded-secret
+String secret = System.getenv("JWT_SECRET");
+
+== [android java] hardcoded-secret, default-secret
+-
+
+== default-secret
+String secret = Objects.requireNonNull(System.getenv("JWT_SECRET"), "JWT_SECRET is not set");
+
+== jwt-not-verified
+Claims claims = Jwts.parser().verifyWith(key).build().parseSignedClaims(token).getPayload();
+
+== jwt-no-expiry
+Date end = Date.from(Instant.now().plus(1, ChronoUnit.HOURS));
+String token = Jwts.builder().subject(id).expiration(end).signWith(key).compact();
+
+== login-lasts-years
+Date end = Date.from(Instant.now().plus(1, ChronoUnit.DAYS));
+String token = Jwts.builder().subject(id).expiration(end).signWith(key).compact();
+
+== cors-any-site, cors-any-site-login
+@CrossOrigin(origins = "https://your-app.com")
+
+== [servlet] cors-any-site, cors-any-site-login
+response.setHeader("Access-Control-Allow-Origin", "https://your-app.com");
+
+== weak-login-cookie
+cookie.setHttpOnly(true);
+cookie.setSecure(true);
+cookie.setAttribute("SameSite", "Lax");
+
+== login-cookie-not-signed
+request.getSession().setAttribute("userId", user.getId());
+
+== mass-assignment
+user.setName(form.name());
+user.setBio(form.bio());
+
+== error-details-leak
+log.error("The order failed", e);
+return ResponseEntity.status(500).body("Something went wrong");
+
+== [servlet] error-details-leak
+log("The order failed", e);
+response.sendError(500, "Something went wrong");
+
+== login-no-rate-limit
+if (!limits.of(email).tryConsume(1)) return ResponseEntity.status(429).build(); // Bucket4j
+
+== [servlet] login-no-rate-limit
+if (!limits.of(email).tryConsume(1)) { // Bucket4j
+    response.sendError(429, "Please wait 15 minutes");
+    return;
+}
+
+== login-reveals-users
+return ResponseEntity.status(401).body("Wrong email or password");
+
+== [servlet] login-reveals-users
+response.sendError(401, "Wrong email or password");
+
+== graphql-no-limit
+@Bean
+Instrumentation depthLimit() {
+    return new MaxQueryDepthInstrumentation(6);
+}
+
+== reset-link-host
+String link = siteUrl + "/reset/" + token; // siteUrl comes from your settings
+
+== reset-token-no-end
+user.setResetToken(token);
+user.setResetExpires(Instant.now().plus(1, ChronoUnit.HOURS));
+
+== shared-between-visitors
+User user = users.findByName(principal.getName()); // inside the method
+
+== session-not-renewed
+request.changeSessionId();
+request.getSession().setAttribute("userId", user.getId());
+
+== no-password-rule
+@Size(min = 12)
+private String password;
+
+== [servlet] no-password-rule
+if (password.length() < 12) {
+    response.sendError(400, "Use at least 12 characters");
+    return;
+}
+
+== price-from-browser
+BigDecimal total = product.getPrice().multiply(BigDecimal.valueOf(quantity));
+
+== webhook-not-verified
+Event event = Webhook.constructEvent(body, signature, secret);
+
+== negative-amount
+@Positive
+private BigDecimal amount;
+
+== [servlet] negative-amount
+if (amount.signum() <= 0) {
+    response.sendError(400, "The amount must be above zero");
+    return;
+}
+
+== race-on-balance
+@Modifying
+@Query("update Account a set a.balance = a.balance - :amount where a.id = :id and a.balance >= :amount")
+int take(Long id, BigDecimal amount); // 1 means that it was paid
+
+== [servlet] race-on-balance
+PreparedStatement stmt = connection.prepareStatement(
+    "UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?");
+
+== no-login-check
+@PreAuthorize("isAuthenticated()")
+@DeleteMapping("/posts/{id}")
+public void deletePost(@PathVariable Long id) { … }
+
+== [servlet] no-login-check
+if (request.getSession().getAttribute("userId") == null) {
+    response.sendError(401);
+    return;
+}
+
+== admin-no-role-check
+@PreAuthorize("hasRole('ADMIN')")
+
+== [servlet] admin-no-role-check
+if (!request.isUserInRole("admin")) {
+    response.sendError(403);
+    return;
+}
+
+== no-owner-check
+Order order = orders.findByIdAndUserId(id, user.getId()).orElseThrow();
+
+== [servlet] no-owner-check
+PreparedStatement stmt = connection.prepareStatement("SELECT * FROM orders WHERE id = ? AND user_id = ?");
+stmt.setLong(1, id);
+stmt.setLong(2, userId);
+
+== upload-unrestricted
+String ending = StringUtils.getFilenameExtension(file.getOriginalFilename());
+if (!Arrays.asList("jpg", "png").contains(ending)) return ResponseEntity.badRequest().build();
+file.transferTo(uploads.resolve(UUID.randomUUID() + "." + ending));
+
+== [servlet] upload-unrestricted
+String name = part.getSubmittedFileName();
+if (!name.endsWith(".jpg") && !name.endsWith(".png")) {
+    response.sendError(400, "Please send a picture");
+    return;
+}
+part.write(uploads + "/" + UUID.randomUUID());
+
+== code-in-answer
+mailer.send(user.getEmail(), code);
+return ResponseEntity.ok("If this account exists, we sent a code");
+
+== [servlet] code-in-answer
+mailer.send(user.getEmail(), code);
+response.getWriter().println("If this account exists, we sent a code");
+
+== check-fails-open
+} catch (JwtException e) {
+    return ResponseEntity.status(401).build();
+}
+
+== [servlet] check-fails-open
+} catch (JwtException e) {
+    response.sendError(401);
+    return;
+}
+
+== role-from-browser
+user.setRole(Role.USER);
+
+== paid-from-browser
+PaymentIntent payment = PaymentIntent.retrieve(order.getPaymentId());
+if ("succeeded".equals(payment.getStatus()) && payment.getAmount().equals(order.getTotal())) {
+    order.setPaid(true);
+}
+
+== empty-code-accepted
+if (user.getCode() == null || !user.getCode().equals(sent)) return ResponseEntity.badRequest().build();
+
+== [servlet] empty-code-accepted
+if (user.getCode() == null || !user.getCode().equals(sent)) {
+    response.sendError(400);
+    return;
+}
+
+== identity-from-browser
+order.setUserName(principal.getName()); // not from the request
+
+== password-change-no-check
+if (!passwordEncoder.matches(currentPassword, user.getPassword())) return ResponseEntity.status(403).build();
+
+== [servlet] password-change-no-check
+if (!BCrypt.checkpw(currentPassword, user.getPassword())) { // jBCrypt
+    response.sendError(403);
+    return;
+}
+
+== code-no-limit
+if (user.getCodeTries() >= 5) return ResponseEntity.status(429).build();
+
+== [servlet] code-no-limit
+if (user.getCodeTries() >= 5) {
+    response.sendError(429);
+    return;
+}
+
+== secret-compared-plainly
+boolean isRight = MessageDigest.isEqual(expected.getBytes(UTF_8), received.getBytes(UTF_8));
+
+== used-twice-at-once
+@Modifying
+@Query("update Coupon c set c.used = true where c.code = :code and c.used = false")
+int use(String code); // 0 means that it was used already
+
+== token-in-redirect
+ResponseCookie cookie = ResponseCookie.from("token", token).httpOnly(true).secure(true).sameSite("Lax").build();
+response.addHeader("Set-Cookie", cookie.toString());
+return "redirect:/welcome";
+
+== [servlet] token-in-redirect
+response.addHeader("Set-Cookie", "token=" + token + "; HttpOnly; Secure; SameSite=Lax");
+response.sendRedirect("/welcome");
+
+== personal-answer-cached
+response.setHeader("Cache-Control", "private, no-store");
+
+== mail-html-from-input
+String html = "<p>" + HtmlUtils.htmlEscape(message) + "</p>";
+
+== csv-formula
+String safe = text.matches("(?s)[=+\\-@\\t\\r].*") ? "'" + text : text;
+
+== page-size-open
+int size = Math.min(limit, 100);
+
+== missing-record
+Order order = orders.findById(id)
+    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+
+== [servlet] missing-record
+if (order == null) {
+    response.sendError(404, "Order not found");
+    return;
+}
+
+== left-open
+try (PreparedStatement stmt = connection.prepareStatement(sql)) {
+    …
+}
+
+== money-rounding
+private BigDecimal price;
+
+== request-no-timeout
+HttpRequest request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).build();
+
+== whole-user-sent
+return new PublicUser(user.getName(), user.getAvatar());
+
+== query-in-loop
+List<User> users = userRepository.findAllById(ids);
+
+== [servlet] query-in-loop
+"SELECT o.*, u.name FROM orders o JOIN users u ON u.id = o.user_id"
+
+== load-everything
+Page<Product> page = products.findAll(PageRequest.of(number, 20));
+
+== [servlet, android java] load-everything
+"SELECT * FROM products ORDER BY id LIMIT 20 OFFSET ?"
+
+== email-not-unique
+@Column(unique = true, nullable = false)
+private String email;
+
+== column-no-index
+@Table(indexes = @Index(columnList = "user_id"))
+
+== hardcoded-localhost
+@Value("${api.url}")
+private String apiUrl;
+
+== [servlet] hardcoded-localhost
+String apiUrl = System.getenv("API_URL");
+
+== [android java] hardcoded-localhost
+buildConfigField("String", "API_URL", "\"https://api.your-app.com\"") // in build.gradle
+
+== test-no-check
+assertEquals(42, total);
+
+== old-tls
+SSLContext context = SSLContext.getInstance("TLSv1.3");
+
+== [servlet] plain-text-password
+user.setPassword(BCrypt.hashpw(password, BCrypt.gensalt())); // jBCrypt, when it is saved
+boolean isRight = BCrypt.checkpw(password, user.getPassword()); // at login
+
+== [servlet] fast-password-hash, same-salt
+String hash = BCrypt.hashpw(password, BCrypt.gensalt()); // jBCrypt
+
+== [servlet] low-hash-rounds
+String hash = BCrypt.hashpw(password, BCrypt.gensalt(12)); // jBCrypt
+
+== [servlet] mail-html-from-input
+String html = "<p>" + Encode.forHtml(message) + "</p>"; // OWASP Java Encoder
+
+== [servlet] identity-from-browser
+long userId = (long) request.getSession().getAttribute("userId"); // not from the request
+
+== [servlet] shared-between-visitors
+User user = users.find((long) request.getSession().getAttribute("userId")); // inside doGet
+
+== [servlet] template-injection
+page.process(Collections.singletonMap("name", name), response.getWriter()); // FreeMarker
+
+== [servlet] used-twice-at-once
+PreparedStatement stmt = connection.prepareStatement("UPDATE coupons SET used = true WHERE code = ? AND used = false");
+stmt.setString(1, code);
+boolean isFirst = stmt.executeUpdate() == 1;
+
+== [jax-rs] no-login-check
+@RolesAllowed("user")
+@DELETE
+@Path("/{id}")
+
+== [jax-rs] admin-no-role-check
+@RolesAllowed("admin")
+
+== [jax-rs] error-details-leak
+log.error("The order failed", e);
+return Response.status(500).entity("Something went wrong").build();
+
+== [jax-rs] login-reveals-users
+return Response.status(401).entity("Wrong email or password").build();
+
+== [jax-rs] login-no-rate-limit
+if (!limits.of(email).tryConsume(1)) return Response.status(429).build(); // Bucket4j
+
+== [jax-rs] missing-record
+if (order == null) throw new NotFoundException();
+
+== [jax-rs] check-fails-open
+} catch (JwtException e) {
+    return Response.status(401).build();
+}
+
+== [jax-rs] empty-code-accepted
+if (user.getCode() == null || !user.getCode().equals(sent)) return Response.status(400).build();
+
+== [jax-rs] code-no-limit
+if (user.getCodeTries() >= 5) return Response.status(429).build();
+
+== [jax-rs] password-change-no-check
+if (!BCrypt.checkpw(currentPassword, user.getPassword())) return Response.status(403).build(); // jBCrypt
+
+== [jax-rs] code-in-answer
+mailer.send(user.getEmail(), code);
+return Response.ok("If this account exists, we sent a code").build();
+
+== [jax-rs] cors-any-site, cors-any-site-login
+answer.getHeaders().add("Access-Control-Allow-Origin", "https://your-app.com");
+
+== ai-input-in-instructions
+String answer = chatClient.prompt().system(RULES).user(question).call().content(); // Spring AI
+
+== [servlet] ai-input-in-instructions
+ChatResponse answer = model.chat(SystemMessage.from(RULES), UserMessage.from(question)); // LangChain4j
+
+== ssrf
+if (!"api.your-partner.com".equals(URI.create(url).getHost())) return ResponseEntity.badRequest().build();
+
+== [servlet] ssrf
+if (!"api.your-partner.com".equals(URI.create(url).getHost())) {
+    response.sendError(400, "This address is not allowed");
+    return;
+}
+
+== open-redirect
+return "redirect:" + (next.matches("/(?![/\\\\]).*") ? next : "/");
+
+== [servlet] open-redirect
+response.sendRedirect(next.matches("/(?![/\\\\]).*") ? next : "/");
+
+== unsafe-deserialization
+Order order = new ObjectMapper().readValue(text, Order.class); // Jackson
+
+== csrf-off
+http.csrf(Customizer.withDefaults());
+
+== [servlet] csrf-off
+if (!token.equals(request.getSession().getAttribute("csrf"))) {
+    response.sendError(403);
+    return;
+}
+
+== change-by-link
+@PostMapping("/orders/{id}/delete")
+
+== [servlet] change-by-link
+protected void doPost(HttpServletRequest request, HttpServletResponse response) throws IOException { … }
+
+== [jax-rs] change-by-link
+@DELETE
+@Path("/{id}")
+
+== tls-check-off
+System.setProperty("javax.net.ssl.trustStore", "company.p12"); // only for a service with a certificate of its own
+
+== code-from-input, code-from-text
+Map<String, Runnable> actions = Map.of("open", this::open, "close", this::close);
+Runnable action = actions.get(name);
+
+== weak-hash
+MessageDigest digest = MessageDigest.getInstance("SHA-256");
+
+== hardcoded-login
+boolean isRight = user != null && passwordEncoder.matches(password, user.getPassword());
+
+== [servlet] hardcoded-login
+boolean isRight = user != null && BCrypt.checkpw(password, user.getPassword()); // jBCrypt
+
+== [android java] hardcoded-login, change-by-link, csrf-off, open-redirect, ssrf
+-
+
+== personal-data-in-logs
+log.info("Login of user {}", user.getId());
+
+== swallowed-error
+} catch (IOException e) {
+    log.error("The file could not be saved", e);
+    throw new UncheckedIOException(e);
+}
+
+== no-tests, few-tests
+@Test
+void addsUpTheCart() {
+    assertEquals(5, cart.total(List.of(2, 3)));
+}
+
+== no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: mvn test
+
+== [gradle] no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./gradlew test
+
+== [android java] personal-data-in-logs
+Log.i("Login", "user " + user.getId());
+
+== [android java] phone-open-part
+SharedPreferences settings = getSharedPreferences("settings", Context.MODE_PRIVATE);

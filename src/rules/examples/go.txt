@@ -1,0 +1,349 @@
+How each flaw is fixed in Go. "==" is followed by the rules that show the example below it.
+
+== sql-injection, sql-string-building
+row := db.QueryRow("SELECT name FROM users WHERE id = ?", id) // PostgreSQL: $1
+
+== command-injection, command-string-building
+err := exec.Command("convert", path, "small.png").Run()
+
+== nosql-injection
+err := users.FindOne(ctx, bson.M{"email": email}).Decode(&user) // email is a string
+
+== ldap-injection
+filter := fmt.Sprintf("(uid=%s)", ldap.EscapeFilter(name))
+
+== path-traversal
+path := filepath.Join(uploads, filepath.Base(name))
+
+== xss-from-input, html-from-variable
+fmt.Fprintf(w, "<p>Hello %s</p>", html.EscapeString(name))
+
+== template-injection
+err := page.Execute(w, map[string]string{"Name": name}) // page was read from a file
+
+== plain-text-password
+hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost) // when it is saved
+isRight := bcrypt.CompareHashAndPassword(user.PasswordHash, []byte(password)) == nil // at login
+
+== fast-password-hash, same-salt
+hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+
+== low-hash-rounds
+hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+
+== weak-encryption
+gcm, err := cipher.NewGCM(block)
+box := gcm.Seal(nonce, nonce, data, nil)
+
+== unsealed-encryption
+gcm, err := cipher.NewGCM(block)
+data, err := gcm.Open(nil, nonce, box, nil)
+
+== old-rsa-padding
+box, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, publicKey, data, nil)
+
+== predictable-token
+token := make([]byte, 32)
+rand.Read(token) // from crypto/rand
+
+== short-code
+n, err := rand.Int(rand.Reader, big.NewInt(900000)) // from crypto/rand
+code := n.Int64() + 100000
+
+== short-key
+key, err := rsa.GenerateKey(rand.Reader, 3072)
+
+== hardcoded-secret
+secret := os.Getenv("JWT_SECRET")
+
+== default-secret
+secret := os.Getenv("JWT_SECRET")
+if secret == "" {
+	log.Fatal("JWT_SECRET is not set")
+}
+
+== jwt-not-verified
+token, err := jwt.Parse(text, func(t *jwt.Token) (any, error) { return secret, nil },
+	jwt.WithValidMethods([]string{"HS256"}))
+
+== jwt-no-expiry
+claims := jwt.MapClaims{"id": user.ID, "exp": time.Now().Add(time.Hour).Unix()}
+
+== login-lasts-years
+claims := jwt.MapClaims{"id": user.ID, "exp": time.Now().Add(24 * time.Hour).Unix()}
+
+== cors-any-site, cors-any-site-login
+w.Header().Set("Access-Control-Allow-Origin", "https://your-app.com")
+
+== weak-login-cookie
+http.SetCookie(w, &http.Cookie{Name: "login", Value: id, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+
+== login-cookie-not-signed
+session.Values["userId"] = user.ID
+err := session.Save(r, w)
+
+== mass-assignment
+var input struct {
+	Name string
+	Bio  string
+}
+
+== error-details-leak
+log.Println(err)
+http.Error(w, "Something went wrong", http.StatusInternalServerError)
+
+== login-no-rate-limit
+if !limits.Of(email).Allow() {
+	http.Error(w, "Please wait 15 minutes", http.StatusTooManyRequests)
+	return
+}
+
+== login-reveals-users
+http.Error(w, "Wrong email or password", http.StatusUnauthorized)
+
+== graphql-no-limit
+srv.Use(extension.FixedComplexityLimit(200))
+
+== reset-link-host
+link := os.Getenv("SITE_URL") + "/reset/" + token
+
+== reset-token-no-end
+user.ResetToken = token
+user.ResetExpires = time.Now().Add(time.Hour)
+
+== shared-between-visitors
+user, err := findUser(r.Context(), id) // inside the handler
+
+== session-not-renewed
+err := sessions.RenewToken(r.Context())
+sessions.Put(r.Context(), "userId", user.ID)
+
+== no-password-rule
+if len(password) < 12 {
+	http.Error(w, "Use at least 12 characters", http.StatusBadRequest)
+	return
+}
+
+== price-from-browser
+for _, item := range items {
+	total += prices[item.ID] * item.Quantity
+}
+
+== webhook-not-verified
+event, err := webhook.ConstructEvent(body, r.Header.Get("Stripe-Signature"), secret)
+
+== negative-amount
+if amount <= 0 {
+	http.Error(w, "The amount must be above zero", http.StatusBadRequest)
+	return
+}
+
+== race-on-balance
+result, err := db.Exec("UPDATE accounts SET balance = balance - ? WHERE id = ? AND balance >= ?", amount, id, amount)
+
+== no-login-check
+mux.Handle("DELETE /posts/{id}", requireLogin(http.HandlerFunc(deletePost)))
+
+== admin-no-role-check
+mux.Handle("/admin/", requireRole("admin", adminPages))
+
+== no-owner-check
+row := db.QueryRow("SELECT total FROM orders WHERE id = ? AND user_id = ?", id, userID)
+
+== upload-unrestricted
+ending := strings.ToLower(filepath.Ext(header.Filename))
+if ending != ".jpg" && ending != ".png" {
+	http.Error(w, "Please send a picture", http.StatusBadRequest)
+	return
+}
+path := filepath.Join(uploads, uuid.NewString()+ending)
+
+== whole-folder-served
+http.Handle("/", http.FileServer(http.Dir("./public")))
+
+== code-in-answer
+sendMail(user.Email, code)
+fmt.Fprintln(w, "If this account exists, we sent a code")
+
+== check-fails-open
+if err != nil {
+	http.Error(w, "Please log in", http.StatusUnauthorized)
+	return
+}
+
+== role-from-browser
+user := User{Email: input.Email, PasswordHash: hash, Role: "user"}
+
+== paid-from-browser
+payment, err := paymentintent.Get(order.PaymentID, nil)
+if err == nil && payment.Status == "succeeded" && payment.Amount == order.Total {
+	order.IsPaid = true
+}
+
+== empty-code-accepted
+if user.Code == "" || user.Code != sent {
+	http.Error(w, "Wrong code", http.StatusBadRequest)
+	return
+}
+
+== identity-from-browser
+userID := r.Context().Value(userKey).(int64) // not from the request
+
+== password-change-no-check
+if bcrypt.CompareHashAndPassword(user.PasswordHash, []byte(currentPassword)) != nil {
+	http.Error(w, "Wrong password", http.StatusForbidden)
+	return
+}
+
+== code-no-limit
+if user.CodeTries >= 5 {
+	http.Error(w, "Please ask for a new code", http.StatusTooManyRequests)
+	return
+}
+
+== secret-compared-plainly
+isRight := hmac.Equal(expected, received)
+
+== used-twice-at-once
+result, err := db.Exec("UPDATE coupons SET used = true WHERE code = ? AND used = false", code)
+if n, _ := result.RowsAffected(); n == 0 {
+	http.Error(w, "This code was used already", http.StatusBadRequest)
+	return
+}
+
+== token-in-redirect
+http.SetCookie(w, &http.Cookie{Name: "token", Value: token, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+http.Redirect(w, r, "/welcome", http.StatusFound)
+
+== personal-answer-cached
+w.Header().Set("Cache-Control", "private, no-store")
+
+== mail-html-from-input
+body := "<p>" + html.EscapeString(message) + "</p>"
+
+== csv-formula
+if text != "" && strings.ContainsRune("=+-@\t\r", rune(text[0])) {
+	text = "'" + text
+}
+
+== page-size-open
+size = min(size, 100)
+
+== missing-record
+if errors.Is(err, sql.ErrNoRows) {
+	http.NotFound(w, r)
+	return
+}
+
+== left-open
+rows, err := db.Query(query)
+if err != nil {
+	return err
+}
+defer rows.Close()
+
+== money-rounding
+Price int64 // in cents
+
+== request-no-timeout
+client := &http.Client{Timeout: 10 * time.Second}
+
+== whole-user-sent
+json.NewEncoder(w).Encode(PublicUser{Name: user.Name, Avatar: user.Avatar})
+
+== query-in-loop
+rows, err := db.Query("SELECT o.id, u.name FROM orders o JOIN users u ON u.id = o.user_id")
+
+== load-everything
+rows, err := db.Query("SELECT id, name FROM products ORDER BY id LIMIT 20 OFFSET ?", page*20)
+
+== hardcoded-localhost
+apiURL := os.Getenv("API_URL")
+
+== test-no-check
+if total != 42 {
+	t.Errorf("total = %d, want 42", total)
+}
+
+== old-tls
+config := &tls.Config{MinVersion: tls.VersionTLS12}
+
+== [gorm] email-not-unique
+Email string `gorm:"uniqueIndex"`
+
+== [gorm] column-no-index
+UserID uint `gorm:"index"`
+
+== inside-page-open
+http.ListenAndServe("localhost:6060", nil) // only this computer can open the pages of pprof
+
+== database-emptied
+err := db.AutoMigrate(&User{}, &Order{}) // without DropTable
+
+== ai-input-in-instructions
+Messages: []openai.ChatCompletionMessage{
+	{Role: "system", Content: rules},
+	{Role: "user", Content: question},
+}
+
+== ssrf
+u, err := url.Parse(address)
+if err != nil || u.Hostname() != "api.your-partner.com" {
+	http.Error(w, "This address is not allowed", http.StatusBadRequest)
+	return
+}
+
+== open-redirect
+if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+	next = "/"
+}
+http.Redirect(w, r, next, http.StatusFound)
+
+== unsafe-deserialization
+err := json.Unmarshal(data, &order)
+
+== csrf-off
+http.ListenAndServe(":8080", csrf.Protect(key)(mux)) // gorilla/csrf
+
+== change-by-link
+mux.HandleFunc("DELETE /orders/{id}", deleteOrder)
+
+== tls-check-off
+config := &tls.Config{RootCAs: pool} // without InsecureSkipVerify
+
+== weak-hash
+hash := sha256.Sum256(data)
+
+== hardcoded-login
+isRight := bcrypt.CompareHashAndPassword(user.PasswordHash, []byte(password)) == nil
+
+== personal-data-in-logs
+log.Printf("login of user %d", user.ID)
+
+== swallowed-error
+if err != nil {
+	return fmt.Errorf("saving the order: %w", err)
+}
+
+== directory-listing
+if strings.HasSuffix(r.URL.Path, "/") {
+	http.NotFound(w, r)
+	return
+}
+
+== no-tests, few-tests
+func TestTotal(t *testing.T) {
+	if got := Total(2, 3); got != 5 {
+		t.Errorf("Total(2, 3) = %d, want 5", got)
+	}
+}
+
+== no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: go test ./...

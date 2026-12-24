@@ -1,6 +1,7 @@
 // Looks for passwords and keys in every text file, including settings files and finished bundles.
 import { KEY_PATTERNS } from '../../engine/mask.js';
 import { HARMLESS_NAME, isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { replaceComments } from '../text/reading.js';
 
 const DB_URL = /\b(postgres(?:ql)?|mysql2?|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|cockroachdb):\/\/([^\s:/@'"`<>{}$]+):([^\s@'"`]+)@([^\s/'"`?]+)/gi;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.(eyJ[A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]{16,}/g;
@@ -125,7 +126,7 @@ function readConfig(file, report) {
 }
 
 function readFirebaseRules(file, report) {
-  const text = file.text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+  const text = replaceComments(file.text, /\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
   for (const m of text.matchAll(/\ballow\s+([\w,\s]{1,200}?)(?::\s*if\s+true\s*)?;/g)) if (/read|write|create|update|delete/.test(m[1])) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `${m[1].trim().replace(/\s+/g, ' ')} is allowed for everyone` });
   for (const m of text.matchAll(/request\.time\s*<\s*timestamp\.date\((\d{4}),\s*(\d+),\s*(\d+)\)/g)) {
     if (new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) > new Date()) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `Test mode: open to everyone until ${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` });

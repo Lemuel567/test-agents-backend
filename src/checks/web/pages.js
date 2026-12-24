@@ -1,6 +1,6 @@
 // HTML pages, templates and stylesheets inside the app.
 import { handedOver } from '../hand-over.js';
-import { replaceParts } from '../text/reading.js';
+import { replaceComments, replaceParts } from '../text/reading.js';
 import { examinePage, parsePage, phonePages, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
@@ -173,7 +173,7 @@ function checkNext(project, report) {
 function findHiddenFocus(file, report) {
   const sheets = file.lang === 'css' ? [{ css: file.text, from: 0 }] : /^(html|vue|svelte|astro|template|php)$/.test(file.lang) ? [...file.text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => ({ css: m[1], from: m.index + m[0].indexOf('>') + 1 })) : [];
   for (const { css, from } of sheets) {
-    const clean = css.replace(/\/\*[\s\S]*?\*\/|(?<![:\w\"'(/])\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+    const clean = replaceComments(css, /(?<![:\w"'(/])\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
     if (!/outline(-style|-width)?\s*:\s*(none|0)\b/.test(clean) || /:focus-visible[^{]*\{[^}]*(outline(?!\s*:\s*(none|0))|box-shadow|border|ring)/.test(clean)) continue;
     const blocks = [...clean.matchAll(/(?<![^{}])([^{}]+)\{([^{}]*)\}/g)];
     for (const m of blocks) {

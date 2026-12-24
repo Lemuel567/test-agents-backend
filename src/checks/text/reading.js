@@ -78,6 +78,27 @@ export function closer(text, mark) {
   };
 }
 
+// Like text.replace(others, change), but for every /* … */ too. A regular expression for both would search the whole rest of the text
+// again for each comment that nobody closes.
+export function replaceComments(text, others, change) {
+  const starts = new RegExp(String.raw`\/\*|${others.source}`, others.flags);
+  const next = closer(text, /\*\//g);
+  const out = [];
+  let from = 0;
+  for (let m = starts.exec(text); m; m = starts.exec(text)) {
+    let { lastIndex: stop } = starts;
+    if (m[0] === '/*') {
+      stop = next(stop)?.stop;
+      starts.lastIndex = stop ?? m.index + 1;
+      if (!stop) continue;
+    }
+    out.push(text.slice(from, m.index), change(text.slice(m.index, stop)));
+    from = stop;
+  }
+  out.push(text.slice(from));
+  return out.join('');
+}
+
 // Replaces everything between two marks, both included. A mark that is never closed stays.
 export function replaceParts(text, open, close, change) {
   const next = closer(text, close);

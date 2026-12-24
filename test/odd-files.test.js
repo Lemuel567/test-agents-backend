@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { CODE_CHECKS } from '../src/checks/index.js';
-import { closer, replaceParts, textsIn, withoutComments } from '../src/checks/text/reading.js';
+import { closer, replaceComments, replaceParts, textsIn, withoutComments } from '../src/checks/text/reading.js';
 import { cutEndless } from '../src/engine/endless.js';
 import { SourceFile } from '../src/engine/project.js';
 import { buildReport } from '../src/engine/report.js';
-import { scanApp } from '../src/engine/scan.js';
+import { runChecks, scanApp } from '../src/engine/scan.js';
 import { makeProject, runCheck } from './helpers.js';
 
 const find = (id) => CODE_CHECKS.find((c) => c.check.id === id).check;
@@ -39,6 +39,18 @@ test('comments are blanked, and everything else keeps its place', () => {
     ['`a\n// text` // b', '`a\n// text`     '],
   ];
   for (const [text, expected] of cases) assert.equal(withoutComments(text, 'java'), expected);
+});
+
+test('comments are replaced together with other parts, and comments that nobody closes stay', () => {
+  const blank = (m) => m.replace(/[^\n]/g, ' ');
+  for (const [text, others, expected] of [
+    ['a /* b */ c // d\ne', /\/\/[^\n]*/g, 'a         c     \ne'],
+    ['a -- b /* c\nd /* e */ f', /--[^\n]*/g, 'a          \nd         f'],
+    ['a /* b\nc -- d', /--[^\n]*/g, 'a /* b\nc     '],
+    ['/* a */ /* b\nc', /--[^\n]*/g, '        /* b\nc'],
+    ['x = "src/**/*.js" # y', /"[^"\n]*"|#[^\n]*/g, 'x =                  '],
+    ['/*/ a */ b', /--[^\n]*/g, '         b'],
+  ]) assert.equal(replaceComments(text, others, blank), expected, text);
 });
 
 test('texts in quotes are found once each', () => {
@@ -108,6 +120,15 @@ test('a file with too many brackets is named in the notes, and the other files a
     assert.ok(/[dD]eep/.test(text ?? ''), `${id}: ${text}`);
     assert.equal(options.incomplete, true);
   }
+});
+
+test('files full of comments that nobody closes do not take long', async () => {
+  const names = ['a.js', 'a.css', 'a.sql', 'A.java', 'a.go', 'a.c', 'A.cs', 'main.tf', 'a.test.js', 'schema.sql'];
+  const project = makeProject(Object.fromEntries(names.map((name) => [name, '/*a\n'.repeat(50_000)])), { pkg: null });
+  const started = performance.now();
+  await runChecks(CODE_CHECKS, project, { project, online: false });
+  // With a search of the whole rest for each of them, this took half a minute.
+  assert.ok(performance.now() - started < 15_000, `${Math.round(performance.now() - started)} ms`);
 });
 
 test('strange text in any language neither crashes a check nor takes long', async () => {

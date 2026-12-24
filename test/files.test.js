@@ -62,6 +62,15 @@ test('copies of libraries give themselves away in their first comment', () => {
   assert.equal(notHandWritten('public/js/picker.js', library, true), 'copy of a library');
 });
 
+test('copies of libraries without a comment give themselves away by asking how the page loads its scripts', () => {
+  const library = ";(function (factory) {\n  if (typeof define === 'function' && define.amd) define(factory)\n  else window.Picker = factory()\n}(function () { return {} }))\n";
+  assert.equal(notHandWritten('assets/picker/js/picker.js', library), 'copy of a library');
+  assert.equal(notHandWritten('assets/js/main.js', library), null, 'people go on writing in this file');
+  assert.equal(notHandWritten('picker.js', library), null, 'may be the library that somebody made');
+  assert.equal(notHandWritten('src/js/picker.js', library, true), null, 'the source of a package');
+  assert.equal(notHandWritten('assets/js/shop.js', `${'let x = 1\n'.repeat(200)}${library}`), null, 'own code with a library at the end');
+});
+
 test('a script that lies next to its smaller twin is a copy, unless the twin is made here', () => {
   const files = { 'js/picker.js': 'var a = 1;\n', 'js/shop.js': 'var b = 1;\n' };
   const assets = [{ path: 'js/picker.min.js', size: 900, kind: 'minified' }];

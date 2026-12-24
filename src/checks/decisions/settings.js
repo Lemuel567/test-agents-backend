@@ -1,6 +1,6 @@
 // Settings that decide who gets in, wherever they stand: open Supabase tables, logins from other services, logins that last for years.
 import { SIGN_UP_NAME, spacedPath } from '../project/logins.js';
-import { brief, closing, withoutComments } from '../text/reading.js';
+import { brief, closing, replaceComments, withoutComments } from '../text/reading.js';
 
 const CODE = /^(?:javascript|typescript|python|php|java|kotlin|csharp|go|ruby)$/;
 const usable = (f) => !f.isTest && !f.isExample;
@@ -26,7 +26,7 @@ function checkSupabase(project, report) {
   const tables = new Map(); // Name → { file, line, columns, isLocked, policies: Map }
   let locksAll = false;
   for (const file of files) {
-    const text = file.text.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+    const text = replaceComments(file.text, /--[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
     if (/enable\s+row\s+level\s+security/i.test(text) && /\bexecute\s+format\b|\bexecute\s+'alter table/i.test(text)) locksAll = true;
     for (const m of text.matchAll(/\b(?:(create)\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?([\w."]+)\s*\(|(drop)\s+table\s+(?:if\s+exists\s+)?([\w."]+)|alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?([\w."]+)\s+(enable|disable|force)\s+row\s+level\s+security|create\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)([^;]*)|drop\s+policy\s+(?:if\s+exists\s+)?("[^"]+"|\w+)\s+on\s+([\w."]+))/gi)) {
       if (m[1]) {

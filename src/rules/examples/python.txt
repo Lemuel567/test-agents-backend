@@ -1,0 +1,622 @@
+How each flaw is fixed in Python. "==" is followed by the rules that show the example below it.
+[django] and [fastapi] are for apps made with these. What has no mark is written for Flask or for any Python program.
+
+== sql-injection, sql-string-building
+cursor.execute('SELECT * FROM users WHERE id = %s', (user_id,))  # in SQLite: ? instead of %s
+
+== [django] sql-injection, sql-string-building
+cursor.execute('SELECT * FROM auth_user WHERE id = %s', [user_id])
+
+== [fastapi] sql-injection, sql-string-building
+db.execute(text('SELECT * FROM users WHERE id = :id'), {'id': user_id})
+
+== command-injection, command-string-building
+subprocess.run(['convert', path, 'small.png'], check=True)
+
+== nosql-injection
+user = users.find_one({'email': str(data['email'])})
+
+== path-traversal
+return send_from_directory(UPLOADS, name)
+
+== [django, fastapi] path-traversal
+path = os.path.join(UPLOADS, os.path.basename(name))
+
+== xss-from-input, html-from-variable
+return render_template('hello.html', name=name)
+
+== [django] xss-from-input, html-from-variable
+return format_html('<p>Hello {}</p>', name)
+
+== [fastapi] xss-from-input, html-from-variable
+return HTMLResponse(f'<p>Hello {escape(name)}</p>')  # from html import escape
+
+== [django] template-injection
+return render(request, 'hello.html', {'name': name})
+
+== [fastapi] template-injection
+return templates.TemplateResponse(request, 'hello.html', {'name': name})
+
+== plain-text-password
+user.password_hash = generate_password_hash(password)  # when it is saved
+is_right = check_password_hash(user.password_hash, password)  # at login
+
+== [django] plain-text-password
+user.set_password(password)  # when it is saved
+user = authenticate(request, username=name, password=password)  # at login
+
+== [fastapi] plain-text-password
+user.password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt())  # when it is saved
+is_right = bcrypt.checkpw(password.encode(), user.password_hash)  # at login
+
+== fast-password-hash, same-salt
+password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt())
+
+== [django] fast-password-hash, same-salt
+user.set_password(password)
+
+== low-hash-rounds
+password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt(12))
+
+== weak-encryption
+nonce = os.urandom(12)
+box = AESGCM(key).encrypt(nonce, data, None)
+
+== unsealed-encryption
+data = AESGCM(key).decrypt(nonce, box, None)
+
+== old-rsa-padding
+oaep = padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
+box = public_key.encrypt(data, oaep)
+
+== predictable-token
+token = secrets.token_urlsafe(32)
+
+== short-code
+code = secrets.randbelow(900000) + 100000
+
+== short-key
+key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+
+== hardcoded-secret, default-secret
+SECRET_KEY = os.environ['SECRET_KEY']  # the app stops when it is missing
+
+== jwt-not-verified
+data = jwt.decode(token, SECRET_KEY, algorithms=['HS256'])
+
+== jwt-no-expiry
+end = datetime.now(timezone.utc) + timedelta(hours=1)
+token = jwt.encode({'id': user.id, 'exp': end}, SECRET_KEY, algorithm='HS256')
+
+== login-lasts-years
+end = datetime.now(timezone.utc) + timedelta(days=1)
+token = jwt.encode({'id': user.id, 'exp': end}, SECRET_KEY, algorithm='HS256')
+
+== cors-any-site, cors-any-site-login
+CORS(app, origins=['https://your-app.com'])
+
+== [django] cors-any-site, cors-any-site-login
+CORS_ALLOWED_ORIGINS = ['https://your-app.com']
+
+== [fastapi] cors-any-site, cors-any-site-login
+app.add_middleware(CORSMiddleware, allow_origins=['https://your-app.com'])
+
+== weak-login-cookie
+response.set_cookie('login', value, httponly=True, secure=True, samesite='Lax')
+app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE='Lax')
+
+== [django] weak-login-cookie
+response.set_cookie('login', value, httponly=True, secure=True, samesite='Lax')
+SESSION_COOKIE_SECURE = True  # in settings.py
+
+== [fastapi] weak-login-cookie
+response.set_cookie('login', value, httponly=True, secure=True, samesite='lax')
+
+== login-cookie-not-signed
+session['user_id'] = user.id
+
+== [django] login-cookie-not-signed
+login(request, user)
+
+== [fastapi] login-cookie-not-signed
+request.session['user_id'] = user.id  # with SessionMiddleware
+
+== mass-assignment
+user.name = data['name']
+user.bio = data['bio']
+
+== [django] mass-assignment
+fields = ['name', 'bio']  # in the form or serializer, not '__all__'
+
+== [fastapi] mass-assignment
+class UserUpdate(BaseModel):
+    name: str
+    bio: str
+
+== error-details-leak
+app.logger.exception(error)
+return {'error': 'Something went wrong'}, 500
+
+== [django] error-details-leak
+logger.exception(error)
+return JsonResponse({'error': 'Something went wrong'}, status=500)
+
+== [fastapi] error-details-leak
+logger.exception(error)
+raise HTTPException(status_code=500, detail='Something went wrong')
+
+== login-no-rate-limit
+@limiter.limit('10 per 15 minutes')  # Flask-Limiter
+
+== [django] login-no-rate-limit
+@ratelimit(key='ip', rate='10/15m', block=True)  # django-ratelimit
+
+== [fastapi] login-no-rate-limit
+@limiter.limit('10/15minutes')  # slowapi
+
+== login-reveals-users
+return {'error': 'Wrong email or password'}, 401
+
+== [django] login-reveals-users
+return JsonResponse({'error': 'Wrong email or password'}, status=401)
+
+== [fastapi] login-reveals-users
+raise HTTPException(status_code=401, detail='Wrong email or password')
+
+== graphql-no-limit
+schema = strawberry.Schema(query=Query, extensions=[QueryDepthLimiter(max_depth=6)])
+
+== reset-link-host
+link = f'{SITE_URL}/reset/{token}'  # SITE_URL comes from your settings
+
+== reset-token-no-end
+user.reset_token = token
+user.reset_expires = datetime.now(timezone.utc) + timedelta(hours=1)
+
+== oauth-no-state
+return oauth.github.authorize_redirect(redirect_uri)  # Authlib adds the state and checks it
+
+== shared-between-visitors
+user = db.session.get(User, session['user_id'])  # inside the function
+
+== [django] shared-between-visitors
+user = request.user  # inside the function
+
+== [fastapi] shared-between-visitors
+def show_page(user: User = Depends(get_current_user)): ...
+
+== session-not-renewed
+session.clear()
+session['user_id'] = user.id
+
+== [django] session-not-renewed
+request.session.cycle_key()
+
+== no-password-rule
+if len(password) < 12:
+    return {'error': 'Use at least 12 characters'}, 400
+
+== [django] no-password-rule
+validate_password(password)  # uses AUTH_PASSWORD_VALIDATORS
+
+== [fastapi] no-password-rule
+password: str = Field(min_length=12)
+
+== price-from-browser
+total = sum(prices[item['id']] * item['quantity'] for item in items)
+
+== webhook-not-verified
+event = stripe.Webhook.construct_event(request.data, request.headers['Stripe-Signature'], secret)
+
+== [django] webhook-not-verified
+event = stripe.Webhook.construct_event(request.body, request.headers['Stripe-Signature'], secret)
+
+== [fastapi] webhook-not-verified
+event = stripe.Webhook.construct_event(await request.body(), request.headers['Stripe-Signature'], secret)
+
+== negative-amount
+if not amount > 0:
+    return {'error': 'The amount must be above zero'}, 400
+
+== [django] negative-amount
+amount = forms.DecimalField(min_value=Decimal('0.01'))
+
+== [fastapi] negative-amount
+amount: Decimal = Field(gt=0)
+
+== race-on-balance
+query = Account.query.filter(Account.id == account_id, Account.balance >= amount)
+is_paid = query.update({'balance': Account.balance - amount}) == 1
+
+== [django] race-on-balance
+account = Account.objects.filter(pk=pk, balance__gte=amount)
+is_paid = account.update(balance=F('balance') - amount) == 1
+
+== [fastapi] race-on-balance
+query = db.query(Account).filter(Account.id == account_id, Account.balance >= amount)
+is_paid = query.update({'balance': Account.balance - amount}) == 1
+
+== no-login-check
+@app.delete('/posts/<int:post_id>')
+@login_required
+def delete_post(post_id): ...
+
+== [django] no-login-check
+@login_required
+def delete_post(request, pk): ...
+
+== [fastapi] no-login-check
+@app.delete('/posts/{post_id}')
+def delete_post(post_id: int, user: User = Depends(get_current_user)): ...
+
+== admin-no-role-check
+if not current_user.is_admin:
+    abort(403)
+
+== [django] admin-no-role-check
+@user_passes_test(lambda user: user.is_staff)
+
+== [fastapi] admin-no-role-check
+if not user.is_admin:
+    raise HTTPException(status_code=403)
+
+== no-owner-check
+order = Order.query.filter_by(id=order_id, user_id=current_user.id).first_or_404()
+
+== [django] no-owner-check
+order = get_object_or_404(Order, pk=pk, user=request.user)
+
+== [fastapi] no-owner-check
+order = db.query(Order).filter(Order.id == order_id, Order.user_id == user.id).first()
+
+== upload-unrestricted
+ending = os.path.splitext(file.filename)[1].lower()
+if ending not in {'.jpg', '.png'}:
+    abort(400)
+file.save(os.path.join(UPLOADS, f'{uuid4()}{ending}'))
+
+== [django] upload-unrestricted
+photo = models.ImageField(validators=[FileExtensionValidator(['jpg', 'png'])])
+
+== [fastapi] upload-unrestricted
+ending = os.path.splitext(file.filename)[1].lower()
+if ending not in {'.jpg', '.png'} or file.size > 5_000_000:
+    raise HTTPException(status_code=400)
+path = os.path.join(UPLOADS, f'{uuid4()}{ending}')
+
+== whole-folder-served
+app = Flask(__name__, static_folder='static')
+
+== [fastapi] whole-folder-served
+app.mount('/static', StaticFiles(directory='static'))
+
+== [django] debug-mode-on
+DEBUG = os.environ.get('DEBUG') == '1'
+
+== [fastapi] debug-mode-on
+app = FastAPI(debug=os.environ.get('DEBUG') == '1')
+
+== xxe
+from defusedxml import ElementTree
+tree = ElementTree.parse(file)
+
+== code-in-answer
+send_mail(user.email, code)
+return {'message': 'If this account exists, we sent a code'}
+
+== check-fails-open
+except jwt.InvalidTokenError:
+    abort(401)
+
+== [django] check-fails-open
+except jwt.InvalidTokenError:
+    return HttpResponse(status=401)
+
+== [fastapi] check-fails-open
+except jwt.InvalidTokenError:
+    raise HTTPException(status_code=401)
+
+== role-from-browser
+user = User(email=data['email'], password_hash=password_hash, role='user')
+
+== [django] role-from-browser
+user = User.objects.create_user(username=name, email=email, password=password)
+
+== paid-from-browser
+payment = stripe.PaymentIntent.retrieve(order.payment_id)
+if payment.status == 'succeeded' and payment.amount == order.total:
+    order.is_paid = True
+
+== empty-code-accepted
+if not user.code or user.code != sent:
+    abort(400)
+
+== [django] empty-code-accepted
+if not user.code or user.code != sent:
+    return HttpResponse(status=400)
+
+== [fastapi] empty-code-accepted
+if not user.code or user.code != sent:
+    raise HTTPException(status_code=400)
+
+== identity-from-browser
+order = Order(user_id=current_user.id, items=data['items'])
+
+== [django] identity-from-browser
+order = Order.objects.create(user=request.user, items=items)
+
+== [fastapi] identity-from-browser
+order = Order(user_id=user.id, items=data.items)  # user comes from Depends(get_current_user)
+
+== password-change-no-check
+if not check_password_hash(user.password_hash, data['current_password']):
+    abort(403)
+
+== [django] password-change-no-check
+if not request.user.check_password(current_password):
+    return HttpResponse(status=403)
+
+== [fastapi] password-change-no-check
+if not bcrypt.checkpw(data.current_password.encode(), user.password_hash):
+    raise HTTPException(status_code=403)
+
+== code-no-limit
+if user.code_tries >= 5:
+    abort(429)
+
+== [django] code-no-limit
+if user.code_tries >= 5:
+    return HttpResponse(status=429)
+
+== [fastapi] code-no-limit
+if user.code_tries >= 5:
+    raise HTTPException(status_code=429)
+
+== secret-compared-plainly
+is_right = hmac.compare_digest(expected, received)
+
+== used-twice-at-once
+is_new = Coupon.query.filter_by(code=code, used=False).update({'used': True})
+if not is_new:
+    abort(400)
+
+== [django] used-twice-at-once
+is_new = Coupon.objects.filter(code=code, used=False).update(used=True)
+if not is_new:
+    return HttpResponse(status=400)
+
+== [fastapi] used-twice-at-once
+is_new = db.query(Coupon).filter_by(code=code, used=False).update({'used': True})
+if not is_new:
+    raise HTTPException(status_code=400)
+
+== outside-login-unsigned
+'security': {'wantMessagesSigned': True, 'wantAssertionsSigned': True},
+
+== token-in-redirect
+response = redirect('/welcome')
+response.set_cookie('token', token, httponly=True, secure=True, samesite='Lax')
+return response
+
+== [fastapi] token-in-redirect
+response = RedirectResponse('/welcome')
+response.set_cookie('token', token, httponly=True, secure=True, samesite='lax')
+return response
+
+== personal-answer-cached
+response.headers['Cache-Control'] = 'private, no-store'
+
+== mail-html-from-input
+body = f'<p>{escape(message)}</p>'  # from html import escape
+
+== csv-formula
+safe = "'" + text if text.startswith(('=', '+', '-', '@', '\t', '\r')) else text
+
+== page-size-open
+size = min(int(request.args.get('limit', 20)), 100)
+
+== [django] page-size-open
+size = min(int(request.GET.get('limit', 20)), 100)
+
+== [fastapi] page-size-open
+limit: int = Query(20, ge=1, le=100)
+
+== ai-input-in-instructions
+messages=[
+    {'role': 'system', 'content': RULES},
+    {'role': 'user', 'content': question},
+]
+
+== database-emptied
+db.create_all()  # without db.drop_all()
+
+== missing-record
+if order is None:
+    abort(404)
+
+== [django] missing-record
+order = get_object_or_404(Order, pk=pk)
+
+== [fastapi] missing-record
+if order is None:
+    raise HTTPException(status_code=404, detail='Order not found')
+
+== left-open
+with open(path) as file:
+    text = file.read()
+
+== whole-user-sent
+return {'name': user.name, 'avatar': user.avatar}
+
+== [django] whole-user-sent
+fields = ['name', 'avatar']  # in the serializer
+
+== [fastapi] whole-user-sent
+@app.get('/users/{user_id}', response_model=PublicUser)
+
+== query-in-loop
+orders = Order.query.options(joinedload(Order.user)).all()
+
+== [django] query-in-loop
+orders = Order.objects.select_related('user')
+
+== [fastapi] query-in-loop
+orders = db.query(Order).options(joinedload(Order.user)).all()
+
+== blocking-call
+async with httpx.AsyncClient() as client:
+    answer = await client.get(url)
+
+== load-everything
+products = Product.query.paginate(page=page, per_page=20)
+
+== [django] load-everything
+products = Paginator(Product.objects.order_by('id'), 20).get_page(number)
+
+== [fastapi] load-everything
+products = db.query(Product).order_by(Product.id).offset(skip).limit(20).all()
+
+== [flask-sqlalchemy] email-not-unique
+email = db.Column(db.String(254), unique=True, nullable=False)
+
+== [django] email-not-unique
+email = models.EmailField(unique=True)
+
+== [sqlalchemy] email-not-unique
+email = Column(String(254), unique=True, nullable=False)
+
+== [flask-sqlalchemy] money-rounding
+price = db.Column(db.Numeric(10, 2))
+
+== [django] money-rounding
+price = models.DecimalField(max_digits=10, decimal_places=2)
+
+== [sqlalchemy] money-rounding
+price = Column(Numeric(10, 2))
+
+== hardcoded-localhost
+API_URL = os.environ['API_URL']
+
+== test-no-check
+assert total == 42
+
+== [django] test-no-check
+self.assertEqual(total, 42)
+
+== graphql-tools-open
+GraphQLView.as_view('graphql', schema=schema, graphiql=False)
+
+== [django] graphql-tools-open
+GraphQLView.as_view(graphiql=settings.DEBUG)
+
+== [fastapi] graphql-tools-open
+GraphQLRouter(schema, graphql_ide=None)
+
+== old-tls
+context.minimum_version = ssl.TLSVersion.TLSv1_2
+
+== [flask-sqlalchemy] column-no-index
+user_id = db.Column(db.ForeignKey('users.id'), index=True)
+
+== [sqlalchemy] column-no-index
+user_id = Column(ForeignKey('users.id'), index=True)
+
+== [django] column-no-index
+user_id = models.IntegerField(db_index=True)
+
+== ssrf
+if urlparse(url).hostname != 'api.your-partner.com':
+    abort(400)
+
+== [django] ssrf
+if urlparse(url).hostname != 'api.your-partner.com':
+    return HttpResponseBadRequest('This address is not allowed')
+
+== [fastapi] ssrf
+if urlparse(url).hostname != 'api.your-partner.com':
+    raise HTTPException(400, 'This address is not allowed')
+
+== open-redirect
+if not re.match(r'/(?![/\\])', next_page):
+    next_page = '/'
+return redirect(next_page)
+
+== [django] open-redirect
+if not url_has_allowed_host_and_scheme(next_page, {request.get_host()}):
+    next_page = '/'
+return redirect(next_page)
+
+== [fastapi] open-redirect
+if not re.match(r'/(?![/\\])', next_page):
+    next_page = '/'
+return RedirectResponse(next_page)
+
+== unsafe-deserialization
+data = json.loads(text)  # for YAML: yaml.safe_load(text)
+
+== csrf-off
+CSRFProtect(app)  # Flask-WTF, with {{ csrf_token() }} in every form
+
+== [django] csrf-off
+@csrf_protect
+def save(request): ...
+
+== change-by-link
+@app.post('/orders/<int:order_id>/delete')
+
+== [django] change-by-link
+@require_POST
+def delete_order(request, order_id): ...
+
+== [fastapi] change-by-link
+@app.delete('/orders/{order_id}')
+
+== tls-check-off
+requests.get(url, verify='company-ca.pem')
+
+== code-from-input, code-from-text
+action = {'open': open_order, 'close': close_order}.get(name)
+
+== weak-hash
+digest = hashlib.sha256(data).hexdigest()
+
+== hardcoded-login
+is_right = user is not None and check_password_hash(user.password_hash, password)
+
+== [django] hardcoded-login
+user = authenticate(request, username=name, password=password)
+
+== [fastapi] hardcoded-login
+is_right = user is not None and bcrypt.checkpw(password.encode(), user.password_hash)
+
+== personal-data-in-logs
+logger.info('Login of user %s', user.id)
+
+== swallowed-error
+except OSError:
+    logger.exception('The file could not be saved')
+    raise
+
+== ai-no-limit
+@limiter.limit('30 per hour')  # Flask-Limiter
+
+== [fastapi] ai-no-limit
+@limiter.limit('30/hour')  # slowapi
+
+== [django] ai-no-limit
+@ratelimit(key='user', rate='30/h', block=True)  # django-ratelimit
+
+== no-tests, few-tests
+def test_total():
+    assert total([2, 3]) == 5
+
+== no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install -r requirements.txt pytest
+      - run: pytest

@@ -74,7 +74,8 @@ function findSettings(project, report) {
   const checked = /\b(z\.object|envalid|cleanEnv|Joi\.object|BaseSettings|env-var|createEnv)\b/.test(project.codeText);
   const missing = [...used].filter(([name]) => !new RegExp(`\\b${name}\\b`).test(written));
   if (!missing.length) return;
-  for (const [name, place] of missing) report({ rule: 'settings-not-documented', ...place, certainty: checked ? 'potential' : 'confirmed', note: name });
+  const example = ['# .env.example', ...missing.slice(0, 8).map(([name]) => `${name}=`)].join('\n');
+  for (const [name, place] of missing) report({ rule: 'settings-not-documented', ...place, certainty: checked ? 'potential' : 'confirmed', note: name, example });
 }
 
 function findStartCommand(project, report) {

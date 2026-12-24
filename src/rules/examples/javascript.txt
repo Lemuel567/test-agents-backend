@@ -1,0 +1,502 @@
+JavaScript and TypeScript. Most rules bring an example for Express of their own, in the files next to this folder.
+Here are the others, and what differs in apps made with [nest], [next], [react], [vue], [svelte], [astro] or [angular].
+[express] is for a file that writes its answers itself, [browser] for scripts that run in the visitor's browser, [html] for pages of every kind.
+
+== ldap-injection
+const filter = new EqualityFilter({ attribute: 'uid', value: name }) // ldapjs
+
+== xpath-injection
+const user = xpath.parse('//user[name = $name]').select1({ node: doc, variables: { name } })
+
+== template-injection
+res.render('hello', { name: req.body.name })
+
+== old-rsa-padding
+const padding = crypto.constants.RSA_PKCS1_OAEP_PADDING
+const box = crypto.publicEncrypt({ key, padding, oaepHash: 'sha256' }, data)
+
+== request-no-timeout
+const answer = await fetch(url, { signal: AbortSignal.timeout(10_000) })
+
+== xxe
+const doc = libxmljs.parseXml(text, { noent: false, nonet: true })
+
+== debug-mode-on
+if (process.env.NODE_ENV !== 'production') app.use(errorHandler())
+
+== [sequelize] money-rounding
+price: { type: DataTypes.DECIMAL(10, 2), allowNull: false }
+
+== [prisma] money-rounding
+price Decimal @db.Decimal(10, 2)
+
+== [prisma] email-not-unique
+email String @unique
+
+== [prisma] column-no-index
+@@index([userId])
+
+== [nest] sql-injection, sql-string-building
+await this.users.query('SELECT * FROM users WHERE id = $1', [id]);
+
+== [nest] no-login-check
+@UseGuards(JwtAuthGuard)
+@Delete(':id')
+
+== [nest] admin-no-role-check
+@Roles('admin')
+@UseGuards(JwtAuthGuard, RolesGuard)
+
+== [nest] no-owner-check
+return this.orders.findOneByOrFail({ id, userId: req.user.id });
+
+== [nest] login-no-rate-limit
+@Throttle({ default: { limit: 10, ttl: 15 * 60 * 1000 } })
+@Post('login')
+
+== [nest] login-reveals-users
+throw new UnauthorizedException('Wrong email or password');
+
+== [nest] mass-assignment
+app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
+
+== [nest] error-details-leak
+this.logger.error(error);
+throw new InternalServerErrorException('Something went wrong');
+
+== [nest] missing-record
+if (!order) throw new NotFoundException('Order not found');
+
+== [nest] cors-any-site, cors-any-site-login
+app.enableCors({ origin: process.env.FRONTEND_URL, credentials: true });
+
+== [nest] identity-from-browser
+return this.orders.save({ ...body, userId: req.user.id });
+
+== [nest] role-from-browser
+return this.users.save({ email, password: hash, role: 'user' });
+
+== [nest] negative-amount
+@IsPositive()
+amount: number;
+
+== [nest] no-password-rule
+@MinLength(12)
+password: string;
+
+== [nest] page-size-open
+@Max(100)
+limit = 20;
+
+== [nest] password-change-no-check
+if (!(await bcrypt.compare(currentPassword, user.password))) throw new ForbiddenException();
+
+== [nest] code-no-limit
+if (user.codeTries >= 5) throw new HttpException('Please ask for a new code', 429);
+
+== [nest] empty-code-accepted
+if (!sent || !user.code || user.code !== sent) throw new BadRequestException();
+
+== [nest] check-fails-open
+} catch {
+  throw new UnauthorizedException();
+}
+
+== [nest] code-in-answer
+await this.mailer.send(user.email, code);
+return { message: 'If this account exists, we sent a code' };
+
+== [nest] whole-user-sent
+@Exclude()
+password: string;
+
+== [next] no-login-check
+const session = await auth()
+if (!session) return Response.json({ error: 'Please log in' }, { status: 401 })
+
+== [next] admin-no-role-check
+const session = await auth()
+if (session?.user.role !== 'admin') return new Response(null, { status: 403 })
+
+== [next] no-owner-check
+const order = await prisma.order.findFirst({ where: { id, userId: session.user.id } })
+
+== [next] login-no-rate-limit
+const { success } = await ratelimit.limit(email) // @upstash/ratelimit
+if (!success) return new Response('Please wait', { status: 429 })
+
+== [next] login-reveals-users
+return Response.json({ error: 'Wrong email or password' }, { status: 401 })
+
+== [next] sql-injection, sql-string-building
+const users = await prisma.$queryRaw`SELECT * FROM users WHERE id = ${id}`
+
+== [next] mass-assignment
+const { name, bio } = await req.json()
+await prisma.user.update({ where: { id: session.user.id }, data: { name, bio } })
+
+== [next] error-details-leak
+console.error(error)
+return Response.json({ error: 'Something went wrong' }, { status: 500 })
+
+== [next] missing-record
+if (!order) return Response.json({ error: 'Order not found' }, { status: 404 })
+
+== [next] weak-login-cookie, login-cookie-not-signed
+const store = await cookies()
+store.set('session', token, { httpOnly: true, secure: true, sameSite: 'lax' })
+
+== [next] cors-any-site, cors-any-site-login
+headers: { 'Access-Control-Allow-Origin': process.env.FRONTEND_URL }
+
+== [next] no-security-headers
+const headers = async () => [{ source: '/(.*)', headers: [{ key: 'X-Frame-Options', value: 'DENY' }] }]
+
+== [next] identity-from-browser
+await prisma.order.create({ data: { userId: session.user.id, items } })
+
+== [next] webhook-not-verified
+const event = stripe.webhooks.constructEvent(await req.text(), req.headers.get('stripe-signature'), secret)
+
+== [next] negative-amount
+if (!(amount > 0)) return Response.json({ error: 'The amount must be above zero' }, { status: 400 })
+
+== [next] no-password-rule
+if (password.length < 12) return Response.json({ error: 'Use at least 12 characters' }, { status: 400 })
+
+== [next] password-change-no-check
+if (!(await bcrypt.compare(currentPassword, user.password))) return new Response(null, { status: 403 })
+
+== [next] code-no-limit
+if (user.codeTries >= 5) return new Response(null, { status: 429 })
+
+== [next] empty-code-accepted
+if (!sent || !user.code || user.code !== sent) return new Response(null, { status: 400 })
+
+== [next] check-fails-open
+} catch {
+  return new Response(null, { status: 401 })
+}
+
+== [next] code-in-answer
+await sendMail(user.email, code)
+return Response.json({ message: 'If this account exists, we sent a code' })
+
+== [next] personal-answer-cached
+return Response.json(profile, { headers: { 'Cache-Control': 'private, no-store' } })
+
+== [next] token-in-redirect
+(await cookies()).set('token', token, { httpOnly: true, secure: true, sameSite: 'lax' })
+redirect('/welcome')
+
+== [next] page-size-open
+const size = Math.min(Number(searchParams.get('limit')) || 20, 100)
+
+== [next] whole-user-sent
+const user = await prisma.user.findUnique({ where: { id }, select: { name: true, avatar: true } })
+
+== [next] hardcoded-localhost
+const API_URL = process.env.NEXT_PUBLIC_API_URL
+
+== [next] no-description, no-page-title
+export const metadata = { title: 'Book a table', description: '…' }
+
+== [express] html-from-variable, xss-from-input
+res.send(`<p>Hello ${escapeHtml(name)}</p>`) // escape-html
+
+== [react] html-from-variable, xss-from-input
+<p>{comment}</p>
+
+== [vue, angular] html-from-variable, xss-from-input
+<p>{{ comment }}</p>
+
+== [svelte, astro] html-from-variable, xss-from-input
+<p>{comment}</p>
+
+== [svelte] missing-key
+{#each items as item (item.id)}
+
+== [vue] missing-key
+<li v-for="item in items" :key="item.id">{{ item.name }}</li>
+
+== [vue] click-no-keyboard
+<button type="button" @click="open">Open</button>
+
+== [svelte] click-no-keyboard
+<button type="button" onclick={open}>Open</button>
+
+== [angular] click-no-keyboard
+<button type="button" (click)="open()">Open</button>
+
+== [react-native] phone-no-description
+<Pressable accessibilityLabel="Delete" onPress={remove}>
+
+== old-tls
+const server = https.createServer({ key, cert, minVersion: 'TLSv1.2' }, app)
+
+== [vite] hardcoded-localhost
+const API_URL = import.meta.env.VITE_API_URL
+
+== [react-scripts] hardcoded-localhost
+const API_URL = process.env.REACT_APP_API_URL
+
+== [angular] hardcoded-localhost
+const API_URL = environment.apiUrl
+
+== [browser] hardcoded-localhost
+const answer = await fetch('/api/orders') // without an address, the page's own server answers
+
+== [browser] hardcoded-secret
+const answer = await fetch('/api/weather') // your own server adds the key
+
+== [browser] predictable-token
+const token = crypto.randomUUID()
+
+== [react] input-no-label
+<label htmlFor="email">Email</label><input id="email" type="email" />
+
+== [react] no-autofill
+<input type="email" name="email" autoComplete="email" />
+<input type="password" name="password" autoComplete="current-password" />
+
+== [react] image-no-alt
+<img src="team.jpg" alt="Our team at the 2026 launch" />
+
+== [react] script-no-integrity
+<script src="…" integrity="sha384-…" crossOrigin="anonymous" />
+
+== [react-native] no-autofill
+<TextInput autoComplete="email" keyboardType="email-address" />
+
+== [html, astro] click-no-keyboard
+<button type="button" onclick="showMenu()">Menu</button>
+
+== [mongoose] email-not-unique
+email: { type: String, unique: true, required: true }
+
+== [mongoose] money-rounding
+price: { type: Schema.Types.Decimal128, required: true }
+
+== [mongoose] column-no-index
+userId: { type: Schema.Types.ObjectId, ref: 'User', index: true }
+
+== [sequelize] email-not-unique
+email: { type: DataTypes.STRING, unique: true, allowNull: false }
+
+== [sequelize] column-no-index
+indexes: [{ fields: ['userId'] }]
+
+== [typeorm] email-not-unique
+@Column({ unique: true })
+email: string;
+
+== [typeorm] money-rounding
+@Column('decimal', { precision: 10, scale: 2 })
+price: string;
+
+== [typeorm] column-no-index
+@Index()
+@ManyToOne(() => User)
+user: User;
+
+== [drizzle] email-not-unique
+email: text('email').notNull().unique()
+
+== [drizzle] money-rounding
+price: numeric('price', { precision: 10, scale: 2 }).notNull()
+
+== [drizzle] column-no-index
+(table) => [index('orders_user_id').on(table.userId)]
+
+== [knex] email-not-unique
+table.string('email').notNullable().unique()
+
+== [knex] money-rounding
+table.decimal('price', 10, 2).notNullable()
+
+== [knex] column-no-index
+table.index('user_id')
+
+== ssrf
+const allowed = ['api.your-partner.com']
+if (!allowed.includes(new URL(url).hostname)) return res.status(400).end()
+
+== [next] ssrf
+if (new URL(url).hostname !== 'api.your-partner.com') return new Response(null, { status: 400 })
+
+== [nest] ssrf
+if (new URL(url).hostname !== 'api.your-partner.com') throw new BadRequestException();
+
+== open-redirect
+const next = String(req.query.next ?? '/')
+res.redirect(/^\/(?![/\\])/.test(next) ? next : '/')
+
+== [next] open-redirect
+redirect(/^\/(?![/\\])/.test(next) ? next : '/')
+
+== [browser] open-redirect
+location.href = /^\/(?![/\\])/.test(next) ? next : '/'
+
+== unsafe-deserialization
+const data = JSON.parse(text)
+
+== csrf-off
+app.use('/api', doubleCsrfProtection) // csrf-csrf
+
+== change-by-link
+router.post('/orders/:id/delete', requireLogin, deleteOrder)
+
+== [next] change-by-link
+export async function DELETE(request, { params }) { … }
+
+== [nest] change-by-link
+@Delete(':id')
+
+== tls-check-off
+const agent = new https.Agent({ ca: fs.readFileSync('company-ca.pem') })
+
+== code-from-input, code-from-text
+const actions = { open: openOrder, close: closeOrder }
+const action = Object.hasOwn(actions, name) ? actions[name] : null
+
+== weak-hash
+const hash = crypto.createHash('sha256').update(data).digest('hex')
+
+== hardcoded-login
+const isRight = user && (await bcrypt.compare(password, user.passwordHash))
+
+== [browser] hardcoded-login
+const answer = await fetch('/api/login', { method: 'POST', body: new FormData(form) }) // the server checks it
+
+== personal-data-in-logs
+console.log('Login of user', user.id)
+
+== swallowed-error
+try {
+  await save(order)
+} catch (err) {
+  console.error(err)
+  showMessage('Saving did not work. Please try again.')
+}
+
+== [express, nest] swallowed-error
+try {
+  await save(order)
+} catch (err) {
+  console.error(err)
+  throw err
+}
+
+== regex-from-input
+const safe = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const pattern = new RegExp(safe, 'i')
+
+== token-in-browser-storage
+res.cookie('token', token, { httpOnly: true, secure: true, sameSite: 'lax' }) // on the server
+
+== ai-no-limit
+app.use('/api/chat', rateLimit({ windowMs: 60 * 60 * 1000, limit: 30 }))
+
+== [next] ai-no-limit
+const { success } = await ratelimit.limit(userId) // @upstash/ratelimit
+if (!success) return new Response('Please wait', { status: 429 })
+
+== [nest] ai-no-limit
+@Throttle({ default: { limit: 30, ttl: 60 * 60 * 1000 } })
+
+== session-memory-store
+app.use(session({ secret, store: MongoStore.create({ mongoUrl }), resave: false, saveUninitialized: false }))
+
+== foreach-async
+for (const order of orders) await save(order)
+
+== promise-no-catch
+loadOrders().then(show).catch((err) => showMessage('Loading did not work'))
+
+== missing-await
+await save(order)
+
+== unsafe-json-parse
+let settings = {}
+try { settings = JSON.parse(text) } catch { console.warn('The settings could not be read') }
+
+== literal-placeholder
+const text = `Hello ${name}`
+
+== switch-fallthrough
+case 'open': openOrder(); break
+
+== effect-deps
+useEffect(() => { load(orderId) }, [orderId])
+
+== index-key
+orders.map((order) => <li key={order.id}>{order.name}</li>)
+
+== [vue] index-key
+<li v-for="order in orders" :key="order.id">{{ order.name }}</li>
+
+== hook-rules
+const [isOpen, setOpen] = useState(false) // before any if or return
+if (!user) return null
+
+== database-in-browser-code
+const orders = await fetch('/api/orders').then((answer) => answer.json())
+
+== no-tests, few-tests
+test('adds up the cart', () => {
+  expect(total([2, 3])).toBe(5)
+})
+
+== no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci
+      - run: npm test
+
+== [react] fake-link
+<button type="button" onClick={save}>Save</button>
+<a href="/orders">Orders</a>
+
+== [react] media-access
+<video controls src="talk.mp4"><track kind="captions" src="talk.vtt" srcLang="en" label="English" /></video>
+
+== [pnpm] no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - run: pnpm install
+      - run: pnpm test
+
+== [yarn] no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: corepack enable
+      - run: yarn install
+      - run: yarn test
+
+== [bun] no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install
+      - run: bun test

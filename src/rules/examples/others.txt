@@ -1,0 +1,344 @@
+Languages with only a few rules, templates and settings. The name in brackets says what each example is written in.
+
+== [rust] sql-injection, sql-string-building
+sqlx::query("SELECT * FROM users WHERE id = $1").bind(id).fetch_one(&pool).await?;
+
+== [rust] command-injection, command-string-building
+Command::new("convert").arg(path).arg("small.png").status()?;
+
+== [rust] predictable-token
+let token = uuid::Uuid::new_v4().to_string();
+
+== [rust] hardcoded-secret, default-secret
+let secret = std::env::var("JWT_SECRET").expect("JWT_SECRET is not set");
+
+== [rust] cors-any-site, cors-any-site-login
+CorsLayer::new().allow_origin("https://your-app.com".parse::<HeaderValue>()?)
+
+== [rust] error-details-leak
+tracing::error!(%err);
+(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong")
+
+== [rust] fast-password-hash, plain-text-password, same-salt
+let hash = Argon2::default().hash_password(password.as_bytes(), &salt)?.to_string();
+
+== [rust] request-no-timeout
+let client = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
+
+== [scala] sql-injection, sql-string-building
+sql"SELECT * FROM users WHERE id = $id".as[User]
+
+== [scala] command-injection, command-string-building
+Seq("convert", path, "small.png").!
+
+== [scala] predictable-token
+val token = new Array[Byte](32)
+new SecureRandom().nextBytes(token)
+
+== [scala] hardcoded-secret, default-secret
+val secret = sys.env("JWT_SECRET")
+
+== [scala] weak-encryption, unsealed-encryption
+val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+
+== [scala] fast-password-hash, plain-text-password, same-salt
+val hash = BCrypt.hashpw(password, BCrypt.gensalt())
+
+== [scala] old-rsa-padding
+val cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+
+== [scala] cors-any-site, cors-any-site-login
+play.filters.cors.allowedOrigins = ["https://your-app.com"] # in application.conf
+
+== [dart] sql-injection, sql-string-building
+final rows = await db.rawQuery('SELECT * FROM notes WHERE id = ?', [id]);
+
+== [dart] predictable-token
+final code = Random.secure().nextInt(900000) + 100000;
+
+== [dart] hardcoded-localhost
+const apiUrl = String.fromEnvironment('API_URL');
+
+== [dart] request-no-timeout
+final answer = await http.get(url).timeout(const Duration(seconds: 10));
+
+== [dart] test-no-check
+expect(total, 42);
+
+== [swift] sql-injection, sql-string-building
+sqlite3_prepare_v2(db, "SELECT * FROM notes WHERE id = ?", -1, &stmt, nil)
+sqlite3_bind_int64(stmt, 1, id)
+
+== [swift] predictable-token
+let code = Int.random(in: 100_000...999_999)
+
+== [swift] phone-no-description
+Image(systemName: "trash").accessibilityLabel("Delete")
+
+== [swift] test-no-check
+XCTAssertEqual(total, 42)
+
+== [c] sql-injection, sql-string-building
+sqlite3_prepare_v2(db, "SELECT * FROM users WHERE id = ?", -1, &stmt, NULL);
+sqlite3_bind_int(stmt, 1, id);
+
+== [c] hardcoded-secret, default-secret
+const char *secret = getenv("JWT_SECRET");
+
+== [android xml] phone-no-description
+android:contentDescription="Delete"
+
+== [blade] xss-from-input, html-from-variable
+{{ $name }}
+
+== [twig, jinja, handlebars] xss-from-input, html-from-variable
+{{ name }}
+
+== [go template] xss-from-input, html-from-variable
+{{ .Name }}
+
+== [erb, ejs] xss-from-input, html-from-variable
+<%= name %>
+
+== [razor] xss-from-input, html-from-variable
+<p>@Model.Name</p>
+
+== [aspx] xss-from-input, html-from-variable
+<%: name %>
+
+== [jsp] xss-from-input, html-from-variable
+<c:out value="${name}" />
+
+== [thymeleaf] xss-from-input, html-from-variable
+<p th:text="${name}"></p>
+
+== [freemarker] xss-from-input, html-from-variable
+${name?html}
+
+== [pug] xss-from-input, html-from-variable
+p= name
+
+== [compose] hardcoded-secret, default-secret
+JWT_SECRET: ${JWT_SECRET:?is not set}
+
+== [yaml] hardcoded-secret, default-secret
+secret: ${JWT_SECRET}
+
+== [properties] hardcoded-secret, default-secret
+jwt.secret=${JWT_SECRET}
+
+== [kubernetes] hardcoded-secret, default-secret
+- name: JWT_SECRET
+  valueFrom:
+    secretKeyRef: { name: my-app, key: jwt-secret }
+
+== [workflow] hardcoded-secret, default-secret
+JWT_SECRET: ${{ secrets.JWT_SECRET }}
+
+== [symfony settings] hardcoded-secret, default-secret
+secret_key: '%env(JWT_SECRET)%'
+
+== [docker] hardcoded-secret, default-secret
+docker run --env-file .env my-app
+
+== [appsettings] hardcoded-secret, default-secret
+dotnet user-secrets set "Jwt:Secret" "…"
+
+== [yaml] weak-login-cookie
+server.servlet.session.cookie: { secure: true, http-only: true, same-site: lax }
+
+== [properties] weak-login-cookie
+server.servlet.session.cookie.secure=true
+server.servlet.session.cookie.http-only=true
+server.servlet.session.cookie.same-site=lax
+
+== [web.config] weak-login-cookie
+<httpCookies httpOnlyCookies="true" requireSSL="true" sameSite="Lax" />
+
+== [web.config] debug-mode-on
+<compilation debug="false" />
+
+== [web.config] error-details-leak
+<customErrors mode="On" defaultRedirect="~/Error.aspx" />
+
+== [web.config] plain-text-password
+<add name="Members" type="System.Web.Security.SqlMembershipProvider" passwordFormat="Hashed" />
+
+== [terraform] hardcoded-secret, default-secret
+password = var.database_password
+
+== [terraform] old-tls
+min_tls_version = "TLS1_2"
+
+== [shell] hardcoded-secret, default-secret
+JWT_SECRET="${JWT_SECRET:?is not set}"
+
+== [shell] short-key
+openssl genrsa -out server.key 3072
+
+== [swift] hardcoded-localhost
+let apiURL = Bundle.main.object(forInfoDictionaryKey: "API_URL") as? String
+
+== [swift, dart] hardcoded-secret, default-secret
+-
+
+== [scala] old-tls
+val context = SSLContext.getInstance("TLSv1.3")
+
+== [properties] error-details-leak
+server.error.include-stacktrace=never
+
+== [yaml] error-details-leak
+server.error.include-stacktrace: never
+
+== [yaml] inside-page-open
+management.endpoints.web.exposure.include: health
+
+== [properties] database-emptied
+spring.jpa.hibernate.ddl-auto=validate
+
+== [yaml] database-emptied
+spring.jpa.hibernate.ddl-auto: validate
+
+== [json] database-emptied
+"dropSchema": false
+
+== [appsettings] error-details-leak
+"DetailedErrors": false
+
+== [web.config] inside-page-open
+<trace enabled="false" />
+
+== [web.config] input-check-off
+<pages validateRequest="true" />
+
+== [aspx] input-check-off
+<%@ Page ValidateRequest="true" %>
+
+== [web.config] fast-password-hash
+<add name="Members" type="System.Web.Security.SqlMembershipProvider" passwordFormat="Hashed" />
+
+== [web.config] hardcoded-secret
+<appSettings file="secrets.config"> <!-- a file that is not in Git -->
+
+== [requirements] loose-version
+flask~=3.1
+
+== [any] fake-link
+<button type="button">Save</button>
+<a href="/orders">Orders</a>
+
+== [any] media-access
+<video controls src="talk.mp4"><track kind="captions" src="talk.vtt" srclang="en" label="English"></video>
+
+== [any] zoom-disabled
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+== [any] no-main-heading
+<h1>Book a table</h1>
+
+== [any] no-link-preview
+<meta property="og:title" content="Book a table">
+<meta property="og:description" content="…">
+<meta property="og:image" content="https://your-app.com/preview.jpg">
+
+== [any] mobile-overflow
+.card { max-width: 100% }
+.cards { display: flex; flex-wrap: wrap }
+
+== [any] docker-secret
+docker run --env-file .env my-app
+
+== [any] workflow-runs-strangers-code
+env:
+  TITLE: ${{ github.event.pull_request.title }}
+run: echo "$TITLE"
+
+== [any] env-file-included
+git rm --cached .env
+# and in .gitignore:
+.env
+
+== [any] phone-open-part
+<activity android:name=".ShareActivity" android:exported="false" />
+
+== [any] site-http-stays-open
+return 301 https://$host$request_uri;
+
+== [any] site-weak-csp
+Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-…'
+
+== [any] site-shows-version
+server_tokens off;
+
+== [dart] phone-token-stored, phone-password-stored
+await const FlutterSecureStorage().write(key: 'token', value: token);
+
+== [react-native] phone-token-stored, phone-password-stored
+await SecureStore.setItemAsync('token', token) // expo-secure-store
+
+== [dart] no-tests, few-tests
+test('adds up the cart', () {
+  expect(total([2, 3]), 5);
+});
+
+== [dart] no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+      - run: flutter test
+
+== [swift] no-tests, few-tests
+func testTotal() {
+    XCTAssertEqual(total([2, 3]), 5)
+}
+
+== [rust] no-tests, few-tests
+#[test]
+fn adds_up_the_cart() {
+    assert_eq!(total(&[2, 3]), 5);
+}
+
+== [rust] no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo test
+
+== [rust] weak-hash
+let hash = Sha256::digest(data);
+
+== [compose] docker-secret
+DB_PASSWORD: ${DB_PASSWORD:?is not set}
+
+== [nginx] directory-listing
+autoindex off;
+
+== [apache] directory-listing
+Options -Indexes
+
+== [web.config] directory-listing
+<directoryBrowse enabled="false" />
+
+== [swift] swallowed-error
+do {
+    try save(order)
+} catch {
+    logger.error("Saving did not work: \(error)")
+    showMessage("Saving did not work. Please try again.")
+}
+
+== [dart] swallowed-error
+} catch (error) {
+  debugPrint('Saving did not work: $error');
+  showMessage('Saving did not work. Please try again.');
+}

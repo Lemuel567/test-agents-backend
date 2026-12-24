@@ -164,7 +164,7 @@ export default {
     title: 'The app only works on your own computer',
     why: 'The address "localhost" means "this computer". Once the app is online, every visitor\'s browser will look for the server on their own machine.',
     fix: 'Read the address from a setting, so it can differ between your computer and the live site.',
-    example: 'const API_URL = import.meta.env.VITE_API_URL',
+    example: 'const API_URL = process.env.API_URL',
   },
   'hardcoded-port': {
     field: 'reliability', severity: 'low',

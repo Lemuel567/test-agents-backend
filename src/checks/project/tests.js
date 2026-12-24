@@ -1,5 +1,5 @@
 // Whether the app has tests, and whether they really check something.
-import { closing, withoutComments } from '../text/reading.js';
+import { closing, replaceComments, withoutComments } from '../text/reading.js';
 import { unreadIn } from '../text/unread.js';
 
 // Only at the start of a line. A test inside a text, such as sample code, does not count.
@@ -128,7 +128,7 @@ function readOtherTests(file, report) {
 }
 
 function readJsTests(file, report) {
-  const text = file.text.replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+  const text = replaceComments(file.text, /(^|\s)\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
   const at = (index) => file.lineAt(index);
   for (const m of text.matchAll(/^[ \t]*(?:(?:void|await|return)[ \t]+)?(?:(?:it|test|describe|context|suite)\.only\s*\(|(?:fit|fdescribe)\s*\(\s*["'`])/gm)) report({ rule: 'focused-test', file: file.path, line: at(m.index), certainty: 'confirmed' });
   for (const m of text.matchAll(/^[ \t]*(?:(?:void|await|return)[ \t]+)?(?:(?:it|test|describe|context|suite)\.(?:skip|todo)|xit|xdescribe|xtest)\s*\(\s*["'`]/gm)) report({ rule: 'skipped-test', file: file.path, line: at(m.index), certainty: 'confirmed' });

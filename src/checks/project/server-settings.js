@@ -1,6 +1,6 @@
 // Settings of web servers (nginx, Apache), clusters (Kubernetes) and cloud accounts (Terraform, CloudFormation), and weak settings in any program.
 import { looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
-import { closing } from '../text/reading.js';
+import { closing, replaceComments } from '../text/reading.js';
 import { DATABASE_PORTS } from './containers.js';
 import { isFrameworkSetting, readFramework } from './framework-settings.js';
 import { weakSettingsIn } from './weak-settings.js';
@@ -124,7 +124,8 @@ function blocksOf(text, base = 0, outer = null) {
 const valueOf = (body, name) => new RegExp(`^[ \\t]*${name}[ \\t]*=[ \\t]*([^\\n]+)`, 'm').exec(body)?.[1].trim();
 
 function readTerraform(file, hit) {
-  const text = file.text.replace(/<<[-~]?(\w+)[\s\S]{0,10000}?^[ \t]*\1\s*$/gm, (m) => m.replace(/['`(){}[\]]/g, ' ')).replace(/"(?:\\.|[^"\\\n])*"|\/\*[\s\S]*?\*\/|(?:#|\/\/)[^\n]*/g, (m) => (m.startsWith('"') ? m : blank(m)));
+  const written = file.text.replace(/<<[-~]?(\w+)[\s\S]{0,10000}?^[ \t]*\1\s*$/gm, (m) => m.replace(/['`(){}[\]]/g, ' '));
+  const text = replaceComments(written, /"(?:\\.|[^"\\\n])*"|(?:#|\/\/)[^\n]*/g, (m) => (m.startsWith('"') ? m : blank(m)));
   for (const b of blocksOf(text)) {
     const kind = b.type === 'resource' ? b.labels[0] : b.outer?.labels[0] ?? '';
     const isIn = b.type === 'ingress' || (/security_group_rule$/.test(kind) && /ingress/.test(valueOf(b.body, 'type') ?? '')) || /security_group_ingress_rule$/.test(kind) || (b.type === 'resource' && kind === 'google_compute_firewall' && !/EGRESS/.test(valueOf(b.body, 'direction') ?? '')) || (/network_security_rule$/.test(kind) || b.type === 'security_rule' ? /Inbound/i.test(b.body) && /Allow/i.test(b.body) : false);

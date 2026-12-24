@@ -75,7 +75,8 @@ function afterCondition(bare) {
 function checkFile(info, app, project, changed) {
   const { file, list, whole } = info;
   const hits = [];
-  const hit = (rule, line, certainty, note, secrets) => hits.push({ rule, file: file.path, line, certainty, note, secrets });
+  const hit = (rule, line, certainty, note, secrets, example) => hits.push({ rule, file: file.path, line, certainty, note, secrets, example });
+  const isProgram = isCommand(file);
   const hashes = /password_hash|password_verify|Hash::|bcrypt/i.test(whole) || project.hashesPasswords;
   const usesMongo = /MongoDB\\|mongodb|MongoClient/i.test(whole) || project.ask('php uses MongoDB', (text) => /MongoDB\\Client|MongoDB\\Driver|new\s+MongoClient/.test(text));
 
@@ -171,8 +172,8 @@ function checkFile(info, app, project, changed) {
 
     for (const c of callsIn(bare, /^mysql_(connect|query|fetch_\w+|select_db|num_rows|real_escape_string|error|pconnect|result)$/)) hit('removed-function', line, 'confirmed', `${c.name}()`);
     for (const c of callsIn(code, /^(mysqli_connect|mysqli|PDO|mysql_connect|mysqli_real_connect|pg_connect)$/)) checkConnection(c, line, hit);
-    if (/\bdisplay_errors['"]?\s*,\s*['"]?(?:1|on|true|E_ALL)/i.test(code)) checkShownErrors(list, i, file, project, hit);
-    if (/\b(die|exit|echo|print)\b[\s\S]{0,3000}?(mysqli_error|mysql_error|->error\b|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
+    if (!isProgram && /\bdisplay_errors['"]?\s*,\s*['"]?(?:1|on|true|E_ALL)/i.test(code)) checkShownErrors(list, i, file, project, hit);
+    if (!isProgram && /\b(die|exit|echo|print)\b[\s\S]{0,3000}?(mysqli_error|mysql_error|->error\b(?!\s*\()|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
     if (/^\s*extract\s*\(\s*\$_(GET|POST|REQUEST)/.test(code)) hit('mass-assignment', line, 'confirmed', 'extract() lets visitors set any variable');
     for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate)$/)) if (!/(?:Request|Response|Http|Validator|Mail\w*|Event|Job|Notification)::/.test(c.name) && /\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) hit('mass-assignment', line, 'likely', 'The whole request is passed on');
     // $this->db->insert('users', $this->input->post())
@@ -292,6 +293,10 @@ function checkQueries(s, { inputsOf, taintOf, checked }, path, hit) {
   }
 }
 
+// A program for the command line: the person who starts it sees what it prints, and no visitor ever does.
+const isCommand = (file) => /^#!/.test(file.text) || /(^|\/)(?:bin|cli|console|commands?)\/|(^|\/)cli[_-][^/]*$|[_-]cli\.php$/i.test(file.path)
+  || /\$argv\b|(?:PHP_SAPI|php_sapi_name\s*\(\s*\))\s*!==?\s*['"]cli['"]|['"]cli['"]\s*!==?\s*(?:PHP_SAPI|php_sapi_name)\b/.test(file.text);
+
 // PHP errors on the page help while an app is made: if (DEBUG) { … }, or case 'development':. Then it depends on the mode that the app is in by itself.
 const WHILE_MADE = /(?:^|[^a-z])(?:dev\w*|debug\w*|local\w*|staging|test\w*)(?![a-z])/i;
 function checkShownErrors(list, i, file, project, hit) {
@@ -304,10 +309,10 @@ function checkShownErrors(list, i, file, project, hit) {
   const name = /\b(?:switch|if|elseif)\s*\(\s*!?\s*(?:defined\s*\(\s*['"]\w+['"]\s*\)\s*&&\s*)?([A-Z]\w{1,40})\b/.exec(question)?.[1];
   const labels = list.slice(start + 1, i + 1).filter((x) => x.level === s.level).flatMap((x) => [...x.code.matchAll(/\bcase\s*(['"])(\w+)\1\s*:|\b(break)\b/g)]);
   const mode = /\bswitch\b/.test(question) ? labels.slice(labels.findLastIndex((m) => m[3]) + 1).map((m) => m[2]) : /={2,3}\s*['"](\w+)/.exec(question)?.slice(1) ?? [];
-  if (!mode.some((m) => WHILE_MADE.test(m)) && !WHILE_MADE.test(name ?? question)) return hit('error-details-leak', s.line, 'likely', says);
+  if (!mode.some((m) => WHILE_MADE.test(m)) && !WHILE_MADE.test(name ?? question)) return hit('error-details-leak', s.line, 'likely', says, undefined, "ini_set('display_errors', '0');\nini_set('log_errors', '1');");
   const value = name ? isSetTo(name) : '';
   const normal = /(['"])(\w+)\1\s*\)?\s*$/.exec(value)?.[2] ?? /^\s*(true|1)\b/i.exec(value)?.[1];
-  if (normal && (mode.length ? mode.includes(normal) : /^(?:true|1)$/i.test(normal))) hit('error-details-leak', s.line, 'likely', `${says}, because ${name} is ${/^(?:true|1)$/i.test(normal) ? 'switched on' : `"${normal}"`} unless somebody changes it`);
+  if (normal && (mode.length ? mode.includes(normal) : /^(?:true|1)$/i.test(normal))) hit('error-details-leak', s.line, 'likely', `${says}, because ${name} is ${/^(?:true|1)$/i.test(normal) ? 'switched on' : `"${normal}"`} unless somebody changes it`, undefined, `define('${name}', ${mode.length ? "'production'" : 'false'});`);
 }
 
 // A login check that sends people away but lets the rest of the page run.

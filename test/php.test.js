@@ -45,6 +45,24 @@ test('line numbers are right in pages that mix HTML and PHP', async () => {
   assert.deepEqual(hits.map((h) => [h.rule, h.line]), [['xss-from-input', 6]]);
 });
 
+test('programs for the command line may show their errors, pages may not', async () => {
+  const rules = async (path, text) => rulesOf(await runCheck(check, makeProject({ [path]: text }, { pkg: null }))).filter((r) => r === 'error-details-leak');
+  const FAILS = 'try { run(); } catch (Exception $e) { echo $e->getMessage(); }\n';
+  const programs = [
+    ['bin/import.php', `<?php\n${FAILS}`], ['import', `#!/usr/bin/env php\n<?php\n${FAILS}`], ['cli_install.php', `<?php\n${FAILS}`],
+    ['import.php', `<?php\n$file = $argv[1];\n${FAILS}`], ['import.php', `<?php\nif (PHP_SAPI !== 'cli') exit;\n${FAILS}`], ['import.php', `<?php\nif (php_sapi_name() != "cli") exit;\n${FAILS}`],
+    ['app/Console/Commands/Import.php', `<?php\n${FAILS}`],
+  ];
+  for (const [path, text] of programs) assert.deepEqual(await rules(path, text), [], text);
+  for (const path of ['import.php', 'cabin/import.php', 'climate.php']) assert.deepEqual(await rules(path, `<?php\n${FAILS}`), ['error-details-leak'], path);
+});
+
+test('a message below a form field is not an error of the database', async () => {
+  const rules = async (text) => rulesOf(await runCheck(check, makeProject({ 'form.php': text }, { pkg: null }))).filter((r) => r === 'error-details-leak');
+  assert.deepEqual(await rules("<?php\necho $form->error($model, 'name');\n"), []);
+  assert.deepEqual(await rules('<?php\nif (!$conn->query($sql)) echo "Error: " . $conn->error;\n'), ['error-details-leak']);
+});
+
 test('PHP errors on the page: only while the app is made, or for every visitor', async () => {
   const CI = "<?php\ndefine('ENVIRONMENT', isset($_SERVER['CI_ENV']) ? $_SERVER['CI_ENV'] : 'development');\nswitch (ENVIRONMENT)\n{\n\tcase 'development':\n\t\terror_reporting(-1);\n\t\tini_set('display_errors', 1);\n\tbreak;\n\tcase 'testing':\n\tcase 'production':\n\t\tini_set('display_errors', 0);\n\tbreak;\n}\n";
   const shown = async (files) => (await runCheck(check, makeProject(files, { pkg: null }))).filter((h) => h.rule === 'error-details-leak').map((h) => `${h.line} ${h.note}`);
@@ -67,4 +85,9 @@ test('PHP errors on the page: only while the app is made, or for every visitor',
     { 'config/config.development.php': "<?php\nini_set('display_errors', '1');\n" },
   ];
   for (const files of right) assert.deepEqual(await shown(files), []);
+  // The example is the line to write there.
+  const example = async (text) => (await runCheck(check, makeProject({ 'index.php': text }, { pkg: null }))).find((h) => h.rule === 'error-details-leak').example;
+  assert.match(await example("<?php\nini_set('display_errors', 1);\n"), /ini_set\('display_errors', '0'\)/);
+  assert.match(await example(CI), /define\('ENVIRONMENT', 'production'\)/);
+  assert.match(await example("<?php\ndefine('DEBUG', true);\nif (DEBUG) {\n  ini_set('display_errors', '1');\n}\n"), /define\('DEBUG', false\)/);
 });

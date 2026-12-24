@@ -1,0 +1,403 @@
+How each flaw is fixed in C#. "==" is followed by the rules that show the example below it.
+[old asp.net] is for Web Forms and MVC 5, which run on the .NET Framework. What has no mark is written for ASP.NET Core or for any C# program.
+
+== sql-injection, sql-string-building
+var command = new SqlCommand("SELECT * FROM Users WHERE Id = @id", connection);
+command.Parameters.AddWithValue("@id", id);
+
+== command-injection, command-string-building
+var info = new ProcessStartInfo("convert");
+info.ArgumentList.Add(path);
+Process.Start(info);
+
+== nosql-injection
+var user = await users.Find(u => u.Email == email).FirstOrDefaultAsync();
+
+== ldap-injection
+search.Filter = $"(uid={Encoder.LdapFilterEncode(name)})"; // AntiXSS library
+
+== xpath-injection
+var user = doc.Descendants("user").FirstOrDefault(u => (string)u.Element("name") == name);
+
+== path-traversal
+var path = Path.Combine(uploads, Path.GetFileName(name));
+
+== xss-from-input, html-from-variable
+Response.Write(HttpUtility.HtmlEncode(name));
+
+== template-injection
+return View("Hello", new HelloModel { Name = name });
+
+== plain-text-password
+user.PasswordHash = hasher.HashPassword(user, password); // when it is saved
+var result = hasher.VerifyHashedPassword(user, user.PasswordHash, password); // at login
+
+== fast-password-hash, same-salt
+var hash = new PasswordHasher<User>().HashPassword(user, password);
+
+== low-hash-rounds
+var hash = BCrypt.Net.BCrypt.HashPassword(password, workFactor: 12);
+
+== weak-encryption
+using var aes = new AesGcm(key, tagSizeInBytes: 16);
+aes.Encrypt(nonce, data, box, tag);
+
+== unsealed-encryption
+using var aes = new AesGcm(key, tagSizeInBytes: 16);
+aes.Decrypt(nonce, box, tag, data);
+
+== old-rsa-padding
+var box = rsa.Encrypt(data, RSAEncryptionPadding.OaepSHA256);
+
+== predictable-token
+var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+== short-code
+var code = RandomNumberGenerator.GetInt32(100000, 1000000);
+
+== short-key
+using var rsa = RSA.Create(3072);
+
+== hardcoded-secret
+var secret = builder.Configuration["Jwt:Secret"];
+
+== default-secret
+var secret = builder.Configuration["Jwt:Secret"] ?? throw new InvalidOperationException("Jwt:Secret is not set");
+
+== jwt-not-verified
+var person = handler.ValidateToken(token, parameters, out var checkedToken);
+
+== jwt-no-expiry
+var token = new JwtSecurityToken(claims: claims, expires: DateTime.UtcNow.AddHours(1), signingCredentials: credentials);
+
+== login-lasts-years
+options.ExpireTimeSpan = TimeSpan.FromDays(1);
+
+== cors-any-site, cors-any-site-login
+policy.WithOrigins("https://your-app.com");
+
+== weak-login-cookie
+var options = new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax };
+Response.Cookies.Append("login", value, options);
+
+== login-cookie-not-signed
+await HttpContext.SignInAsync(principal);
+
+== mass-assignment
+user.Name = input.Name;
+user.Bio = input.Bio;
+
+== error-details-leak
+logger.LogError(ex, "The order failed");
+return StatusCode(500, "Something went wrong");
+
+== login-no-rate-limit
+[EnableRateLimiting("login")]
+[HttpPost("login")]
+
+== login-reveals-users
+return Unauthorized("Wrong email or password");
+
+== graphql-no-limit
+builder.Services.AddGraphQLServer().AddMaxExecutionDepthRule(6);
+
+== reset-link-host
+var link = $"{configuration["SiteUrl"]}/reset/{token}";
+
+== reset-token-no-end
+user.ResetToken = token;
+user.ResetExpires = DateTime.UtcNow.AddHours(1);
+
+== shared-between-visitors
+var user = await userManager.GetUserAsync(User); // inside the method
+
+== session-not-renewed
+HttpContext.Session.Clear();
+await HttpContext.SignInAsync(principal);
+
+== no-password-rule
+options.Password.RequiredLength = 12;
+
+== price-from-browser
+var total = items.Sum(item => prices[item.Id] * item.Quantity);
+
+== webhook-not-verified
+var stripeEvent = EventUtility.ConstructEvent(body, Request.Headers["Stripe-Signature"], secret);
+
+== negative-amount
+if (amount <= 0) return BadRequest("The amount must be above zero");
+
+== race-on-balance
+var changed = await db.Accounts.Where(a => a.Id == id && a.Balance >= amount)
+    .ExecuteUpdateAsync(set => set.SetProperty(a => a.Balance, a => a.Balance - amount));
+
+== no-login-check
+[Authorize]
+[HttpDelete("posts/{id}")]
+
+== admin-no-role-check
+[Authorize(Roles = "Admin")]
+
+== no-owner-check
+var order = await db.Orders.SingleOrDefaultAsync(o => o.Id == id && o.UserId == userId);
+
+== upload-unrestricted
+var ending = Path.GetExtension(file.FileName).ToLowerInvariant();
+if (ending is not (".jpg" or ".png") || file.Length > 5_000_000) return BadRequest();
+var path = Path.Combine(uploads, $"{Guid.NewGuid()}{ending}");
+
+== whole-folder-served
+app.UseStaticFiles(); // only the files in wwwroot
+
+== debug-mode-on
+if (app.Environment.IsDevelopment()) app.UseDeveloperExceptionPage();
+
+== xxe
+var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit };
+using var reader = XmlReader.Create(stream, settings);
+
+== code-in-answer
+await mailer.SendAsync(user.Email, code);
+return Ok("If this account exists, we sent a code");
+
+== check-fails-open
+catch (SecurityTokenException)
+{
+    return Unauthorized();
+}
+
+== role-from-browser
+await userManager.AddToRoleAsync(user, "User");
+
+== paid-from-browser
+var payment = await payments.GetAsync(order.PaymentId);
+if (payment.Status == "succeeded" && payment.Amount == order.Total) order.IsPaid = true;
+
+== empty-code-accepted
+if (string.IsNullOrEmpty(user.Code) || user.Code != sent) return BadRequest();
+
+== identity-from-browser
+var userId = User.FindFirstValue(ClaimTypes.NameIdentifier); // not from the request
+
+== password-change-no-check
+var result = await userManager.ChangePasswordAsync(user, currentPassword, newPassword);
+
+== code-no-limit
+if (user.CodeTries >= 5) return StatusCode(429);
+
+== secret-compared-plainly
+var isRight = CryptographicOperations.FixedTimeEquals(expected, received);
+
+== used-twice-at-once
+var changed = await db.Coupons.Where(c => c.Code == code && !c.Used)
+    .ExecuteUpdateAsync(set => set.SetProperty(c => c.Used, true));
+if (changed == 0) return BadRequest();
+
+== token-in-redirect
+var options = new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax };
+Response.Cookies.Append("token", token, options);
+return Redirect("/welcome");
+
+== personal-answer-cached
+Response.Headers.CacheControl = "private, no-store";
+
+== mail-html-from-input
+var html = $"<p>{WebUtility.HtmlEncode(message)}</p>";
+
+== csv-formula
+var safe = text.Length > 0 && "=+-@\t\r".Contains(text[0]) ? "'" + text : text;
+
+== page-size-open
+var size = Math.Min(limit, 100);
+
+== database-emptied
+db.Database.Migrate(); // without EnsureDeleted()
+
+== missing-record
+if (order is null) return NotFound();
+
+== left-open
+using var connection = new SqlConnection(connectionString);
+
+== money-rounding
+public decimal Price { get; set; }
+
+== request-no-timeout
+client.Timeout = TimeSpan.FromSeconds(10);
+
+== whole-user-sent
+return Ok(new { user.Name, user.Avatar });
+
+== query-in-loop
+var orders = await db.Orders.Include(o => o.User).ToListAsync();
+
+== blocking-call
+var text = await client.GetStringAsync(url);
+
+== load-everything
+var products = await db.Products.OrderBy(p => p.Id).Skip(page * 20).Take(20).ToListAsync();
+
+== email-not-unique
+[Index(nameof(Email), IsUnique = true)]
+
+== column-no-index
+[Index(nameof(UserId))]
+
+== hardcoded-localhost
+var apiUrl = builder.Configuration["ApiUrl"];
+
+== test-no-check
+Assert.Equal(42, total);
+
+== old-tls
+handler.SslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13;
+
+== [old asp.net] old-tls
+ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+
+== [old asp.net] hardcoded-secret, default-secret
+var secret = ConfigurationManager.AppSettings["JwtSecret"];
+
+== [old asp.net] hardcoded-localhost
+var apiUrl = ConfigurationManager.AppSettings["ApiUrl"];
+
+== [old asp.net] plain-text-password
+user.PasswordHash = Crypto.HashPassword(password); // System.Web.Helpers, when it is saved
+var isRight = Crypto.VerifyHashedPassword(user.PasswordHash, password); // at login
+
+== [old asp.net] fast-password-hash, same-salt, low-hash-rounds
+var hash = Crypto.HashPassword(password); // System.Web.Helpers
+
+== [old asp.net] weak-encryption, unsealed-encryption
+var box = MachineKey.Protect(data, "orders"); // System.Web.Security
+var data = MachineKey.Unprotect(box, "orders");
+
+== [old asp.net] predictable-token
+var token = new byte[32];
+using (var random = RandomNumberGenerator.Create()) random.GetBytes(token);
+
+== [old asp.net] weak-login-cookie
+var cookie = new HttpCookie("login", value) { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax };
+Response.Cookies.Add(cookie);
+
+== [old asp.net] login-cookie-not-signed
+FormsAuthentication.SetAuthCookie(user.Name, false);
+
+== [old asp.net] login-lasts-years
+<forms timeout="1440" requireSSL="true" /> <!-- in Web.config, in minutes -->
+
+== [old asp.net] session-not-renewed
+Session.Abandon();
+Response.Cookies.Add(new HttpCookie("ASP.NET_SessionId", ""));
+
+== [old asp.net] cors-any-site, cors-any-site-login
+Response.AppendHeader("Access-Control-Allow-Origin", "https://your-app.com");
+
+== [old asp.net] error-details-leak
+log.Error(ex);
+throw new HttpException(500, "Something went wrong");
+
+== [old asp.net] login-reveals-users
+var message = "Wrong email or password";
+
+== [old asp.net] login-no-rate-limit
+if (tries.CountOf(email) >= 10) throw new HttpException(429, "Please wait 15 minutes");
+
+== [old asp.net] no-login-check
+<authorization><deny users="?" /></authorization> <!-- in Web.config -->
+
+== [old asp.net] admin-no-role-check
+if (!User.IsInRole("Admin")) throw new HttpException(403, "Not allowed");
+
+== [old asp.net] missing-record
+if (order == null) throw new HttpException(404, "Order not found");
+
+== [old asp.net] upload-unrestricted
+var ending = Path.GetExtension(file.FileName).ToLowerInvariant();
+if (ending != ".jpg" && ending != ".png") throw new HttpException(400, "Please send a picture");
+file.SaveAs(Path.Combine(uploads, Guid.NewGuid() + ending));
+
+== [old asp.net] personal-answer-cached
+Response.Cache.SetCacheability(HttpCacheability.NoCache);
+Response.Cache.SetNoStore();
+
+== [old asp.net] debug-mode-on
+<compilation debug="false" /> <!-- in Web.config -->
+
+== ai-input-in-instructions
+ChatMessage[] messages = [new SystemChatMessage(Rules), new UserChatMessage(question)];
+
+== ssrf
+if (new Uri(url).Host != "api.your-partner.com") return BadRequest();
+
+== open-redirect
+return LocalRedirect(Url.IsLocalUrl(next) ? next : "/");
+
+== [old asp.net] open-redirect
+var isOwnPage = next.StartsWith("/") && !next.StartsWith("//") && !next.StartsWith("/\\");
+Response.Redirect(isOwnPage ? next : "~/");
+
+== unsafe-deserialization
+var order = JsonSerializer.Deserialize<Order>(text);
+
+== [old asp.net] unsafe-deserialization
+var order = JsonConvert.DeserializeObject<Order>(text); // Json.NET
+
+== csrf-off
+builder.Services.AddControllersWithViews(o => o.Filters.Add(new AutoValidateAntiforgeryTokenAttribute()));
+
+== [old asp.net] csrf-off
+[HttpPost]
+[ValidateAntiForgeryToken]
+
+== change-by-link
+[HttpPost("orders/{id}/delete")]
+
+== [old asp.net] change-by-link
+if (Request.HttpMethod != "POST") throw new HttpException(405, "Not allowed");
+
+== tls-check-off
+var handler = new HttpClientHandler(); // checks certificates by itself
+
+== code-from-input, code-from-text
+var action = actions.GetValueOrDefault(name); // a Dictionary with the allowed actions
+
+== weak-hash
+var hash = SHA256.HashData(data);
+
+== [old asp.net] weak-hash
+byte[] hash;
+using (var sha = SHA256.Create()) hash = sha.ComputeHash(data);
+
+== hardcoded-login
+var result = await signInManager.PasswordSignInAsync(name, password, isPersistent: false, lockoutOnFailure: true);
+
+== [old asp.net] hardcoded-login
+var isRight = user != null && Crypto.VerifyHashedPassword(user.PasswordHash, password); // System.Web.Helpers
+
+== personal-data-in-logs
+logger.LogInformation("Login of user {Id}", user.Id);
+
+== swallowed-error
+catch (IOException ex)
+{
+    logger.LogError(ex, "The file could not be saved");
+    throw;
+}
+
+== no-tests, few-tests
+[Fact]
+public void AddsUpTheCart() => Assert.Equal(5, Cart.Total(new[] { 2, 3 }));
+
+== no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: dotnet test
+
+== directory-listing
+app.UseStaticFiles(); // without UseDirectoryBrowser()

@@ -1,0 +1,386 @@
+How each flaw is fixed in Ruby. "==" is followed by the rules that show the example below it.
+[sinatra] is for apps made with Sinatra. What has no mark is written for Rails or for any Ruby program.
+
+== sql-injection, sql-string-building
+User.where('email = ?', params[:email])
+
+== [sinatra] sql-injection, sql-string-building
+db.execute('SELECT * FROM users WHERE email = ?', [params[:email]])
+
+== command-injection, command-string-building
+system('convert', path, 'small.png')
+
+== nosql-injection
+User.find_by(email: params[:email].to_s)
+
+== ldap-injection
+filter = Net::LDAP::Filter.equals('uid', name)
+
+== path-traversal
+path = Rails.root.join('uploads', File.basename(params[:name]))
+
+== [sinatra] path-traversal
+path = File.join(settings.uploads, File.basename(params[:name]))
+
+== xss-from-input, html-from-variable
+"<p>Hello #{ERB::Util.html_escape(name)}</p>"
+
+== template-injection
+render :hello, locals: { name: params[:name] }
+
+== [sinatra] template-injection
+erb :hello, locals: { name: params[:name] }
+
+== plain-text-password
+has_secure_password # in the User model
+user.authenticate(params[:password]) # at login
+
+== [sinatra] plain-text-password
+user.password_hash = BCrypt::Password.create(password) # when it is saved
+is_right = BCrypt::Password.new(user.password_hash) == password # at login
+
+== fast-password-hash, same-salt
+hash = BCrypt::Password.create(password)
+
+== low-hash-rounds
+hash = BCrypt::Password.create(password, cost: 12)
+
+== weak-encryption
+cipher = OpenSSL::Cipher.new('aes-256-gcm').encrypt
+cipher.key = key
+iv = cipher.random_iv
+
+== unsealed-encryption
+cipher = OpenSSL::Cipher.new('aes-256-gcm').decrypt
+cipher.auth_tag = tag
+
+== old-rsa-padding
+box = key.public_encrypt(data, OpenSSL::PKey::RSA::PKCS1_OAEP_PADDING)
+
+== predictable-token
+token = SecureRandom.urlsafe_base64(32)
+
+== short-code
+code = SecureRandom.random_number(100_000..999_999)
+
+== short-key
+key = OpenSSL::PKey::RSA.new(3072)
+
+== hardcoded-secret, default-secret
+secret = ENV.fetch('JWT_SECRET') # the app stops when it is missing
+
+== jwt-not-verified
+data = JWT.decode(token, secret, true, algorithm: 'HS256')
+
+== jwt-no-expiry
+token = JWT.encode({ id: user.id, exp: Time.now.to_i + 3600 }, secret, 'HS256')
+
+== login-lasts-years
+token = JWT.encode({ id: user.id, exp: Time.now.to_i + 86_400 }, secret, 'HS256')
+
+== cors-any-site, cors-any-site-login
+origins 'https://your-app.com' # in config/initializers/cors.rb
+
+== [sinatra] cors-any-site, cors-any-site-login
+response.headers['Access-Control-Allow-Origin'] = 'https://your-app.com'
+
+== weak-login-cookie
+cookies[:login] = { value: id, httponly: true, secure: true, same_site: :lax }
+
+== [sinatra] weak-login-cookie
+response.set_cookie('login', value: id, httponly: true, secure: true, same_site: :lax)
+
+== login-cookie-not-signed
+session[:user_id] = user.id
+
+== mass-assignment
+user.update(params.require(:user).permit(:name, :bio))
+
+== [sinatra] mass-assignment
+user.update(name: params[:name], bio: params[:bio])
+
+== error-details-leak
+logger.error(e)
+render json: { error: 'Something went wrong' }, status: 500
+
+== [sinatra] error-details-leak
+logger.error(e)
+halt 500, 'Something went wrong'
+
+== login-no-rate-limit
+rate_limit to: 10, within: 15.minutes, only: :create
+
+== [sinatra] login-no-rate-limit
+Rack::Attack.throttle('logins', limit: 10, period: 900) { |req| req.ip if req.path == '/login' }
+
+== login-reveals-users
+render json: { error: 'Wrong email or password' }, status: 401
+
+== [sinatra] login-reveals-users
+halt 401, 'Wrong email or password'
+
+== graphql-no-limit
+max_depth 6 # in the schema
+
+== reset-link-host
+link = "#{ENV.fetch('SITE_URL')}/reset/#{token}"
+
+== reset-token-no-end
+user.update(reset_token: token, reset_expires: Time.now + 3600)
+
+== shared-between-visitors
+@user = User.find(session[:user_id]) # inside the action
+
+== [sinatra] shared-between-visitors
+user = User.find(session[:user_id]) # inside the route
+
+== session-not-renewed
+reset_session
+session[:user_id] = user.id
+
+== [sinatra] session-not-renewed
+env['rack.session.options'][:renew] = true
+session[:user_id] = user.id
+
+== no-password-rule
+validates :password, length: { minimum: 12 }
+
+== price-from-browser
+total = items.sum { |item| Product.find(item[:id]).price * item[:quantity].to_i }
+
+== webhook-not-verified
+event = Stripe::Webhook.construct_event(request.body.read, request.env['HTTP_STRIPE_SIGNATURE'], secret)
+
+== negative-amount
+validates :amount, numericality: { greater_than: 0 }
+
+== race-on-balance
+account = Account.where(id: id).where('balance >= ?', amount)
+is_paid = account.update_all(['balance = balance - ?', amount]) == 1
+
+== no-login-check
+before_action :authenticate_user!
+
+== [sinatra] no-login-check
+before('/posts/*') { halt 401 unless session[:user_id] }
+
+== admin-no-role-check
+before_action { head :forbidden unless current_user.admin? }
+
+== [sinatra] admin-no-role-check
+before('/admin/*') { halt 403 unless current_user&.admin? }
+
+== no-owner-check
+order = current_user.orders.find(params[:id])
+
+== upload-unrestricted
+validates :photo, content_type: ['image/png', 'image/jpeg'], size: { less_than: 5.megabytes }
+
+== [sinatra] upload-unrestricted
+ending = File.extname(params[:photo][:filename]).downcase
+halt 400 unless ['.jpg', '.png'].include?(ending)
+path = File.join(settings.uploads, "#{SecureRandom.uuid}#{ending}")
+
+== debug-mode-on
+config.consider_all_requests_local = false # in config/environments/production.rb
+
+== xxe
+doc = Nokogiri::XML(text) # without NOENT and DTDLOAD
+
+== code-in-answer
+UserMailer.with(user: user, code: code).login_code.deliver_later
+render json: { message: 'If this account exists, we sent a code' }
+
+== check-fails-open
+rescue JWT::DecodeError
+  head :unauthorized
+
+== [sinatra] check-fails-open
+rescue JWT::DecodeError
+  halt 401
+
+== role-from-browser
+user = User.new(params.require(:user).permit(:name, :email, :password)) # without :role
+
+== [sinatra] role-from-browser
+user = User.new(name: params[:name], email: params[:email], role: 'user')
+
+== paid-from-browser
+payment = Stripe::PaymentIntent.retrieve(order.payment_id)
+order.update(paid: true) if payment.status == 'succeeded' && payment.amount == order.total
+
+== empty-code-accepted
+return head :bad_request if user.code.blank? || user.code != params[:code]
+
+== [sinatra] empty-code-accepted
+halt 400 if user.code.to_s.empty? || user.code != params[:code]
+
+== identity-from-browser
+order = current_user.orders.create(order_params)
+
+== password-change-no-check
+return head :forbidden unless user.authenticate(params[:current_password])
+
+== [sinatra] password-change-no-check
+halt 403 unless user.authenticate(params[:current_password])
+
+== code-no-limit
+return head :too_many_requests if user.code_tries >= 5
+
+== [sinatra] code-no-limit
+halt 429 if user.code_tries >= 5
+
+== secret-compared-plainly
+is_right = ActiveSupport::SecurityUtils.secure_compare(expected, received)
+
+== [sinatra] secret-compared-plainly
+is_right = Rack::Utils.secure_compare(expected, received)
+
+== used-twice-at-once
+changed = Coupon.where(code: code, used: false).update_all(used: true)
+return head :bad_request if changed.zero?
+
+== [sinatra] used-twice-at-once
+changed = Coupon.where(code: code, used: false).update_all(used: true)
+halt 400 if changed.zero?
+
+== token-in-redirect
+cookies[:token] = { value: token, httponly: true, secure: true, same_site: :lax }
+redirect_to '/welcome'
+
+== [sinatra] token-in-redirect
+response.set_cookie('token', value: token, httponly: true, secure: true, same_site: :lax)
+redirect '/welcome'
+
+== personal-answer-cached
+response.headers['Cache-Control'] = 'private, no-store'
+
+== mail-html-from-input
+html = "<p>#{ERB::Util.html_escape(message)}</p>"
+
+== csv-formula
+safe = text.match?(/\A[=+\-@\t\r]/) ? "'#{text}" : text
+
+== page-size-open
+size = [params.fetch(:limit, 20).to_i, 100].min
+
+== missing-record
+order = Order.find(params[:id]) # answers 404 when there is none
+
+== [sinatra] missing-record
+order = Order.find_by(id: params[:id]) or halt 404
+
+== left-open
+text = File.open(path) { |file| file.read }
+
+== money-rounding
+t.decimal :price, precision: 10, scale: 2
+
+== request-no-timeout
+http.read_timeout = 10
+
+== whole-user-sent
+render json: user.as_json(only: [:name, :avatar])
+
+== [sinatra] whole-user-sent
+user.to_json(only: [:name, :avatar])
+
+== query-in-loop
+orders = Order.includes(:user)
+
+== load-everything
+products = Product.order(:id).limit(20).offset(page * 20)
+
+== email-not-unique
+add_index :users, :email, unique: true
+
+== column-no-index
+add_index :orders, :user_id
+
+== hardcoded-localhost
+API_URL = ENV.fetch('API_URL')
+
+== test-no-check
+expect(total).to eq(42)
+
+== xpath-injection
+user = doc.at_xpath('//user[name=$name]', nil, name: name)
+
+== old-tls
+http.min_version = OpenSSL::SSL::TLS1_2_VERSION
+
+== ai-input-in-instructions
+messages: [{ role: 'system', content: RULES }, { role: 'user', content: question }]
+
+== [rails settings] error-details-leak
+config.consider_all_requests_local = false
+
+== [rails settings] weak-login-cookie
+Rails.application.config.session_store :cookie_store, key: '_app', secure: true, httponly: true, same_site: :lax
+
+== [rails settings] no-security-headers
+config.action_dispatch.default_headers['X-Frame-Options'] = 'SAMEORIGIN'
+
+== ssrf
+return head :bad_request unless URI.parse(url).host == 'api.your-partner.com'
+
+== [sinatra] ssrf
+halt 400 unless URI.parse(url).host == 'api.your-partner.com'
+
+== open-redirect
+redirect_to url_from(params[:next]) || root_path
+
+== [sinatra] open-redirect
+redirect params[:next].to_s.match?(%r{\A/(?![/\\])}) ? params[:next] : '/'
+
+== unsafe-deserialization
+data = JSON.parse(text)
+
+== csrf-off
+protect_from_forgery with: :exception
+
+== [sinatra] csrf-off
+use Rack::Protection::AuthenticityToken
+
+== change-by-link
+delete '/orders/:id', to: 'orders#destroy'
+
+== [sinatra] change-by-link
+delete '/orders/:id' do
+  …
+end
+
+== tls-check-off
+http.ca_file = 'company-ca.pem' # only for a service with a certificate of its own
+
+== code-from-input, code-from-text
+action = { 'open' => :open, 'close' => :close }[params[:name]]
+
+== weak-hash
+hash = OpenSSL::Digest::SHA256.hexdigest(data)
+
+== hardcoded-login
+user = User.find_by(email: params[:email])&.authenticate(params[:password])
+
+== personal-data-in-logs
+logger.info("Login of user #{user.id}")
+
+== swallowed-error
+rescue SocketError => e
+  logger.error(e)
+  raise
+
+== no-tests, few-tests
+it 'adds up the cart' do
+  expect(total([2, 3])).to eq(5)
+end
+
+== no-ci
+# .github/workflows/test.yml
+on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bundle install && bundle exec rspec
