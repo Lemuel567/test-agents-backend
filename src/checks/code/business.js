@@ -45,6 +45,8 @@ export function checkBusiness(app, fn, hit) {
       return null;
     }
     if (v.kind !== 'name') return null;
+    // stripe.Int64(amount), aws.Float64(price): the same number in another form
+    if (lang === 'go' && v.steps.length === 1 && /^(?:Int64|Float64|Int|String|NewFromFloat|NewFromInt|NewFromString)$/.test(v.steps[0].name) && v.steps[0].args) return firstSentIn(v.steps[0].args, depth);
     const own = sent.get(v.name);
     const steps = v.steps.filter((s) => !/^(?:multiply|setScale|doubleValue|intValue|to_[a-z]|toInt|toDouble|round|abs|Mul|negate)$/.test(s.name));
     if (own?.isNumber && !steps.length && !v.args) return { name: v.name, from: v.name };
@@ -55,6 +57,10 @@ export function checkBusiness(app, fn, hit) {
       const made = new RegExp(`(?<![\\w.])${v.name.replace(/\W/g, '')}(?:\\s*,\\s*\\w+)?\\s*:?=\\s*([^;\\n]*(?:getParameter|FormValue|PostForm|\\.Query|Request\\.Form|Request\\[|params\\[)[^;\\n]*)`).exec(text);
       if (made) return { name: v.name, from: v.name };
     }
+    return null;
+  }
+  function firstSentIn(args, depth) {
+    for (const x of args.flat()) { const found = sentNumber(x, depth + 1); if (found) return found; }
     return null;
   }
   function firstSent(seq) {

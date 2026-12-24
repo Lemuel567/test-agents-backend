@@ -15,7 +15,7 @@ const OLD_TLS = [
 // Two servers behind each other must agree on where a request ends. These settings let a server guess.
 const LOOSE = [
   [/(?<!['"`])\binsecureHTTPParser\s*:\s*true\b/, 'insecureHTTPParser: true'],
-  [/\b(?:node|nodemon|tsx|NODE_OPTIONS)\b[^\n]{0,200}--insecure-http-parser\b/, '--insecure-http-parser'],
+  [/\b(?:node|nodemon|tsx|NODE_OPTIONS)\b[^\n]{0,200}(?<=[\s'"`=])--insecure-http-parser\b/, '--insecure-http-parser'],
   [/^[ \t]*option\s+(accept-(?:invalid-http-request|unsafe-violations-in-http-request))\b/m, null],
   [/^[ \t]*(?:permit_unconventional_http_version|permit_unconventional_http_method|permit_obsolete_folding|strip_header_spaces)\s*=\s*True\b/m, null],
   [/\brejectIllegalHeader\s*=\s*["']false["']/, null],

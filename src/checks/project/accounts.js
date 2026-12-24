@@ -4,7 +4,7 @@ import { withoutComments } from '../text/reading.js';
 
 const CODE = /^(javascript|typescript|python|php|java|kotlin|csharp|go|ruby)$/;
 const RESET = /reset|forgot|recover/i;
-const TOKEN_NAME = /\b(?:reset_?(?:password_?|pass_?|pwd_?)?(?:token|code|key|hash|otp)|(?:password|pass|pwd)_?reset_?(?:token|code|key|hash|otp)?|forgot_?(?:password_?)?(?:token|code|otp|key))\b/gi;
+const TOKEN_NAME = /\b(?:reset_?(?:password_?|pass_?|pwd_?)?(?:token|code|key|hash|otp)|(?:password|pass|pwd)_?reset_?(?:token|code|key|hash|otp)?|forgot_?(?:password_?)?(?:token|code|otp|key)|(?:set|find(?:One|User)?_?by_?|get_?by_?|exists_?by_?|where)(?:password_?)?reset_?(?:password_?)?(?:token|code|key|hash|otp))\b/gi;
 
 // The address in the browser's request. Whoever sends the request can write anything there.
 const HOST = /\breq(?:uest)?\.(?:headers\.(?:host|origin|referer)\b|headers\[\s*['"](?:host|origin|x-forwarded-host)['"]\s*\]|(?:get|header)\(\s*['"](?:host|origin|x-forwarded-host)['"]\s*\)|hostname\b|host\b(?!_)|host_url\b|url_root\b|base_url\b|host_with_port\b)|\$_SERVER\[\s*['"](?:HTTP_HOST|SERVER_NAME)['"]\s*\]|\brequest\.getServerName\(\)|getHeader\(\s*"(?:Host|Origin)"\s*\)|\bRequest\.Host\b|\br\.Host\b/;
@@ -70,7 +70,9 @@ function checkEnd(files, report) {
   for (const file of files) {
     for (const m of file.text.matchAll(TOKEN_NAME)) {
       const around = file.text.slice(m.index, m.index + m[0].length + 60);
-      if (!/^\w+['"]?\]?\s*(?:=(?!=)|:|,)/.test(around) || /^\w+['"]?\s*[:=]\s*(?:null|None|undefined|''|"")/.test(around)) continue;
+      // Java and C# declare a field, and Go and Ruby have a line for it in a table.
+      const isField = !/script$/.test(file.lang) && /^\w+\s*(?:;|\(|\{\s*get\b|\*?string\b)|^\w+["']\s*[,\n)]/.test(around);
+      if ((!isField && !/^\w+['"]?\]?\s*(?:=(?!=)|:|,)/.test(around)) || /^\w+['"]?\s*[:=]\s*(?:null|None|undefined|''|"")/.test(around)) continue;
       first ??= { file, index: m.index, name: m[0] };
     }
   }

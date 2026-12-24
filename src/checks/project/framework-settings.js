@@ -1,4 +1,4 @@
-// Settings of Spring, ASP.NET, Rails and Go apps.
+// Settings of Spring, ASP.NET, Rails, Go and PHP apps.
 import { looksLikeSecret } from '../secret-shapes.js';
 import { withoutComments } from '../text/reading.js';
 
@@ -7,7 +7,7 @@ const isDotnet = (f) => /^web(\.release|\.production)?\.config$/i.test(f.name) |
 const isRails = (f) => /(^|\/)config\/(environments\/production|initializers\/\w+|application)\.rb$/.test(f.path);
 const FOR_WORK = /[-_.](dev(elopment)?|test(ing)?|local|ci|docker|h2|debug)\b/i; // application-dev.yml, appsettings.Development.json
 
-export const isFrameworkSetting = (f) => !f.isTest && (isSpring(f) || isDotnet(f) || isRails(f) || OPEN_TO_ALL.some(([lang, pattern]) => lang === f.lang && pattern.test(f.text)));
+export const isFrameworkSetting = (f) => !f.isTest && (isSpring(f) || isDotnet(f) || isRails(f) || OPEN_TO_ALL.some(([lang, pattern, , , , place]) => lang === f.lang && (!place || place.test(f.path)) && pattern.test(f.text)));
 
 // The part after the colon in ${JWT_SECRET:abc} is used when the setting is missing.
 const NEEDS_VALUE = /SECRET|JWT_?KEY|TOKEN|PASSWORD|PRIVATE|API_?KEY|SIGNING/i;
@@ -26,14 +26,18 @@ const OPEN_TO_ALL = [
   ['csharp', /\[ValidateInput\(\s*false\s*\)\]/, 'input-check-off', 'likely', '[ValidateInput(false)]'],
   ['csharp', /\.UseDirectoryBrowser\(/, 'directory-listing', 'confirmed', 'UseDirectoryBrowser() shows every file name'],
   ['php', /\bphpinfo\s*\(/, 'inside-page-open', 'likely', 'phpinfo() shows all settings of the server'],
+  ['php', /^[ \t]*['"]debug['"]\s*=>\s*true\b/m, 'debug-mode-on', 'confirmed', "'debug' => true", /(?:^|\/)config\/app\.php$/],
+  ['php', /^[ \t]*['"]debug['"]\s*=>[^\n]{0,40}\benv\(\s*['"]APP_DEBUG['"]\s*,\s*true\s*\)/m, 'debug-mode-on', 'potential', 'It is on when APP_DEBUG is missing', /(?:^|\/)config\/app\.php$/],
+  ['php', /\bdefine\s*\(\s*['"]WP_DEBUG['"]\s*,\s*true\s*\)(?![\s\S]{0,3000}?['"]WP_DEBUG_DISPLAY['"]\s*,\s*false)/i, 'debug-mode-on', 'likely', 'WP_DEBUG is on. Set it to false on the live site'],
+  ['php', /\bdefine\s*\(\s*['"]YII_DEBUG['"]\s*,\s*true\s*\)/, 'debug-mode-on', 'likely', 'YII_DEBUG is on. Take the line out on the live site'],
 ];
 
 export function readFramework(file, project, hit) {
   if (isSpring(file)) readSpring(file, project, hit);
   if (isDotnet(file)) readDotnet(file, hit);
   if (isRails(file)) readRails(file, hit);
-  for (const [lang, pattern, rule, certainty, note] of OPEN_TO_ALL) {
-    const m = lang === file.lang ? pattern.exec(withoutComments(file.text, lang)) : null;
+  for (const [lang, pattern, rule, certainty, note, place] of OPEN_TO_ALL) {
+    const m = lang === file.lang && (!place || place.test(file.path)) ? pattern.exec(withoutComments(file.text, lang)) : null;
     if (m) hit(rule, m.index + m[0].search(/\S/), certainty, note);
   }
 }

@@ -158,7 +158,7 @@ export function valueAt(text, at) {
       if (close < 0) return text.slice(at, end).trim();
       i = close;
     } else if (c === ')' || c === ']' || c === '}' || c === ';' || c === ',') break;
-    else if (c === '\n' && !/^\s*(?:[.?:&|+]|->|\?\?|and\b|or\b|if\b)/.test(text.slice(i + 1, i + 60)) && !/(?:[=(,&|+?:]|=>|\breturn|\bawait)\s*$/.test(text.slice(Math.max(at, i - 12), i))) break;
+    else if (c === '\n' && !/^\s*(?:[.?:&|+]|->|\?\?|and\b|or\b|if\b[^\n]*\belse\b)/.test(text.slice(i + 1, i + 200)) && !/(?:[=(,&|+?:]|=>|\breturn|\bawait)\s*$/.test(text.slice(Math.max(at, i - 12), i))) break;
   }
   return text.slice(at, Math.min(i, end)).trim();
 }
@@ -270,11 +270,16 @@ function readSqlSettings({ text }, names, put) {
   }
   for (const m of text.matchAll(/\bupdate\s+[\w."`[\]]+\s+set\s+([^;"`]{1,1500})/gi)) {
     let n = 0;
-    for (const part of m[1].split(/\bwhere\b/i)[0].split(',')) {
+    // 'UPDATE users SET role = ?' ends at the quote that it began with.
+    const quote = /(["'`])\s*$/.exec(text.slice(Math.max(0, m.index - 30), m.index))?.[1];
+    const cut = quote ? m[1].indexOf(quote) : -1;
+    const sets = cut < 0 ? m[1] : m[1].slice(0, cut);
+    const after = m.index + m[0].length - m[1].length + sets.length;
+    for (const part of sets.split(/\bwhere\b/i)[0].split(',')) {
       const p = /^\s*["'`[]?(\w+)["'`\]]?\s*=\s*(\S+)/.exec(part);
       if (!p) continue;
       if (isName.test(p[1])) {
-        const value = VALUE.test(p[2]) ? behind(m.index + m[0].length)[n] : p[2].replace(/^['"]\{?|\}?['"]$/g, '');
+        const value = VALUE.test(p[2]) ? behind(after)[n] : p[2].replace(/^['"]\{?|\}?['"]$/g, '');
         if (value) put(p[1], m.index, /^['"]/.test(p[2]) && !/\$/.test(value) ? `'${value}'` : value, 'sql');
       }
       if (VALUE.test(p[2])) n++;

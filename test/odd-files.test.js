@@ -136,9 +136,16 @@ test('the checks on who decides what take no long time for functions made of one
   }
 });
 
+const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(`${dir}/${n}`).isDirectory() ? walk(`${dir}/${n}`) : [`${dir}/${n}`]));
+const src = new URL('../src', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');
+
+// In /=\s*(?!null)/ the \s* simply takes one space less, and "= null" is not left out after all. Write /=(?!\s*null)/.
+test('no pattern leaves something out in a way that a space undoes', () => {
+  const wrong = walk(src).filter((f) => f.endsWith('.js')).flatMap((f) => readFileSync(f, 'utf8').split('\n').flatMap((l, i) => (/(?:\\s|\[ \\t\])[*?]\(\?!(?!\(?(?:\?:)?(?:\\s|\[ \\t\]))/.test(l) ? [`${f}:${i + 1}`] : [])));
+  assert.deepEqual(wrong, []);
+});
+
 test('no pattern looks for the start of a line in a way that skips empty lines', () => {
-  const walk = (dir) => readdirSync(dir).flatMap((n) => (statSync(`${dir}/${n}`).isDirectory() ? walk(`${dir}/${n}`) : [`${dir}/${n}`]));
-  const src = new URL('../src', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');
   const wrong = walk(src).filter((f) => f.endsWith('.js')).flatMap((f) => readFileSync(f, 'utf8').split('\n').flatMap((l, i) => (/(?:\/|\||\(|raw`)\^\\s[*+][^\n]*\/[giu]*m[giu]*[,.)]/.test(l.replace(/\/[^/\n]*\/[giu]*(?=[,.)])/g, (m) => (/^\/\^\\s[*+]/.test(m) ? '' : m))) ? [`${f}:${i + 1}`] : [])));
   assert.deepEqual(wrong, []);
 });

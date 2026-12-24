@@ -1,9 +1,11 @@
-// Questions to a directory of users (LDAP) and to XML files (XPath) that are put together from text, in every language.
-import { brief } from './reading.js';
+// Questions to a directory of users (LDAP), to XML files (XPath) and to MongoDB that are put together from text, in every language.
+import { brief, withoutComments } from './reading.js';
 
 const CODE = /^(javascript|typescript|python|php|java|kotlin|scala|csharp|go|ruby)$/;
-const LDAP = /ldap|DirectorySearcher|javax\.naming\.directory/i;
-const XPATH = /xpath|SelectSingleNode|SelectNodes|selectNodes/i;
+const LDAP = /ldap|DirectorySearcher|javax\.naming\.directory|InitialDirContext|\bSearchControls\b/i;
+const XPATH = /xpath|SelectSingleNode|SelectNodes|selectNodes|\b(?:xml|html)query\b/i;
+// MongoDB runs the text behind $where as code.
+const WHERE = /["'`]?\$where["'`]?\s*(?:=>|:|,)\s*[@$fr]{0,2}$/;
 // Scripts that click through pages or collect them also use XPath, but nobody's input is at stake there.
 const ROBOT = /selenium|webdriver|playwright|puppeteer|cypress|scrapy|appium|document\.evaluate/i;
 const CLEANS_LDAP = /escape_?filter|ldap_escape|EscapeFilter|filterEncode|encodeForLDAP|escape_?ldap|ldap-escape|LdapFilterEncode|ldapEscape/i;
@@ -21,10 +23,10 @@ const XPATH_TEXT = /\/{1,2}[\w*:@.-]+(?:\/[\w*:@.-]+)*\s*\[/;
 
 export default {
   id: 'lookups',
-  surface: 'Lookups in directories (LDAP) and XML files',
+  surface: 'Lookups in directories (LDAP), XML files and MongoDB scripts',
   fields: ['security'],
-  notApplicable: 'The app does not look things up in a directory (LDAP) or with XPath.',
-  applies: (project) => project.files.some((f) => usable(f) && (LDAP.test(f.text) || XPATH.test(f.text))),
+  notApplicable: 'The app does not look things up in a directory (LDAP), with XPath or with a MongoDB script.',
+  applies: (project) => project.files.some((f) => usable(f) && (LDAP.test(f.text) || XPATH.test(f.text) || f.text.includes('$where'))),
 
   async run({ project, report }) {
     for (const file of project.files) {
@@ -33,8 +35,14 @@ export default {
         [LDAP.test(file.text) && !CLEANS_LDAP.test(file.text), LDAP_TEXT, LDAP_SPOT, 'ldap-injection'],
         [XPATH.test(file.text) && !CLEANS_XPATH.test(file.text) && !ROBOT.test(file.text), XPATH_TEXT, XPATH_SPOT, 'xpath-injection'],
       ].filter(([isUsed]) => isUsed);
-      if (!look.length) continue;
+      const runsScripts = !/script$/.test(file.lang) && file.text.includes('$where'); // JavaScript has its own check for this.
+      if (!look.length && !runsScripts) continue;
       for (const { text, holes, index } of textsWithHoles(file)) {
+        if (runsScripts && WHERE.test(file.text.slice(Math.max(0, index - 40), index))) {
+          const from = holes.find((h) => FROM_REQUEST.test(h.expression)) ?? holes.find((h) => TYPED.test(h.expression));
+          if (from) report({ rule: 'nosql-injection', file: file.path, line: file.lineAt(index), certainty: 'likely', note: `${brief(from.expression)} becomes part of the script behind $where` });
+          continue;
+        }
         for (const [, shape, spot, rule] of look) {
           if (!shape.test(text)) continue;
           const bad = holes.filter((h) => spot.test(h.before) && !FIXED.test(h.expression) && !/\b(?:int|Number|parseInt|intval|Integer\.parseInt|strconv\.\w+)\s*\(/.test(h.expression));
@@ -50,7 +58,8 @@ const usable = (f) => !f.isTest && CODE.test(f.lang);
 
 // Texts with something put into them: { text, holes: [{ expression, before }], index }. The parts of a joined text count as one.
 export function textsWithHoles(file) {
-  const { lang, text: code } = file;
+  const { lang } = file;
+  const code = withoutComments(file.text, lang);
   const out = [];
   const pattern = lang === 'python' ? /(?<!\w)([rbuf]{0,2})("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')/gi : /(\$?@?)("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)/g;
   let last = null;

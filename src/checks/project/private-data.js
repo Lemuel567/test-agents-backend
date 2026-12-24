@@ -6,16 +6,21 @@ const ENCRYPTS = /encrypt|cipher|pgcrypto|pgp_sym|fernet|\bkms\b|\bvault\b|token
 
 // How each kind of database code declares a field, or saves one.
 const DECLARATIONS = [
-  { langs: /^(javascript|typescript)$/, when: /\bSchema\(|\bsequelize\b|\bDataTypes\b|\bdefineModel\b|\b(pg|mysql|sqlite)Table\(/i, re: String.raw`^\s*['"]?(${FIELD})['"]?\s*:\s*(?:\{|\[?\s*(?:String|Number|DataTypes|Sequelize|Schema|Types)\b(?!\()|(?:text|varchar|char|integer|int|bigint|numeric|string)\()` },
-  { langs: /^typescript$/, when: /@(Entity|Schema|Table)\(/, re: String.raw`^\s*(?:@\w+\([^)]*\)\s*)?(?:public\s+|private\s+)?(${FIELD})[?!]?\s*:\s*(?:string|number)\b` },
-  { langs: /^(javascript|typescript)$/, when: /\$set\b|\binsert(One|Many)?\(|\bupdate(One)?\(|\.save\(/, re: String.raw`^\s*\w+\.(${FIELD})\s*=\s*(?:\w+|req\.body\.\w+)\s*;?\s*$` },
-  { langs: /^schema$/, when: /\bmodel\s+\w+\s*\{/, re: String.raw`^\s*(${FIELD})\s+(?:String|Int|BigInt)\b` },
-  { langs: /^python$/, when: /models\.Model|\bdb\.Model|declarative_base|DeclarativeBase|\bBase\b|SQLModel/, re: String.raw`^\s*(${FIELD})\s*(?::\s*[\w.\[\]]+\s*)?=\s*(?:\w+\.)*(?:CharField|TextField|IntegerField|BigIntegerField|Column|mapped_column|Field)\(` },
+  { langs: /^(javascript|typescript)$/, when: /\bSchema\(|\bsequelize\b|\bDataTypes\b|\bdefineModel\b|\b(pg|mysql|sqlite)Table\(/i, re: String.raw`^[ \t]*['"]?(${FIELD})['"]?\s*:\s*(?:\{|\[?\s*(?:String|Number|DataTypes|Sequelize|Schema|Types)\b(?!\()|(?:text|varchar|char|integer|int|bigint|numeric|string)\()` },
+  { langs: /^typescript$/, when: /@(Entity|Schema|Table)\(/, re: String.raw`^[ \t]*(?:@\w+\([^)]*\)\s*)?(?:public\s+|private\s+)?(${FIELD})[?!]?\s*:\s*(?:string|number)\b` },
+  { langs: /^(javascript|typescript)$/, when: /\$set\b|\binsert(One|Many)?\(|\bupdate(One)?\(|\.save\(/, re: String.raw`^[ \t]*\w+\.(${FIELD})\s*=\s*(?:\w+|req\.body\.\w+)\s*;?\s*$` },
+  { langs: /^schema$/, when: /\bmodel\s+\w+\s*\{/, re: String.raw`^[ \t]*(${FIELD})\s+(?:String|Int|BigInt)\b` },
+  { langs: /^python$/, when: /models\.Model|\bdb\.Model|declarative_base|DeclarativeBase|\bBase\b|SQLModel/, re: String.raw`^[ \t]*(${FIELD})\s*(?::\s*[\w.\[\]]+\s*)?=\s*(?:\w+\.)*(?:CharField|TextField|IntegerField|BigIntegerField|Column|mapped_column|Field)\(` },
   { langs: /^php$/, when: /\bBlueprint\b/, re: String.raw`\$table->(?:string|text|char|integer|bigInteger|unsignedBigInteger)\(\s*['"](${FIELD})['"]` },
-  { langs: /^ruby$/, when: /create_table|add_column|ActiveRecord/, re: String.raw`(?:\bt\.(?:string|text|integer|bigint)\s+|add_column\s+:\w+,\s*):(${FIELD})\b` },
+  { langs: /^ruby$/, when: /create_table|add_column|ActiveRecord/, re: String.raw`(?:\bt\.(?:string|text|integer|bigint)\s+|add_column\s+[:'"]\w+['"]?,\s*)[:'"](${FIELD})\b` },
   { langs: /^(java|kotlin)$/, when: /@(Entity|Document|Table)\b/, re: String.raw`\b(?:private|protected|public|var|val)\s+(?:(?:String|Long|long|Integer|int|BigInteger)\s+)?(${FIELD})\s*[;:=]` },
+  { langs: /^csharp$/, when: (text, project) => /\[Table\(|\bDbSet</.test(text) || [...text.matchAll(/\bclass\s+(\w+)/g)].some((m) => entitiesOf(project).has(m[1])), re: String.raw`\bpublic\s+(?:virtual\s+|required\s+)*(?:string|long|int)\??\s+(${FIELD})\s*\{` },
+  { langs: /^go$/, when: /gorm\.Model|`[^`\n]*\b(?:gorm|db|bson):"/, re: String.raw`^[ \t]*(${FIELD})\s+\*?(?:string|u?int(?:32|64)?|sql\.Null\w+)\b` },
   { langs: /^./, when: /\bcreate\s+table\b/i, re: String.raw`^[\s"'(]*[\x60"\[]?(${FIELD})[\x60"\]]?\s+(?:var)?(?:char|text|int|bigint|numeric|decimal|nvarchar|string|character)\w*` },
 ].map((d) => ({ ...d, re: new RegExp(d.re, 'gim') }));
+
+// DbSet<Customer> Customers: the classes that Entity Framework keeps in tables
+const entitiesOf = (project) => project.ask('dotnet tables', (text) => new Set([...text.matchAll(/\bDbSet<\s*(?:[\w.]+\.)?(\w+)\s*>/g)].map((m) => m[1])));
 
 const withoutComments = (text, lang) => text.replace(/^python$|^ruby$/.test(lang) ? /^[ \t]*#.*$/gm : /\/\*[\s\S]*?\*\/|^[ \t]*(?:\/\/|--).*$/gm, (m) => m.replace(/[^\n]/g, ' '));
 
@@ -55,7 +60,7 @@ export default {
       let text = null;
       const seen = new Set();
       for (const d of DECLARATIONS) {
-        if (!d.langs.test(file.lang) || !d.when.test(file.text)) continue;
+        if (!d.langs.test(file.lang) || !(typeof d.when === 'function' ? d.when(file.text, project) : d.when.test(file.text))) continue;
         text ??= withoutComments(file.text, file.lang);
         if (ENCRYPTS.test(text)) break;
         for (const m of text.matchAll(d.re)) {

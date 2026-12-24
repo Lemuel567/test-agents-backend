@@ -429,7 +429,7 @@ export default {
     field, severity: 'medium', cwe: 'CWE-384', cvss: V('AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N'),
     title: 'Logging in keeps the old session',
     why: "If someone plants a session number in a visitor's browser first, that same number is logged in once the visitor logs in, and both of them can use it.",
-    fix: 'Start a new session at login: req.session.regenerate() in Express, session_regenerate_id(true) in PHP, request.changeSessionId() in Java, reset_session in Rails.',
+    fix: 'Start a new session at login: req.session.regenerate() in Express, session_regenerate_id(true) in PHP, request.session.cycle_key() in Django, request.changeSessionId() in Java, reset_session in Rails.',
     example: 'req.session.regenerate(() => { req.session.userId = user.id; res.redirect("/"); })',
   },
   'no-password-rule': {

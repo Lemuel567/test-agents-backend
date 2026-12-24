@@ -113,6 +113,11 @@ function checkFile(info, trace, project, usesMongo, report) {
 
   checkImports(file, lines, hit);
   checkUnreachable(lines, hit);
+  // Django: request.session["user_id"] = user.id
+  if (/check_password\(|\bpassword\b/.test(file.text) && !/\bcycle_key\(|session\.flush\(|\b(?:auth_)?login\(\s*(?:self\.)?request\b/.test(file.text) && /\bdjango\b/.test(file.text)) {
+    const l = lines.find((x) => /\brequest\.session\[\s*["'](?:\w*(?:user|uid|login|logged|auth|admin|account|member|customer)\w*|id)["']\s*\]\s*=(?!=|\s*(?:None\b|False\b|["']{2}\s*$))/i.test(x.code));
+    if (l) hit('session-not-renewed', l.line, 'potential', 'Call request.session.cycle_key() first');
+  }
 
   // --- Errors that disappear ---
   for (let i = 0; i < lines.length - 1; i++) {

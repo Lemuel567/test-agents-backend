@@ -8,7 +8,7 @@ import { plainOf } from './words.js';
 
 const SHELLS = /["'`](?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh|ash|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)["'`]/i;
 const TAG = /<\/?[a-z!][^>]*>?/i;
-const NOT_PAGE = /application\/(?:json|xml|pdf|octet-stream)|text\/(?:plain|csv|xml)|MediaType\.(?:APPLICATION_JSON|TEXT_PLAIN)|\.json\b.*Content-Disposition/i;
+const NOT_PAGE = /application\/(?:json|xml|pdf|octet-stream)|text\/(?:plain|csv|xml)|MediaType\.(?:APPLICATION_JSON|TEXT_PLAIN)|\.json\b.{0,300}Content-Disposition/i;
 const OWN_ADDRESS = /refer+er|UrlReferrer|\.(?:url|fullpath|original_url|path|Path|URL\.String\(\)|URL\.Path|RequestURI|getRequestURI\(\)|getRequestURL\(\)|getServletPath\(\)|GetDisplayUrl\(\)|GetEncodedUrl\(\)|RawUrl|Url)$/i;
 const JVM = { java: true, kotlin: true };
 
@@ -60,10 +60,20 @@ const SAFE_QUERY = /(?:FromSqlInterpolated|ExecuteSqlInterpolated\w*|FromSql|Exe
 const RUNS_CODE = {
   java: [[/\.eval\(\)$|^new GroovyShell\(\)\.\w+\(\)$|\.evaluate\(\)$/, 0, 'code-from-input', /ScriptEngine|Groovy|javax\.script|Nashorn|MVEL|JexlEngine/], [/\.parseExpression\(\)$|^Ognl\.\w+\(\)$|^MVEL\.\w+\(\)$/, 0, 'code-from-input'], [/^Class\.forName\(\)$|\.loadClass\(\)$/, 0, 'code-from-input'], [/^Velocity\.evaluate\(\)$|(?:^|\.)evaluate\(\)$/, 3, 'template-injection', /Velocity/], [/^new Template\(\)$/, 1, 'template-injection', /freemarker/]],
   csharp: [[/^CSharpScript\.\w+\(\)$|^(?:System\.)?Activator\.CreateInstance\(\)$|^Type\.GetType\(\)$|^Assembly\.Load\w*\(\)$/, 0, 'code-from-input'], [/Razor\w*(?:\.\w+)*\.(?:Parse|RunCompile|Compile\w*)\(\)$/, 0, 'template-injection']],
-  go: [[/^template\.New\(\)(?:\.\w+\(\))*\.Parse\(\)$|^template\.Must\(\)$/, 0, 'template-injection']],
+  go: [[/^template\.New\(\)(?:\.\w+\(\))*\.Parse\(\)$|^template\.Must\(\)$/, 0, 'template-injection'], [/\.(?:RunString|RunScript|Eval|DoString|Run)\(\)$/, 0, 'code-from-input', /dop251\/goja|robertkrimen\/otto|gopher-lua|traefik\/yaegi|v8go/]],
   ruby: [[/^(?:eval|instance_eval|class_eval|module_eval)\(\)$|\.(?:instance_eval|class_eval|module_eval|eval)\(\)$|\.(?:send|public_send|__send__|const_get)\(\)$|^(?:send|public_send)\(\)$/, 0, 'code-from-input'], [/^ERB\.new\(\)$|^(?:Slim|Haml|Liquid)\.\w+\.(?:new|parse)\(\)$/, 0, 'template-injection']],
 };
 RUNS_CODE.kotlin = RUNS_CODE.java;
+
+// Text that becomes a search in MongoDB: [call, argument]
+const TEXT_SEARCHES = {
+  java: [[/(?:^|\.)(?:BasicDBObject|Document|BsonDocument|JSON)\.parse\(\)$|^new (?:BasicQuery|BasicUpdate)\(\)$/, 0]],
+  kotlin: [[/(?:^|\.)(?:BasicDBObject|Document|BsonDocument|JSON)\.parse\(\)$|^(?:BasicQuery|BasicUpdate)\(\)$/, 0]],
+  csharp: [[/(?:^|\.)BsonDocument\.Parse\(\)$|^new JsonFilterDefinition\w*\(\)$/, 0]],
+  go: [[/^bson\.UnmarshalExtJSON\(\)$/, 0]],
+  ruby: [],
+};
+const USES_MONGO = /mongo|bson|BasicDBObject|\bBasicQuery\b/i;
 
 const SEARCHES = /\.(?:Find|FindOne|FindOneAnd\w+|UpdateOne|UpdateMany|DeleteOne|DeleteMany|CountDocuments|find|findOne|updateOne|updateMany|deleteOne|deleteMany|countDocuments)\(\)$/;
 
@@ -127,7 +137,7 @@ export function checkSinks(s, env, hit) {
     }
     if (list[k + 1]?.op === '%' && lang === 'ruby') holes.push({ seq: list.slice(k + 2), before: plain.split(/%[sd]/)[0] });
     if (FORMATS.test(path)) {
-      const spots = plain.split(/%[-\d.]*[svdq]|\{\d+[^}]*\}/);
+      const spots = plain.split(/%[-\d.]*[svdq]|\{\d+[^}]{0,40}\}/);
       const others = step.args.filter((a) => a !== list && !(a.length === 1 && a[0].kind === 'text' && a[0] === t));
       const from = step.args.indexOf(list) + 1;
       step.args.slice(from).forEach((a, i) => others.includes(a) && holes.push({ seq: a, before: spots.slice(0, i + 1).join('x') }));
@@ -189,6 +199,10 @@ export function checkSinks(s, env, hit) {
     if (SEARCHES.test(path) && /mongo|bson/i.test(info.text)) { // Mongo: { "name": { "$ne": "" } } sent in place of a name
       const from = args.map((a) => bad(a, 'code')).find((x) => x?.isWhole && !x.isObject && /^(?:primitive\.|bson\.)[MD]$|^map\[|^interface|^Map<|Document$|^JObject$/.test(x.type ?? ''));
       if (from) hit('nosql-injection', line(v), 'likely', `${env.name(from)} goes into the search as it was sent`);
+    }
+    if (USES_MONGO.test(info.text)) for (const [re, which] of TEXT_SEARCHES[lang]) {
+      const from = re.test(path) ? pick(args, which).map((a) => bad(a, 'code')).find(Boolean) : null;
+      if (from) hit('nosql-injection', line(v), 'likely', `${env.name(from)} becomes part of the search`);
     }
     for (const [re, which] of FILES[lang]) {
       if (!re.test(path) || own()) continue;

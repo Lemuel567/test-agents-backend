@@ -6,6 +6,7 @@ import { checkAnswers } from './answers.js';
 import { checkBusiness } from './business.js';
 import { createApp, follow, handOver, passOn } from './follow.js';
 import { checkHabits, checkMoneyTypes, checkShared } from './habits.js';
+import { checkComparisons, checkUnreachable } from './logic.js';
 import { checkPasswords } from './passwords.js';
 import { FLOW_LANGS, readCode } from './read.js';
 import { routesOf } from './routes.js';
@@ -16,7 +17,7 @@ import { codeOf } from './text.js';
 
 const ROUNDS = 25; // A value that goes through more functions than this is lost sight of.
 const LIMIT_MS = 60_000;
-const PER_FUNCTION = [checkShape, checkPasswords, checkAnswers, checkHabits, checkBusiness];
+const PER_FUNCTION = [checkShape, checkPasswords, checkAnswers, checkHabits, checkBusiness, checkUnreachable, checkComparisons];
 const PER_FILE = [checkUnused, checkShared, checkMoneyTypes];
 
 export { FLOW_LANGS };

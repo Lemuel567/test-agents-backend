@@ -3,6 +3,7 @@ import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
 import { isSecretSetting, isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { readPhp } from './php-code.js';
+import { checkPhpHabits } from './php-habits.js';
 import { assignmentIn, createPhpApp, followPhp, passOn } from './php-input.js';
 import { brief, callsIn, CODE_WORD, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
 
@@ -42,6 +43,7 @@ function checkFile(info, app, project, changed) {
   const hits = [];
   const hit = (rule, line, certainty, note, secrets) => hits.push({ rule, file: file.path, line, certainty, note, secrets });
   const hashes = /password_hash|password_verify|Hash::|bcrypt/i.test(whole) || project.hashesPasswords;
+  const usesMongo = /MongoDB\\|mongodb|MongoClient/i.test(whole) || project.ask('php uses MongoDB', (text) => /MongoDB\\Client|MongoDB\\Driver|new\s+MongoClient/.test(text));
 
   followPhp(info, app, (s, i, tools) => {
     const { taintOf, checked } = tools;
@@ -119,6 +121,26 @@ function checkFile(info, app, project, changed) {
     if (/\b(die|exit|echo|print)\b[\s\S]*(mysqli_error|mysql_error|->error\b|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
     if (/^\s*extract\s*\(\s*\$_(GET|POST|REQUEST)/.test(code)) hit('mass-assignment', line, 'confirmed', 'extract() lets visitors set any variable');
     for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate)$/)) if (/\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) hit('mass-assignment', line, 'likely', 'The whole request is passed on');
+    // Twig: $twig->createTemplate($text), Laravel: Blade::render($text)
+    for (const c of callsIn(bare, /->createTemplate$|(?:^|\\)Blade::(?:render|compileString)$/)) {
+      const from = taintOf(c.args[0] ?? '', 'code');
+      if (from) hit('template-injection', line, 'likely', `${from} becomes part of the template`);
+    }
+    // Entities in the XML are filled in, also from files on the server.
+    for (const c of callsIn(code, /^simplexml_load_(?:string|file)$|->(?:loadXML|load|XML|open)$/)) if (/\bLIBXML_(?:NOENT|DTDLOAD|DTDATTR)\b/.test(c.inside)) hit('xxe', line, taintOf(c.args[0] ?? '', 'code') || /php:\/\/input|\$_(?:POST|FILES|GET)\b/.test(whole) ? 'likely' : 'potential', /LIBXML_\w+/.exec(c.inside)[0]);
+    if (/\blibxml_disable_entity_loader\(\s*false\s*\)|setParserProperty\([^()]*SUBST_ENTITIES\s*,\s*true/i.test(code)) hit('xxe', line, 'likely');
+    // $users->findOne(['email' => $_POST['email']]): a list sent in place of a name changes the search.
+    if (usesMongo) for (const c of callsIn(bare, /->(?:find|findOne|updateOne|updateMany|deleteOne|deleteMany|countDocuments|findOneAnd\w+)$/)) {
+      const value = [...c.inside.matchAll(/=>(?!\s*(?:\(\s*(?:string|int|float)\s*\)|strval|\[|new\b))\s*([^,\]]{2,200}\]?)/g)].map((m) => m[1]).find((v) => !/^(?:strval|intval|trim|htmlspecialchars|strtolower|md5|sha1|filter_\w+)\(/.test(v.trim()) && !checked(v) && taintOf(v, 'code'));
+      if (value) hit('nosql-injection', line, 'likely', `${taintOf(value, 'code')} goes into the search as it was sent`);
+    }
+    if (/header\s*\(\s*["']Access-Control-Allow-Origin:/i.test(code)) {
+      const isAny = /Allow-Origin:\s*\*/i.test(code);
+      const isSame = /Allow-Origin:\s*(?:["']\s*\.\s*|\{?)\$_SERVER\[\s*["']?HTTP_ORIGIN/i.test(code) && !/in_array|allowed|preg_match|parse_url|===?\s*\$_SERVER|HTTP_ORIGIN["']?\]\s*[!=]==?/i.test(whole);
+      const withLogin = /Access-Control-Allow-Credentials:\s*true/i.test(whole);
+      if (isAny) hit('cors-any-site', line, 'confirmed');
+      else if (isSame) hit(withLogin ? 'cors-any-site-login' : 'cors-any-site', line, 'confirmed', 'Every website that asks is allowed');
+    }
     if (/\$guarded\s*=\s*(\[\s*\]|array\(\s*\))/.test(code)) hit('mass-assignment', line, 'likely', '$guarded = [] lets every field be filled in');
     for (const c of callsIn(code, /^(md5|sha1|crypt)$/)) if (PASSWORD.test(c.inside)) hit('fast-password-hash', line, 'likely', `Uses ${c.name}()`);
     const fast = /\bhash\s*\(\s*['"](md5|sha1|sha256|sha512)['"]\s*,[^)]*pass/i.exec(code);
@@ -153,6 +175,7 @@ function checkFile(info, app, project, changed) {
     const index = file.text.indexOf(m[0]);
     hit('hardcoded-secret', index < 0 ? 1 : file.lineAt(index), 'likely', `The value of "${m[1]}" is written out`, [m[2]]);
   }
+  checkPhpHabits(info, project, hit);
   // getenv('JWT_SECRET') ?: 'dev', $_ENV['JWT_SECRET'] ?? 'dev', env('JWT_SECRET', 'dev')
   for (const m of whole.matchAll(/(?:\bgetenv\(\s*['"](\w+)['"]\s*\)|\$_(?:ENV|SERVER)\[\s*['"](\w+)['"]\s*\])\s*(?:\?\?|\?:)\s*(['"])([^'"\n]{3,200})\3|\benv\(\s*['"](\w+)['"]\s*,\s*(['"])([^'"\n]{3,200})\6\s*\)/g)) {
     const name = m[1] ?? m[2] ?? m[5];

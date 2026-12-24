@@ -1,5 +1,5 @@
 // Whether the app has tests, and whether they really check something.
-import { closing } from '../text/reading.js';
+import { closing, withoutComments } from '../text/reading.js';
 import { unreadIn } from '../text/unread.js';
 
 // Only at the start of a line. A test inside a text, such as sample code, does not count.
@@ -48,10 +48,69 @@ export default {
     for (const file of tests) {
       if (/^(javascript|typescript|vue|svelte)$/.test(file.lang)) readJsTests(file, report);
       else if (file.lang === 'python') readPythonTests(file, report);
-      else for (const m of file.text.matchAll(/@(Ignore|Disabled)\b|\bt\.Skip\(|\[Ignore|Skip\s*=\s*"|\bxit\s|\bxdescribe\b|#\[ignore\b|\bXCTSkip\b/g)) report({ rule: 'skipped-test', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed' });
+      else readOtherTests(file, report);
     }
   },
 };
+
+const SKIPPED = /@(?:Ignore|Disabled)\b|\bt\.Skip(?:Now|f)?\(|\[Ignore|Skip\s*=\s*"|\bxit\s|\bxdescribe\b|#\[ignore\b|\bXCTSkip\b|->markTest(?:Skipped|Incomplete)\(|^[ \t]*skip(?:\(?\s*['"]|\s*$)/gm;
+// What stands in front of a test.
+const MARKS = {
+  java: /@(?:Test|ParameterizedTest|RepeatedTest)\b(?!\s*\([^()]{0,200}\bexpected)/g,
+  csharp: /\[(?:Fact|Theory|Test|TestMethod)\]|\[TestCase\(/g,
+  go: /^func\s+(?=Test[A-Z_]\w*\s*\(\s*\w+\s+\*testing\.T\s*\))/gm,
+  php: /\bfunction\s+(?=test\w+\s*\()|#\[Test\]/g,
+};
+MARKS.kotlin = MARKS.java;
+
+// The name of the function behind @Test or [Fact], and the bracket that opens its body.
+function testAfter(text, from, lang) {
+  let name = '';
+  for (let i = from; i < Math.min(text.length, from + 3000); i++) {
+    const c = text[i];
+    if (c === '"' || c === '`') {
+      const end = text.indexOf(c, i + 1);
+      if (end < 0) return null;
+      if (c === '`') name = text.slice(i + 1, end); // fun `adds a product`()
+      i = end;
+    } else if (c === '(' || c === '[') {
+      const end = closing(text.slice(0, i + 3000), i);
+      if (end < 0) return null;
+      if (c === '(') name = /(\w+)\s*$/.exec(text.slice(Math.max(from, i - 120), i))?.[1] ?? name;
+      i = end;
+    } else if (c === '=' && lang === 'kotlin' && !/^=\s*run(?:Test|Blocking)\w*\s*[({]/.test(text.slice(i, i + 60))) return null;
+    else if (c === '=' && lang === 'kotlin') return { name, open: text.indexOf('{', i) };
+    else if (c === '{') return { name, open: i };
+    else if (c === ';' || c === '}') return null;
+  }
+  return null;
+}
+const CHECKED = /assert|verif|expect|should|\bcheck\w*\s*\(|\bfail\w*\s*\(|\bthrows?\w*\s*\(|\bthen\w*\s*\(|\bensure|\bmust|\breceived|validate|matches|isEqualTo|\brequire\b|\brefute|\bwont_|raise_error|is_expected|have_|flunk|->(?:see|dontSee|doesnt)|compare|cupaloy|snapshot|screenshot|\bcapture\w*\s*[({]|roborazzi|paparazzi|golden|baselineProfile|benchmark|measure\w*\s*[({]|\bperform\w*\s*\(|\bon(?:View|Node|AllNodes)\w*\s*\(|StepVerifier/i;
+// "build_isAccepted", "startDoesNotThrow": the test is right when nothing goes wrong.
+const JUST_RUNS = /accept|not?_?throw|no_?(?:error|exception|crash|panic)|doesnt|does_?not|without_?(?:error|exception|crash)|smoke|starts|loads|compiles|contextLoads/i;
+
+function readOtherTests(file, report) {
+  const text = withoutComments(file.text, file.lang);
+  const at = (rule, index, certainty) => report({ rule, file: file.path, line: file.lineAt(index), certainty });
+  for (const m of text.matchAll(SKIPPED)) at('skipped-test', m.index + m[0].search(/\S/), 'confirmed');
+  if (file.lang === 'ruby') {
+    // it "adds" do … end, test "adds" do … end, def test_adds … end
+    for (const m of text.matchAll(/^([ \t]*)(?:(?:it|specify|test)\b[ \t(]*["'][^\n]*\bdo|def[ \t]+test_\w+[^\n]*)[ \t]*\n/gm)) {
+      const end = text.indexOf(`\n${m[1]}end`, m.index + m[0].length - 1);
+      const body = end < 0 ? '' : text.slice(m.index + m[0].length, end);
+      if (body.trim() && !CHECKED.test(body) && !/\b(?:skip|pending)\b/.test(body)) at('test-no-check', m.index + m[1].length, 'likely');
+    }
+    return;
+  }
+  const helpers = [...text.matchAll(/(?<![.\w])(\w+)\s*\([^(){};]{0,300}\)\s*(?::\s*\w+\s*)?(?:throws\s+[\w.,\s]{1,200}?)?\{/g)].filter((m) => !/^(?:if|for|while|switch|catch|when|using|lock|synchronized|try|func|function|fun)$/.test(m[1]) && CHECKED.test(text.slice(m.index + m[0].length, m.index + m[0].length + 1500))).map((m) => m[1]);
+  for (const m of text.matchAll(MARKS[file.lang] ?? /(?!)/g)) {
+    const found = testAfter(text, m.index + (m[0].endsWith('(') ? m[0].length - 1 : m[0].length), file.lang);
+    const end = found ? closing(text, found.open) : -1;
+    const body = end < 0 ? '' : text.slice(found.open + 1, end);
+    if (!body.trim() || JUST_RUNS.test(found.name) || CHECKED.test(body) || /\bt\.\w+\(|[(,]\s*t\s*[,)]/.test(file.lang === 'go' ? body : '') || /Skip|Incomplete/.test(body) || helpers.some((h) => h !== found.name && new RegExp(`\\b${h}\\s*\\(`).test(body))) continue;
+    at('test-no-check', text.lastIndexOf(found.name, found.open), 'likely');
+  }
+}
 
 function readJsTests(file, report) {
   const text = file.text.replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));

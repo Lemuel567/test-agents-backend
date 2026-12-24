@@ -5,6 +5,7 @@ import { checkCodeLimit, checkCodes } from './codes.js';
 import { checkDoors } from './doors.js';
 import { checkFailing } from './failing.js';
 import { functionsIn } from './functions.js';
+import { checkMoney } from './money.js';
 import { checkPaid, checkUsedOnce } from './payments.js';
 import { checkIdentity, checkPasswordChange, checkRoles } from './powers.js';
 import { checkSettings } from './settings.js';
@@ -35,6 +36,7 @@ export default {
         checkIdentity(fn, context);
         checkPasswordChange(fn, context);
         checkPaid(fn, context);
+        checkMoney(fn, context);
         checkUsedOnce(fn, context);
         checkComparisons(fn, context);
         checkAnswers(fn, context);

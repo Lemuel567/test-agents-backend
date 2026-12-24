@@ -1,16 +1,19 @@
 // Apps that use an AI model: who can read the key, what happens with the answers, and who can ask questions.
+import { functionsIn } from '../decisions/functions.js';
 import { sideOf } from '../js/side.js';
 import { isPhoneApp } from '../phone/index.js';
 import { brief, closing, splitArguments, withoutComments } from '../text/reading.js';
+import { checkAnswersIn, checkInstructionsIn, SERVER_ASKS, SERVER_LANGUAGE, SERVER_LIBRARY } from './ai-servers.js';
 import { LIMITER } from './logins.js';
 
 const SCRIPT = /^(javascript|typescript|vue|svelte|astro)$/;
 const PHONE = /^(dart|swift|kotlin|java)$/;
 const LIBRARY = /['"](?:openai|@anthropic-ai\/[\w-]+|@google\/(?:generative-ai|genai)|ai|@ai-sdk\/[\w-]+|langchain|@langchain\/[\w-]+|cohere-ai|replicate|groq-sdk|@mistralai\/mistralai|ollama|@huggingface\/inference|together-ai)(?:\/[\w./-]+)?['"]|^[ \t]*(?:from|import)\s+(?:openai|anthropic|google\.generativeai|google\.genai|langchain\w*|llama_index|cohere|mistralai|groq|transformers|ollama|litellm|crewai|autogen|smolagents|pydantic_ai|huggingface_hub)\b|\bfrom\s+google\s+import\s+genai\b|package:(?:google_generative_ai|dart_openai|chat_gpt_sdk|langchain\w*)\//m;
 const ADDRESS = /\b(?:api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|api\.groq\.com|api\.mistral\.ai|api\.cohere\.(?:ai|com)|openrouter\.ai\/api|api\.deepseek\.com|api\.together\.xyz|api\.perplexity\.ai)\b/;
-const ASKS = /\.(?:chat\.completions|completions|responses|messages)\.(?:create|stream|parse)\s*\(|\b(?:generate|stream)(?:Text|Object)\s*\(|\.generateContent(?:Stream)?\s*\(|\.generate_content\s*\(|\bChatCompletion\.create\s*\(|\b\w*(?:chain|llm|agent)\w*\.(?:a?invoke|run|predict|call)\s*\(/i;
+const ASKS = /\.(?:chat\.completions|completions|responses|messages)\.(?:create|stream|parse)\s*\(|\b(?:generate|stream)(?:Text|Object)\s*\(|\.generateContent(?:Stream)?\s*\(|\.generate_content\s*\(|\bChatCompletion\.create\s*\(|\b\w*(?:chain|llm|agent)\w*\.(?:a?invoke|run|predict|call)\s*\(|\/v1\/(?:chat\/completions|messages|responses)\b|:(?:stream)?generateContent\b/i;
 
-const usesAi = (f) => !f.isTest && (SCRIPT.test(f.lang) || PHONE.test(f.lang) || f.lang === 'python') && (LIBRARY.test(f.text) || ADDRESS.test(f.text));
+const usesAi = (f) => !f.isTest && (((SCRIPT.test(f.lang) || PHONE.test(f.lang) || f.lang === 'python') && (LIBRARY.test(f.text) || ADDRESS.test(f.text)))
+  || (SERVER_LANGUAGE.test(f.lang) && (SERVER_LIBRARY.test(f.text) || ADDRESS.test(f.text))));
 const commentFree = (f) => withoutComments(f.text, f.lang);
 
 export default {
@@ -23,30 +26,43 @@ export default {
   async run({ project, report }) {
     const isPhone = isPhoneApp(project);
     let firstAsk = null;
+    const readers = new Set();
     for (const file of project.files) {
       if (!usesAi(file)) continue;
+      readers.add(file);
       const code = commentFree(file);
       const isPython = file.lang === 'python';
       const hit = (rule, index, certainty, note) => report({ rule, file: file.path, line: file.lineAt(index), certainty, note });
       const side = SCRIPT.test(file.lang) ? sideOf(file, project) : PHONE.test(file.lang) ? (isPhone ? 'browser' : 'server') : 'server';
       checkKey(code, side, hit);
-      if (PHONE.test(file.lang)) continue;
+      if (SERVER_LANGUAGE.test(file.lang) && !isPhone) {
+        const ask = file.isExample ? null : SERVER_ASKS.exec(code);
+        if (ask) firstAsk ??= { hit, index: ask.index };
+      }
+      if (PHONE.test(file.lang) || SERVER_LANGUAGE.test(file.lang)) continue;
       checkAnswers(code, isPython, hit);
       checkTools(code, isPython, hit);
       checkInstructions(code, isPython, hit);
       const ask = side === 'browser' || file.isExample ? null : ASKS.exec(code);
       if (ask) firstAsk ??= { hit, index: ask.index };
     }
+    if (!isPhone) for (const fn of functionsIn(project)) {
+      if (!readers.has(fn.file)) continue;
+      const hit = (rule, line, certainty, note) => report({ rule, file: fn.file.path, line, certainty, note });
+      checkInstructionsIn(fn, hit);
+      checkAnswersIn(fn, hit);
+    }
     const lists = project.packages.map((p) => Object.keys(project.dependenciesOf(p)).join(' ')).join(' ');
-    if (firstAsk && project.endpoints?.length && ![project.codeText, project.packageText, lists].some((t) => LIMITER.test(t))) {
-      const hasLogin = project.endpoints.some((e) => e.login === 'yes');
+    const pages = isPhone ? [] : functionsIn(project).filter((fn) => fn.isPage && readers.has(fn.file)); // Plain PHP pages are addresses too.
+    if (firstAsk && (project.endpoints?.length || pages.length) && ![project.codeText, project.packageText, lists].some((t) => LIMITER.test(t))) {
+      const hasLogin = project.endpoints?.some((e) => e.login === 'yes') || pages.some((p) => p.isGuarded);
       firstAsk.hit('ai-no-limit', firstAsk.index, hasLogin ? 'potential' : 'likely', hasLogin ? 'No limit on the number of questions was found' : 'The app has no login and no limit on the number of questions');
     }
   },
 };
 
 // People may also bring a key of their own. Then nothing is given away.
-const TYPED_KEY = /(?:api_?key|token)\w*['"]?\s*[:=][^;\n]*(?:localStorage|sessionStorage|getItem|prompt\(|useState|\.value\b|\.text\b|props\.|settings\.)|\bset\w*(?:Api|API)Key\b/;
+const TYPED_KEY = /(?:api_?key|token)\w*['"]?\s*[:=][^;\n]{0,400}?(?:localStorage|sessionStorage|getItem|prompt\(|useState|\.value\b|\.text\b|props\.|settings\.)|\bset\w*(?:Api|API)Key\b/;
 const PUBLIC_KEY = /import\.meta\.env|process\.env|\b(?:VITE|NEXT_PUBLIC|REACT_APP|EXPO_PUBLIC)_|['"`](?:sk-|AIza)/;
 
 function checkKey(code, side, hit) {
