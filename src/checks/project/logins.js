@@ -91,7 +91,7 @@ function checkExpressForms(project, routes, report) {
 // The same for the frameworks that do not add a one-time code by themselves: [language, reads a form, logs in with a cookie, has a protection]
 const FORMS = [
   ['java', /\bgetParameter\(|@RequestParam\b|@ModelAttribute\b/, /\bgetSession\([^()]{0,80}\)[\s\S]{0,400}?\.setAttribute\(\s*"\w*(?:user|login|auth|name|account|member)/i, /csrf|xsrf|SameSite|springframework\.security|RestCsrf|csrfPrevention/i],
-  ['csharp', /\[HttpPost\b[^\]]*\][^{;]*?\b(?:Action|View|Redirect\w*)Result\b/, /AddCookie\(|SignInManager|FormsAuthentication|AddIdentity|AddDefaultIdentity|HttpContext\.Session\.Set|\bSession\["/, /Anti-?[fF]orgery|SameSiteMode\.Strict/],
+  ['csharp', /\[HttpPost\b[^\][]{0,200}\][^{;]{0,600}?\b(?:Action|View|Redirect\w{0,30})Result\b/, /AddCookie\(|SignInManager|FormsAuthentication|AddIdentity|AddDefaultIdentity|HttpContext\.Session\.Set|\bSession\["/, /Anti-?[fF]orgery|SameSiteMode\.Strict/],
   ['go', /\.(?:PostFormValue|FormValue|ParseForm|PostForm)\(/, /gorilla\/sessions|gin-contrib\/sessions|securecookie|alexedwards\/scs|http\.SetCookie\(/, /csrf|nosurf|SameSite|CrossOriginProtection/i],
 ];
 

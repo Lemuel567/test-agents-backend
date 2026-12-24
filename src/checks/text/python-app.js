@@ -140,7 +140,15 @@ export function createPythonApp(project, files) {
     return null;
   }
 
+  const known = new Map(); // Function → name → what it means there
   function resolve(info, fn, name) {
+    if (!known.has(fn)) known.set(fn, new Map());
+    const names = known.get(fn);
+    if (!names.has(name)) names.set(name, lookUp(info, fn, name));
+    return names.get(name);
+  }
+
+  function lookUp(info, fn, name) {
     const parts = name.split('.');
     if (/^(self|cls|super)$/.test(parts[0])) {
       if (parts.length === 2 && fn.owner) return methodOf(info, fn.owner, parts[1]);

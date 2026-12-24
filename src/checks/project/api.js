@@ -2,7 +2,9 @@
 import { readApp } from '../code/index.js';
 import { ROLE_NAME } from '../js/facts.js';
 import { GUARD_NAME } from '../js/gates.js';
+import { withoutComments } from '../text/reading.js';
 import { cloudAddresses } from './cloud-functions.js';
+import { createDoes } from './does.js';
 import { phpPages } from './php-pages.js';
 import { checkLogins, COOKIE_LOGIN, HARMLESS, hasLogin, loads, loginOf, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SECRET_IN_PATH, SIGN_UP, spacedPath } from './logins.js';
 
@@ -12,6 +14,8 @@ const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notificat
 // GET /orders/delete/:id. A cart or a cookie banner does no harm.
 const CHANGE_PATH = /(^|[/_.-])(delete|del|remove|destroy|erase|purge|cancel|approve|reject|decline|ban|unban|block|unblock|promote|demote|transfer|refund|deactivate|disable|enable|archive|publish|unpublish|toggle|make-?_?admin|(?:update|change|set)-?_?(?:status|role))([/_.:<{[?-]|$)/i;
 const SMALL_CHANGE = /cart|basket|wish|compare|cookie|filter|session|notification|theme|subscri|preview/i;
+// The first start of an app that everybody installs for themselves. Somebody has to make the first account.
+const FIRST_START = /(^|[/_-])(?:bootstrap|set-?up|install(?:ation|er)?|first-?(?:run|start|user)|initiali[sz]e|initial-?(?:setup|user)|onboarding|init)([/_.-]|$)/i;
 const ADMIN_PATH = /(^|\/)(admin[\w-]*|back-?office|superuser)(\/|\.php$|$)/i;
 // In .NET, [Authorize] alone only asks for a login. So does @PreAuthorize("isAuthenticated()") in Spring.
 const LOGIN_ONLY = /^Authorize(?:\((?:AuthenticationSchemes\s*=.*)?\))?$|^RequireAuthorization\(\)$|^PreAuthorize\(['"]?is(?:Fully)?Authenticated\(\)['"]?\)$|\bpermission_classes\W+(?:permissions\.)?IsAuthenticated(?:OrReadOnly)?\W*$/;
@@ -19,8 +23,10 @@ const LOGIN_ONLY = /^Authorize(?:\((?:AuthenticationSchemes\s*=.*)?\))?$|^Requir
 const WAY_TO_LOG_IN = /authenticate\(|\(\s*\[?\s*['"`](?:jwt|local|bearer|basic|session|oauth2?|openid\w*|oidc|google|facebook|github|cookie|token|access|refresh|api-?key|header)\b/i;
 // auth('manageUsers') names a permission, so it is more than a login check.
 // A key for other programs, such as InfraTokenGuard, belongs to nobody in particular.
-const asksRole = (g) => !LOGIN_ONLY.test(g) && (ROLE_NAME.test(g) || /infra|machine|internal|service_?token/i.test(g) || (!WAY_TO_LOG_IN.test(g) && /\(\s*\[?\s*['"`]\w/.test(g)));
-const GUARD_WORDS = (g) => GUARD_NAME.test(g) || g === 'login check';
+const asksRole = (g) => !LOGIN_ONLY.test(g) && (ROLE_NAME.test(g) || /infra|machine|internal|service_?token|cron|^key check$/i.test(g) || (!WAY_TO_LOG_IN.test(g) && /\(\s*\[?\s*['"`]\w/.test(g)));
+const GUARD_WORDS = (g) => GUARD_NAME.test(g) || /^(?:login|key) check$/.test(g);
+// Browsers add cookies by themselves, but never one of these.
+const BY_KEY = /^key check$|api_?key|cron|bearer/i;
 
 // With process.on('unhandledRejection', …) the server keeps running, but the visitor still hears nothing.
 const HANGS = {
@@ -55,12 +61,12 @@ export default {
     const routes = [...javascriptRoutes(project), ...pythonRoutes(project), ...dedupe(readApp(project).routes), ...phpPages(project)];
     project.routes = routes;
     const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || [...(project.facts?.values() ?? [])].some((f) => f.uses.some((u) => u.guards.length)) || hasLogin(project) || Boolean(loginOf(routes)) || routes.some((r) => r.logsIn);
-    const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || SECRET_IN_PATH.test(r.path) || (HARMLESS.test(r.path) && r.method !== 'DELETE') || (r.method === 'GET' && (OPEN_TO_READ.test(spacedPath(r.path)) || r.isOpen || PUBLIC_PERSON.test(r.path)));
+    const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || (r.handler.once && FIRST_START.test(spacedPath(r.path))) || SECRET_IN_PATH.test(r.path) || (HARMLESS.test(r.path) && r.method !== 'DELETE') || (r.method === 'GET' && (OPEN_TO_READ.test(spacedPath(r.path)) || r.isOpen || PUBLIC_PERSON.test(r.path)));
 
     const staysUp = /\bprocess\s*\.\s*(?:on|once|addListener)\s*\(\s*['"`](?:unhandledRejection|uncaughtException)/.test(project.codeText);
     const cookies = COOKIE_LOGIN.test(project.codeText);
     // Opening the address is enough to change something. With a list of methods, one handler may answer the form as well.
-    const isLink = (r) => (r.method === 'GET' || (r.method === 'ALL' && r.handler.asksMethod === false)) && !r.isPage && r.handler.writes && r.handler.known !== false && CHANGE_PATH.test(spacedPath(r.path)) && !SMALL_CHANGE.test(r.path) && !SECRET_IN_PATH.test(r.path)
+    const isLink = (r) => (r.method === 'GET' || (r.method === 'ALL' && r.handler.asksMethod === false)) && !r.isPage && r.handler.writes && r.handler.known !== false && CHANGE_PATH.test(spacedPath(r.path)) && !SMALL_CHANGE.test(r.path) && !SECRET_IN_PATH.test(r.path) && !r.guards.some((g) => BY_KEY.test(g))
       && !(r.handler.asksMethod !== false && routes.some((o) => o !== r && o.path === r.path && o.file === r.file && o.line === r.line && o.method !== 'GET'));
     for (const r of routes) {
       const where = { file: r.file, line: r.line };
@@ -134,7 +140,7 @@ function javascriptRoutes(project) {
       for (const t of r.others ?? []) {
         const to = project.resolveImport(path, t.module);
         const does = to && !facts.get(to.path)?.routes.length ? facts.get(to.path)?.exports[t.name] : null;
-        if (does?.auth && !does.passes) r.guards.push('login check');
+        if (does?.auth && !does.passes) r.guards.push(does.isKey ? 'key check' : 'login check');
       }
       for (const k of r.known ?? []) {
         const to = project.resolveImport(path, k.module);
@@ -201,6 +207,35 @@ function javascriptRoutes(project) {
     return out;
   }
 
+  const does = createDoes(project, facts);
+  function about(found, file) {
+    const all = does(file, found);
+    return { ...all, file, auth: all.auth || asksOthers(project, facts, file, found) };
+  }
+  function handlerOf(handler, path) {
+    if (handler.info) return about(handler.info, path);
+    const target = handler.module ? project.resolveImport(path, handler.module) : null;
+    const names = [handler.name, handler.local].filter(Boolean).map((n) => n.split('.').at(-1));
+    const from = target ? facts.get(target.path) : handler.local ? facts.get(path) : null;
+    let found = from && names.map((n) => from.exports[n]).find((x) => x && x.line);
+    let file = from?.path;
+    if (!found && from) {
+      // The file may only pass on what another file exports.
+      for (const i of from.imports) {
+        const next = project.resolveImport(from.path, i.source);
+        found = next && names.map((n) => facts.get(next.path)?.exports[n]).find((x) => x && x.line);
+        file = next?.path;
+        if (found) break;
+      }
+    }
+    return found ? { ...about(found, file), wrapped: found.wrapped || handler.wrapped } : { known: false, wrapped: handler.wrapped };
+  }
+  // upload.single('photo') in front of the handler, when files are kept: here, or by the file that makes "upload"
+  const keepsUpload = (path, r) => (r.uploads ?? []).some((u) => {
+    const text = u.here ? null : withoutComments(project.resolveImport(path, u.module)?.text ?? '', 'javascript');
+    return u.here || (/\bmulter\b/.test(text) && /\bdest\s*:|\bstorage\b/.test(text) && !/memoryStorage/.test(text));
+  });
+
   // routes.forEach((route) => this.app.use('/', route.router))
   const usesFields = /\.use\([^()\n]{0,200}\.(?:router|routes?|getRouter\(\))\s*[,)]/.test(project.codeText);
   const out = [];
@@ -213,7 +248,8 @@ function javascriptRoutes(project) {
     for (const r of f.routes) {
       const places = r.nest || r.next ? [{ prefix: '', checks: [] }] : placesOf(path, r.router);
       const reached = Boolean(places?.length) || makesApp || r.nest || r.next || Boolean(r.handedIn) || (r.router.startsWith('this.') && usesFields);
-      const handler = handlerOf(project, facts, path, r.handler);
+      const handler = handlerOf(r.handler, path);
+      if (!handler.writes && handler.known !== false) handler.writes = keepsUpload(path, r) || (r.steps ?? []).some((step) => handlerOf(step, path).writes);
       for (const place of (places?.length ? places : [{ prefix: prefixOf(path, r.router), checks: [] }]).slice(0, 4)) {
         const full = joinPath(place.prefix, r.path);
         const checks = [...place.checks, ...(r.nest || r.next ? [] : before(f, r.router, r.line, place.prefix))];
@@ -229,7 +265,7 @@ function javascriptRoutes(project) {
   for (const { to, name, guards, line, file: list, ...address } of cloudAddresses(project)) {
     const path = ['.js', '.ts', '.mjs', '.cjs', '.mts', '.tsx', '/index.js', '/index.ts'].map((end) => to + end).find((p) => facts.has(p));
     const found = path && facts.get(path).exports[name];
-    if (found?.line) out.push({ ...address, file: path, line: found.line, guards, handler: { ...found, file: path, auth: found.auth || asksOthers(project, facts, path, found) }, reached: true, hint: { note: `${address.method} ${address.path}, as ${list} says in line ${line}` } });
+    if (found?.line) out.push({ ...address, file: path, line: found.line, guards, handler: about(found, path), reached: true, hint: { note: `${address.method} ${address.path}, as ${list} says in line ${line}` } });
   }
   return dedupe(out);
 }
@@ -242,26 +278,6 @@ function asksOthers(project, facts, path, found, depth = 0) {
     const other = to && facts.get(to.path)?.exports[h.name];
     return Boolean(other && (other.auth || (depth < 2 && asksOthers(project, facts, to.path, other, depth + 1))));
   });
-}
-
-function handlerOf(project, facts, path, handler) {
-  const about = (found, file) => ({ ...found, file, auth: found.auth || asksOthers(project, facts, file, found) });
-  if (handler.info) return about(handler.info, path);
-  const target = handler.module ? project.resolveImport(path, handler.module) : null;
-  const names = [handler.name, handler.local].filter(Boolean).map((n) => n.split('.').at(-1));
-  const from = target ? facts.get(target.path) : handler.local ? facts.get(path) : null;
-  let found = from && names.map((n) => from.exports[n]).find((x) => x && x.line);
-  let file = from?.path;
-  if (!found && from) {
-    // The file may only pass on what another file exports.
-    for (const i of from.imports) {
-      const next = project.resolveImport(from.path, i.source);
-      found = next && names.map((n) => facts.get(next.path)?.exports[n]).find((x) => x && x.line);
-      file = next?.path;
-      if (found) break;
-    }
-  }
-  return found ? { ...about(found, file), wrapped: found.wrapped || handler.wrapped } : { known: false, wrapped: handler.wrapped };
 }
 
 function pythonRoutes(project) {

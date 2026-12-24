@@ -81,19 +81,11 @@ function simplify(expression, inputs, answerOf) {
 // Works out which functions receive something a visitor can choose, and which hand it back.
 // Returns { given: function → Map(parameter → input), answerOf(info, fn) }.
 export function traceInput({ files, resolve }) {
-  const resolved = new Map();
-  const lookUp = (info, fn, name) => {
-    if (!resolved.has(fn)) resolved.set(fn, new Map());
-    const known = resolved.get(fn);
-    if (!known.has(name)) known.set(name, resolve(info, fn, name));
-    return known.get(name);
-  };
-
   const given = new Map();
   const answers = new Map(); // function → { input } from the request itself, or { passes } for what it was given
   const askedBy = new Map(); // function → functions that use its answer
   const answerOf = (info, fn) => (name) => {
-    const target = lookUp(info, fn, name);
+    const target = resolve(info, fn, name);
     if (!target || target.fn === fn) return null;
     if (!askedBy.has(target.fn)) askedBy.set(target.fn, new Map());
     askedBy.get(target.fn).set(fn, info);
@@ -115,7 +107,7 @@ export function traceInput({ files, resolve }) {
             const input = /^\*/.test(a) ? null : taintOf(key ? a.slice(a.indexOf('=') + 1) : a);
             return input && !isChecked(input) ? { key, input } : null;
           });
-          const target = sent.some(Boolean) ? lookUp(info, fn, c.name) : null;
+          const target = sent.some(Boolean) ? resolve(info, fn, c.name) : null;
           if (!target || target.fn === fn) continue;
           const names = parametersOf(target.fn);
           sent.forEach((s, i) => {

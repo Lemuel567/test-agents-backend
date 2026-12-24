@@ -2,8 +2,12 @@
 import { ABOUT_LOGIN, hasOtherJob } from '../login-names.js';
 import { calleeName, codeOf, insideTry, isFunction, keyName, pathOf, propName, staticString, unwrap, walk } from './ast.js';
 
-export const LOGIN_CHECK = /\b(?:req|request|ctx|context|socket|res)\.(?:user|session|auth|userId|currentUser|account|admin|locals\.user|state\.user|jwt|decoded|token)\b|getServerSession|getSession\(|currentUser\(|\bauth\(\)|getAuth\(|getToken\(|\bverify\(|verifyToken|verifyJwt|verifyIdToken|auth\.getUser|isAuthenticated\(|headers\.authorization|headers\[['"]authorization|get\(['"]authorization|requireAuth|requireUser|requireLogin|checkAuth|ensureAuth|validateRequest\(|isLoggedIn|CurrentUser|(?:status|sendStatus|Error|abort)\(\s*401\b|Unauthori[sz]ed|jwtVerify\(|validateSession|\blocals\.(?:user|session|auth)|event\.context\.(?:user|session|auth)|requestContext\??\.(?:authorizer|identity)|getUserSession\(|jwtPayload/i;
-export const GUARD_NAME = /auth(?!or(?!i[sz]))|logg?ed|login|signed-?_?in|sign-?_?in|session|protect|guard|jwt|token|verify|secure|permission|role|admin|passport|ensure|requireuser|acl|restrict|policy|private|clerk/i;
+export const LOGIN_CHECK = /\b(?:req|request|ctx|context|socket|res)\.(?:user|session|auth|userId|currentUser|account|admin|locals\.user|state\.user|jwt|decoded|token)\b|getServerSession|getSession\(|currentUser\(|\bauth\(\)|getAuth\(|getToken\(|\bverify\(|verifyToken|verifyJwt|verifyIdToken|auth\.getUser|isAuthenticated\(|headers\.authorization|headers\[['"]authorization|get\(['"]authorization|requireAuth|requireUser|requireLogin|checkAuth|ensureAuth|validateRequest\(|isLoggedIn|CurrentUser|(?:status|sendStatus|Error|abort)\(\s*401\b|Unauthori[sz]ed|jwtVerify\(|validateSession|\blocals\.(?:user|session|auth)|event\.context\.(?:user|session|auth)|requestContext\??\.(?:authorizer|identity)|getUserSession\(|jwtPayload|\b(?:bearerAuth|basicAuth|expressjwt|keyAuth|passport\.authenticate)\(|\brequire\w{0,30}?(?:auth(?!or(?!i[sz]))|user|login|session|identity|admin|member|permission|role|owner|account|access(?!ib|or))\w{0,30}\(|\b(?:verify|check|assert|enforce|ensure|validate)\w{0,20}?(?:auth(?!or(?!i[sz]))|session|identity|permission|login|jwt|admin|api_?key|bearer|access(?!ib|or|ed_at))\w{0,30}\(/i;
+export const GUARD_NAME = /auth(?!or(?!i[sz]))|logg?ed|login|signed-?_?in|sign-?_?in|session|protect|guard|jwt|token|verify|secure|permission|role|admin|passport|ensure|requireuser|acl|restrict|policy|private|clerk|api_?key|secret/i;
+// A key that belongs to a program, such as the one that starts the housekeeping every night. A browser never sends it by itself.
+const FOR_PROGRAMS = /\bbearerAuth\(\s*\{\s*token\s*:|\b(?:cron|internal|service|machine|infra|scheduler)_?-?(?:key|secret|token)\b/i;
+const FOR_PEOPLE = /cookie|session|\bjwt|\bverify|\busers?\b/i;
+export const isProgramKey = (code) => FOR_PROGRAMS.test(code) && !FOR_PEOPLE.test(code);
 // Settings with which a ready-made check lets everyone through: jwt({ secret, credentialsRequired: false })
 const LETS_IN = /\b(?:authRequired|credentialsRequired|required|mandatory|requireAuth)\s*:\s*false\b|\b(?:optional|passthrough|allowAnonymous)\s*:\s*true\b/;
 // What answers the visitor instead of going on: res.status(401), ctx.throw(401), reply.code(403)
@@ -146,7 +150,7 @@ export function createGates({ src, taint }) {
       const name = isFunction(n) ? '' : nameOf(n).slice(0, 60);
       if ((own && letsAllThrough(src, own)) || hasOtherJob(name) || isOptional(n)) continue;
       if (GUARD_NAME.test(name)) found.push({ name, node: n });
-      else if (own && LOGIN_CHECK.test(codeOf(src, own))) found.push({ name: 'login check', node: n });
+      else if (own && LOGIN_CHECK.test(codeOf(src, own))) found.push({ name: isProgramKey(codeOf(src, own)) ? 'key check' : 'login check', node: n });
     }
     return found;
   }

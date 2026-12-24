@@ -1,18 +1,41 @@
 // Collects what other checks need to know about a file: imports, exports, web addresses it answers, and what its functions do.
 import { calleeName, codeOf, functionName, getProp, insideTry, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
+import { createCallFinder } from './calls.js';
 import { routesOfFile } from './file-routes.js';
-import { createGates, letsAllThrough, LOGIN_CHECK, nameOf } from './gates.js';
+import { createGates, letsAllThrough, LOGIN_CHECK, nameOf, isProgramKey } from './gates.js';
 import { createReader } from './one-function.js';
 import { createRouters, METHODS } from './routers.js';
 import { SCHEMA } from './taint.js';
 
 export const ROLE_NAME = /admin|role|permission|authorize|restrict|policy|can[A-Z]|acl|moderator|\bmods?\b|staff|superuser|owner(?!less)|belongs_?to/i;
-const OWNER = /\b(?:req|request|ctx)\.(?:user|session|auth|userId)\b|owner|createdBy|created_by|author|userId|user_id|user\.id|user\._id|session\.user|currentUser|belongsTo/i;
-const SELF = /\b(?:req|request|ctx|context)\.(?:user|session|auth|userId|currentUser)\b|session\.user|currentUser|locals\.user/i;
+// Who is logged in: req.user, req.decoded.user, c.get('userId')
+const PERSON = String.raw`\b(?:req|request|ctx|context)\.(?:state\.|locals\.)?(?:user|session|auth|userId|currentUser|decoded|jwt|jwtPayload|account|member|principal|identity|claims|tokenData)\b|\.get\(\s*['"](?:user|userId|session|jwtPayload|auth|currentUser|account)['"]\s*\)`;
+const OWNER = new RegExp(String.raw`${PERSON}|owner|createdBy|created_by|author|userId|user_id|user\.id|user\._id|session\.user|currentUser|belongsTo`, 'i');
+const SELF = new RegExp(String.raw`${PERSON}|session\.user|currentUser|locals\.user`, 'i');
 const DB = /\bnew\s+(?:Get|Query|Scan|Put|Update|Delete|Batch|Transact)\w*Command\(|\.(?:find|get|update|delete|remove|fetch|load|create|insert)\w*\(|\.(?:destroy|query|execute|save|upsert|aggregate|run|all|exec)\(/;
+// Steps in front of the last function that do more than check: app.post('/import', readFile, saveOrders, answer)
+const WORKS = /^(?:\w+\.)*(?:handle|upload|save|store|create|import|insert|add|update|delete|remove|process|place|register)[A-Z_]\w*$/;
 const BY_FORM = /\b(?:_?id|user_?id|uid|account_?id)\b['"]?\s*:\s*(?:(?:String|Number|parseInt)\(\s*)?(?:req|request)\.(?:body|query)\.\w*id\w*|(?:findBy(?:Pk|Id)|findOneBy|deleteById|updateById)\w*\(\s*(?:(?:String|Number|parseInt)\(\s*)?(?:req|request)\.(?:body|query)\.\w*id\w*/i;
+const MOST_CALLS = 40;
 const BY_FORM_ALL = new RegExp(BY_FORM.source, 'gi');
-const WRITES = /\bnew\s+(?:Put|Update|Delete|BatchWrite|TransactWrite)\w*Command\(|\benv\.\w+\.put\(|\.put\(\s*\{\s*TableName|(?<!\w*(?:req|res|request|response|socket|stream|connection|server|session))\.destroy\(|\.create(?!ReadStream|Server|Hash|Hmac|Element|Gzip|Interface|Transport|Cipher|Decipher|Connection|Client|Context|Sign|Verify|Url)\w*\(|\.(?:save|insert\w*|update\w*|delete\w*|remove|findByIdAnd\w+|findOneAnd\w+|bulkWrite|upsert|unlink\w*|writeFile\w*)\(|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
+const WRITES = /\bnew\s+(?:Put|Update|Delete|BatchWrite|TransactWrite)\w*Command\(|\benv\.\w+\.put\(|\.put\(\s*\{\s*TableName|(?<!\w*(?:req|res|request|response|socket|stream|connection|server|session))\.destroy\(|\.create(?!ReadStream|Server|Hash|Hmac|Element|Gzip|Interface|Transport|Cipher|Decipher|Connection|Client|Context|Sign|Verify|Url)\w*\(|\.(?:save|insert\w*|update\w*|delete\w*|remove|findByIdAnd\w+|findOneAnd\w+|bulkWrite|upsert|replaceOne|unlink\w*|mv|upload(?:_?stream|file)?)\(|\b(?:writeFile|createWriteStream|rename|copyFile)(?:Sync)?\(|\b(?:addDoc|setDoc|updateDoc|deleteDoc|formidable|IncomingForm)\(|\bcollection\([^()]{0,80}\)\s*\.(?:add|doc\([^()]{0,80}\)\s*\.set)\(|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
+
+// What only changes something in memory: hash.update(text), headers.delete('x'), axios.create(…), and seen.delete(key) where seen = new Set()
+const IN_MEMORY = String.raw`\bcreateH(?:ash|mac)\([^()]{0,120}\)\s*\.update\(|(?<![\w.])(?:axios|Object|ky|got|winston|React|document|i18n\w*|\w*Factory)\.create\w*\(|(?:\bcookies\(\)|(?<![\w.])(?:this\.)?\w*(?:hash|hmac|cipher|digest|sha\d+|md5|cookies?|cookieStore|headers|params|cache|seen|visited|listeners|timers?|pending))\s*\.\s*(?:delete|remove|update)\(`;
+const inMemory = new WeakMap();
+function memoryOnly(src) {
+  if (!inMemory.has(src)) {
+    const names = new Set([...src.text.matchAll(/\b(\w{1,60})\s*(?::[^=;,()\n]{1,80})?=\s*new\s+(?:Weak)?(?:Set|Map|URLSearchParams|Headers|FormData)\b|\b(\w{1,60})\??\s*:\s*(?:Weak)?(?:Set|Map)</g)].map((m) => m[1] ?? m[2]));
+    inMemory.set(src, new RegExp(names.size ? String.raw`${IN_MEMORY}|(?<![\w.])(?:this\.)?(?:${[...names].slice(0, 200).join('|')})\s*\.\s*(?:delete|remove|update)\(` : IN_MEMORY, 'gi'));
+  }
+  return inMemory.get(src);
+}
+
+// What a function does that asks who is logged in, or turns people away. It counts for the functions that call it, too.
+const ASKS = /getServerSession|getUserSession\(|\bgetSession\(|current_?user|\bauth\(\)|\bgetAuth\(|auth\.getUser|isAuthenticated\(|\brequire\w{0,30}?(?:auth(?!or(?!i[sz]))|user|login|session|identity|admin|member|permission|role|owner|account|access(?!ib|or))\w{0,30}\(|\b(?:verify|check|assert|enforce|ensure|validate)\w{0,20}?(?:auth(?!or(?!i[sz]))|session|identity|permission|login|jwt|admin)\w{0,30}\(|\b(?:bearerAuth|basicAuth)\(|isLoggedIn|\b(?:status|sendStatus|Error|abort)\(\s*401\b|Unauthori[sz]ed|\blocals\.(?:user|session|auth)|\b(?:req|request|ctx|context)\.(?:user|session|auth|userId|decoded)\b/i;
+
+// A first start that stops when it was done before: if (await User.count()) return res.status(400).json({ error: 'Already set up' })
+const ONCE = /already[\s_-]{0,3}(?:been[\s_-]{0,3})?(?:boot|set|install|config|initiali|complet|exist|done)|needs?_?(?:bootstrap|set_?up|install)|\bis_?(?:set_?up|installed|configured|initiali[sz]ed|first_?(?:run|user|time))\b|set_?up_?(?:complete|done|required|needed)|(?:count\w{0,30}\s{0,3}(?:\([^()]{0,80}\))?\)?|\.length|\bcount)\s{0,3}(?:[!=]==?|>)\s{0,3}0|has_?(?:users?|admins?|owners?)\b/i;
 
 export function describe(src, fn) {
   const [start] = fn.range;
@@ -32,6 +55,7 @@ export function describe(src, fn) {
       return !uncaught;
     });
   }
+  const takesId = /params(?:\.|\[|\s*[;)])|\{[^{}]{0,300}?\bid\b[^{}]{0,300}\}\s*=\s*(?:await\s+)?(?:\w+\.)?params/i.test(code);
   return {
     line: fn.loc.start.line,
     at: start,
@@ -41,8 +65,13 @@ export function describe(src, fn) {
     role: /role|isAdmin|is_admin|permission/i.test(code),
     owner: OWNER.test(code),
     self: SELF.test(code),
-    byId: /params(?:\.|\[|\s*[;)])|\{[^{}]{0,300}?\bid\b[^{}]{0,300}\}\s*=\s*(?:await\s+)?(?:\w+\.)?params/i.test(code) && DB.test(code),
-    writes: WRITES.test(code),
+    asks: ASKS.test(code),
+    isKey: isProgramKey(code),
+    once: ONCE.test(code),
+    hasSignature: /signature|constructEvent|timingSafeEqual|\bsvix|x-hub/i.test(code),
+    takesId,
+    byId: takesId && DB.test(code),
+    writes: WRITES.test(code.replace(memoryOnly(src), ' (')),
     reads: DB.test(code),
     // An ID from the form decides which record is changed, and nothing compares it with who is logged in.
     byForm: BY_FORM.test(work) && WRITES.test(work) && !OWNER.test(work.replace(BY_FORM_ALL, ' ')),
@@ -52,7 +81,7 @@ export function describe(src, fn) {
 
 export function factRules({ src, taint, facts, file, project }) {
   const { importOf, findVariable } = taint;
-  const { guardNames, known } = createGates({ src, taint });
+  const { guardNames, known: knownChecks } = createGates({ src, taint });
   const { isRouter, isMadeHere, isRequest, routerName, pluginRouter, otherWay, prefixIn, fieldText, hooksOf } = createRouters({ src, taint });
   const byFile = routesOfFile(file.path, project);
   const isHapi = project.hasPackage('@hapi/hapi', 'hapi');
@@ -72,7 +101,33 @@ export function factRules({ src, taint, facts, file, project }) {
     return found;
   }
   const isHono = /\bfrom\s+['"]hono\b/.test(src.text);
-  const about = (fn) => ({ ...describe(src, fn), helpers: helpersOf(fn), passes: letsAllThrough(src, fn) });
+
+  // The app's own functions that a function calls: [{ module, name }], or { at } for one of this file.
+  const calls = createCallFinder({ taint, file, project });
+  function callsOf(fn) {
+    const found = new Map();
+    walk(fn.body, (n) => {
+      if (n.type !== 'CallExpression' || found.size >= MOST_CALLS) return true;
+      const own = calls.ownFunction(n.callee);
+      const to = own ? null : calls.targetOf(n.callee);
+      if (own && own !== fn) {
+        facts.inside.set(own.range[0], known(own));
+        found.set(own, { at: own.range[0] });
+      } else if (to?.module && calls.isInApp(to.module)) found.set(`${to.module}#${to.name}`, { module: to.module, name: to.name });
+      return true;
+    });
+    return [...found.values()];
+  }
+  const described = new Map();
+  function known(fn) {
+    if (!described.has(fn)) {
+      const info = { ...describe(src, fn), helpers: helpersOf(fn), passes: letsAllThrough(src, fn), calls: [] };
+      described.set(fn, info); // Also stops functions that call each other.
+      info.calls = callsOf(fn);
+    }
+    return described.get(fn);
+  }
+  const about = (fn) => ({ ...known(fn) });
 
   const reader = createReader({ src, taint, about, targetOf, helpersOf, project, file });
   // From servers in which one function answers everything
@@ -180,6 +235,37 @@ export function factRules({ src, taint, facts, file, project }) {
     return found;
   }
 
+  // What stands in front of the last function and does a part of the work: upload.single('photo'), savePhoto
+  // → { steps: functions, uploads: true or the modules that may keep the file }
+  function stepsOf(handlers) {
+    const steps = [];
+    const uploads = [];
+    for (const h of handlers.map(unwrap).flatMap((n) => (n?.type === 'ArrayExpression' ? n.elements.map(unwrap) : [n]))) {
+      if (!h) continue;
+      const takesFile = h.type === 'CallExpression' && /^(?:single|array|fields|any)$/.test(calleeName(h) ?? '');
+      const maker = takesFile ? unwrap(receiverOf(h)) : h.type === 'Identifier' ? h : null;
+      if (maker && keepsFiles(maker)) uploads.push({ here: true });
+      else if (maker && importOf(maker) && (takesFile || /upload|multer|file|image|photo|picture|avatar/i.test(maker.name ?? ''))) uploads.push(importOf(maker));
+      if (WORKS.test(nameOf(h))) steps.push(targetOf(h));
+    }
+    return { steps, uploads };
+  }
+
+  // multer({ dest: 'uploads/' }) and multer({ storage }) keep the file that was sent. Without settings it only stays in memory.
+  function keepsFiles(node, depth = 0) {
+    const n = unwrap(node);
+    if (n?.type === 'Identifier') return depth < 4 && keepsFiles(findVariable(n)?.defs[0]?.node?.init, depth + 1);
+    if (n?.type !== 'CallExpression') return false;
+    if (/^(?:single|array|fields|any)$/.test(calleeName(n) ?? '')) return depth < 4 && keepsFiles(receiverOf(n), depth + 1);
+    if (importOf(n.callee)?.module !== 'multer') return false;
+    let options = unwrap(n.arguments[0]);
+    if (options?.type === 'Identifier') options = unwrap(findVariable(options)?.defs[0]?.node?.init);
+    if (options?.type !== 'ObjectExpression') return false;
+    let storage = unwrap(getProp(options, 'storage')?.value);
+    if (storage?.type === 'Identifier') storage = unwrap(findVariable(storage)?.defs[0]?.node?.init) ?? storage;
+    return Boolean(getProp(options, 'dest') || (storage && !/memoryStorage/.test(src.getText(storage))));
+  }
+
   function addRoute(call, method, path, router, handlers, hasSchema = false) {
     facts.routes.push({
       handedIn: isHandedIn(receiverOf(call)),
@@ -188,10 +274,11 @@ export function factRules({ src, taint, facts, file, project }) {
       router,
       line: call.loc.start.line,
       guards: guardNames(handlers.slice(0, -1)),
-      known: known(handlers.slice(0, -1)),
+      known: knownChecks(handlers.slice(0, -1)),
       others: otherChecks(handlers.slice(0, -1)),
       validated: hasSchema || handlers.slice(0, -1).some((h) => SCHEMA.test(src.getText(h).slice(0, 2000))),
       handler: handlers.length ? targetOf(handlers.at(-1)) : {},
+      ...stepsOf(handlers.slice(0, -1)),
     });
   }
 
@@ -199,7 +286,7 @@ export function factRules({ src, taint, facts, file, project }) {
   function addUse(on, line, { path, checks = [], targets = [], isEverywhere = false, ...more }) {
     facts.uses.push({
       ...more, router: routerName(on), path, isExact: isHono && path !== '' && !path.includes('*'), line: isEverywhere ? 0 : line,
-      guards: guardNames(checks), known: known(checks), others: otherChecks(checks), targets,
+      guards: guardNames(checks), known: knownChecks(checks), others: otherChecks(checks), targets,
     });
   }
 

@@ -33,8 +33,9 @@ const named = (args, key) => args.find((a) => new RegExp(`^${key}\\s*=`).test(a)
 export function pythonRoutes(app, project) {
   const out = [];
   const add = (info, fn, more) => {
-    for (const f of fn.methods?.values?.() ?? [fn]) f.answers = true;
-    out.push({ file: info.path, line: fn.line, ...more });
+    const list = [...(fn.methods?.values?.() ?? [fn])];
+    for (const f of list) f.answers = true;
+    out.push({ file: info.path, line: fn.line, ...more, handler: withCalls(app, info, list, more.handler) });
   };
   byDecorator(app, project, add);
   byDjango(app, project, add);
@@ -48,14 +49,54 @@ function describe(code, params = '') {
   // A signed link, or a key that belongs to the record, says who may do this.
   const signed = /\bunsign\w*\(|BadSignature|SignatureExpired|\bsigning\.loads\(|\bcompare_digest\(|\b(?:api|ping|access|share|secret)_?key\s*=(?!=)\s*\w*key\b|\bfor_api_key\(/.test(code);
   return {
-    auth: signed || /\bcurrent_user\b|\bsession\s*(\[|\.get)|\bg\.(user|current)|get_jwt|verify_token|get_current|request\.user|is_authenticated|Authorization|check_auth|HTTP_401|PermissionDenied|\b401\b/i.test(code) || /\bcurrent_user\b|CurrentUser/.test(params),
+    auth: signed || /\bcurrent_user\b|\bsession\s*(\[|\.get\(\s*["'])|\bg\.(user|current)|get_jwt|verify_token|get_current|request\.user|is_authenticated|Authorization|check_auth|HTTP_401|PermissionDenied|\b401\b/i.test(code) || /\bcurrent_user\b|CurrentUser/.test(params),
     role: /role|is_admin|is_staff|is_superuser|permission/i.test(code),
-    owner: signed || /current_user|user_id|owner|author|g\.user|request\.user|get_jwt_identity|session\[/.test(code),
+    owner: signed || /current_user|user_id|owner|author|g\.user|request\.(?:user|profile|account|member|tenant|team|workspace|customer|org(?:anization)?)\b|get_jwt_identity|session\[/.test(code),
     byId: /\.(get|get_or_404|filter|filter_by|find_one|execute)\([^)]{0,300}?\b(\w*id|pk)\b|get_object_or_404\([^)]{0,300}?\b(\w*id|pk)\b/i.test(code),
     writes: WRITES.test(code), asksMethod: /\brequest\.method\b/.test(code),
     reads: /\.(query|all|filter\w*|execute|select|find\w*|get|get_\w+(?=\()|list_\w+(?=\()|fetch\w*|objects|scalars?)\b|_or_404\(|\b(service|repo\w*|crud|db|dao|manager)\b/i.test(code),
   };
 }
+
+// Asking for the session or answering 401, in a function that the handler calls. Words such as "token" can mean anything there.
+const ASKS = /\bcurrent_user\b|\bsession\s*(?:\[|\.get\(\s*["'])|\bg\.(?:user|current)|get_jwt|request\.user\b|is_authenticated|\babort\(\s*401|HTTP_401|status_code\s*=\s*401|Unauthori[sz]ed|login_required/i;
+
+// In a function further on, seen.add(x) and data.update(y) are only work in memory.
+const CHANGES = /\b(?:\w*session|db|database|conn\w*|\w*repo(?:sitory)?|uow)\.(?:add|add_all|delete|merge|update|save|insert\w*|remove)\(|\.(?:commit|save|bulk_create|bulk_update|get_or_create|update_or_create|insert_one|insert_many|update_one|update_many|delete_one|delete_many|replace_one|put_item|delete_item|update_item|put_object|upload_file\w*|write_text|write_bytes)\(|\bobjects\.create\(|\)\s*\.(?:delete|update)\(|\bos\.(?:remove|unlink|rename)\(|\bshutil\.(?:rmtree|move|copy\w*)\(|\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM)\b/i;
+
+// The app's own functions that a handler calls: what they change counts as changed by it.
+function withCalls(app, info, functions, handler) {
+  const all = { ...handler };
+  const seen = new Set(functions);
+  let list = functions.map((fn) => ({ info, fn }));
+  for (let step = 0; step < 3 && list.length; step++) {
+    const next = [];
+    for (const at of list) {
+      for (const name of namesCalled(at.fn)) {
+        const to = seen.size < 60 ? app.resolve(at.info, at.fn, name) : null;
+        if (!to || seen.has(to.fn)) continue;
+        seen.add(to.fn);
+        next.push(to);
+      }
+    }
+    for (const { fn } of next) {
+      const more = describe(fn.code);
+      all.writes ||= CHANGES.test(fn.code);
+      for (const key of ['reads', 'byId']) all[key] ||= more[key];
+      if (!ASKS.test(fn.code)) continue;
+      all.auth = true;
+      all.owner = true;
+      all.role ||= more.role;
+    }
+    list = next;
+  }
+  return all;
+}
+// OrderService().place(data) also counts as OrderService.place.
+const namesCalled = (fn) => (fn.calls ??= [...new Set(fn.own.flatMap((l) => callsIn(l.bare, /./).flatMap((c) => {
+  const next = /^\s*\.\s*(\w+)\s*\(/.exec(l.bare.slice(c.end, c.end + 80))?.[1];
+  return next ? [c.name, `${c.name}.${next}`] : [c.name];
+})))].slice(0, 60));
 
 // --- Flask and FastAPI: @app.route('/x'), routers and blueprints ---
 function byDecorator({ files }, project, add) {
@@ -184,8 +225,8 @@ function byDjango({ files, find, inFile, classNamed }, project, add) {
     const target = parts.length > 1 ? info.imports.get(parts.slice(0, -1).join('.')) : null;
     const fn = target ? inFile(target.path, [target.name, parts.at(-1)].filter(Boolean)) : inFile(info.path, parts);
     const cls = classNamed(info, view);
-    const values = [...pattern.matchAll(/<(?:(\w+):)?(\w+)>|\(\?P<(\w+)>([^)]*)\)/g)].map((m) => ({ name: m[2] ?? m[3], isNumber: /^(int|uuid)$/.test(m[1] ?? '') || /^(\\d|\[0-9\])[+*{}\d,]*$/.test(m[4] ?? '') }));
-    const paths = prefixes(info.path).map((p) => (p + pattern).replace(/\(\?P<(\w+)>[^)]*\)/g, '<$1>').replace(/[\^$]/g, ''));
+    const values = [...pattern.matchAll(/<(?:(\w{1,60}):)?(\w{1,60})>|\(\?P<(\w{1,60})>([^)]{0,200})\)/g)].map((m) => ({ name: m[2] ?? m[3], isNumber: /^(int|uuid)$/.test(m[1] ?? '') || /^(\\d|\[0-9\])[+*{}\d,]*$/.test(m[4] ?? '') }));
+    const paths = prefixes(info.path).map((p) => (p + pattern).replace(/\(\?P<(\w{1,60})>[^)]{0,200}\)/g, '<$1>').replace(/[\^$]/g, ''));
     const enter = (f) => values.forEach((v) => !v.isNumber && f.params.some((p) => new RegExp(`^${v.name}\\b`).test(p)) && f.entry.set(v.name, { from: v.name }));
     if (cls) {
       const all = lineage(cls, classNamed);

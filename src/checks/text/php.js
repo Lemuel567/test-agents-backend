@@ -121,7 +121,7 @@ function checkFile(info, app, project, changed) {
     for (const c of callsIn(bare, /^(exec|shell_exec|system|passthru|popen|proc_open|pcntl_exec)$/)) {
       const from = taintOf(c.inside, 'shell');
       if (from) hit('command-injection', line, 'likely', `${from} goes into the command`);
-      else if (/\$\w+/.test(c.inside.replace(/escapeshell\w+\([^)]*\)/g, '')) && !checked(c.inside)) hit('command-string-building', line, 'potential', `${brief(c.inside)} is run as a command`);
+      else if (/\$\w+/.test(c.inside.replace(/escapeshell(?:arg|cmd)\([^)]{0,400}\)/g, '')) && !checked(c.inside)) hit('command-string-building', line, 'potential', `${brief(c.inside)} is run as a command`);
     }
     for (const q of s.strings) if (q.quote === '`' && /\$/.test(q.value)) hit(taintOf(q.value, 'shell') ? 'command-injection' : 'command-string-building', line, taintOf(q.value, 'shell') ? 'likely' : 'potential');
     for (const c of callsIn(bare, /^(eval|assert|create_function)$/)) {
