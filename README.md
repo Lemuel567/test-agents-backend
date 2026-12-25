@@ -218,7 +218,7 @@ The `Dockerfile` puts the engine and the web pages in one container. It runs at 
 
 [Render](https://render.com/docs/free) runs SENTINEL. Its free servers forget their files whenever they sleep. So the accounts and reports are kept in a free database at [Neon](https://neon.com/pricing).
 
-1. Make an account at [neon.com](https://neon.com) with your GitHub account. Make a project there, and choose Frankfurt as the region.
+1. Make an account at [neon.com](https://neon.com) with your GitHub account. Make a project there, and choose AWS Europe (Frankfurt) as the region.
 2. Click **Connect** in the project and copy the address of the database. It starts with `postgresql://` and holds a password, so do not show it to anyone.
 3. [Open this page of Render](https://render.com/deploy?repo=https://github.com/Lemuel567/test-agents-backend) and sign in with your GitHub account. Render reads the file `render.yaml` and asks for a name, which can be anything, and for `DATABASE_URL`. Paste the address there and confirm. After some minutes SENTINEL is online, at an address that ends in `.onrender.com`.
 4. Open this address and make your own account before you tell others. Then open the service at Render, go to **Environment** and add `OWNER_EMAIL` with the email address of this account. This account decides which lessons are used, and reads the notes about missed flaws.
