@@ -3,6 +3,7 @@ import { fork } from 'node:child_process';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { lessonsInUse, study } from './engine/learn.js';
 import { judge } from './engine/report.js';
 
 // The worker reads code from strangers, so it gets none of the server's other settings.
@@ -45,6 +46,8 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
   function start(entry) {
     const run = { entry, child: null, check: null, percent: 0, step: 'Starting', isDone: false };
     const skip = []; // Checks that got stuck on this app or crashed, as { id, why }
+    const chosen = db.lessons();
+    const lessons = chosen.length ? lessonsInUse(study(db.evidence()), chosen) : [];
     let silence = null;
     running.set(entry.id, run);
     db.setRunning(entry.id);
@@ -101,7 +104,7 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
         if (isOver()) return;
         listen();
         if (message.type === 'progress') Object.assign(run, { percent: Math.max(run.percent, message.percent), step: message.step, check: message.check ?? null });
-        else if (message.type === 'done') finish(() => db.finish(entry.id, message.report.app.name, summaryOf(judge(message.report, db.hidden(entry.id))), message.report));
+        else if (message.type === 'done') finish(() => db.finish(entry.id, message.report.app.name, summaryOf(judge(message.report, db.answers(entry.id))), message.report));
         else if (message.type === 'failed') finish(() => db.fail(entry.id, message.error));
       });
       child.on('error', (err) => {
@@ -113,7 +116,7 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
         if (isOver() || goOnWithout('It crashed on this app, so what it looks for was not checked.')) return;
         finish(() => db.fail(entry.id, 'The check stopped because the app is too large for this server. Try sending a smaller part of it.'));
       });
-      child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites, skip } }, (err) => err && child.emit('error', err));
+      child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites, skip, lessons } }, (err) => err && child.emit('error', err));
     }
     launch();
   }

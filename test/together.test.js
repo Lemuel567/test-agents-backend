@@ -23,8 +23,10 @@ test('two flaws that make each other worse are shown together', () => {
   const both = report(hit('sql-injection'), hit('plain-text-password'), hit('no-tests'));
   assert.deepEqual(both.together.map((c) => [c.id, c.findings]), [['all-passwords', ['sql-injection', 'plain-text-password']]]);
   assert.deepEqual(report(hit('sql-injection')).together, []);
-  assert.deepEqual(report(hit('sql-injection'), hit('plain-text-password', 'potential')).together, [], 'a guess proves nothing');
-  assert.deepEqual(judge(both, ['plain-text-password']).together, [], 'a finding that is no problem breaks the chain');
+  const guess = report(hit('sql-injection'), hit('plain-text-password', 'potential'));
+  assert.deepEqual(guess.together, [], 'a guess proves nothing');
+  assert.equal(judge(guess, { 'plain-text-password': 'right' }).together.length, 1, 'a person confirmed it');
+  for (const answer of ['wrong', 'fine']) assert.deepEqual(judge(both, { 'plain-text-password': answer }).together, [], 'a finding that is no problem breaks the chain');
   const text = toMarkdown(both);
   assert.match(text, /## Flaws that make each other worse[\s\S]*One flaw gives away every password[\s\S]*SENTINEL-001[\s\S]*SENTINEL-002[\s\S]*## Findings/);
 });

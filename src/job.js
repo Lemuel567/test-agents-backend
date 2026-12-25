@@ -7,7 +7,8 @@ import { openSite, unreachableSite } from './engine/site.js';
 import { projectFromFolder, projectFromGithub, projectFromZip, UserError } from './engine/source.js';
 
 // job: { zip | folder | github, site, name, previous }
-export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false, skip } = {}) {
+// lessons: what SENTINEL learned from people's answers, and uses
+export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false, skip, lessons } = {}) {
   const startedAt = new Date().toISOString();
   let project = null;
   let site = null;
@@ -31,7 +32,7 @@ export async function runJob(job, { onProgress = async () => {}, signal, online 
     }
     const result = await scanApp({ project, site }, { online, allowLocal, skip, signal, onProgress: (percent, step, check) => onProgress(Math.round(6 + percent * 0.92), step, check) });
     await onProgress(99, 'Writing the report');
-    return buildReport({ name: job.name ?? project?.name ?? site.host, project, site, ...result, startedAt, previous: job.previous ?? null });
+    return buildReport({ name: job.name ?? project?.name ?? site.host, project, site, ...result, startedAt, previous: job.previous ?? null, lessons });
   } finally {
     site?.close();
   }

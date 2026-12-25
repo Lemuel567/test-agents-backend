@@ -6,10 +6,11 @@ import { createSessions } from './auth.js';
 import { FIELDS } from './engine/fields.js';
 import { HttpError } from './http-error.js';
 import { authRoutes } from './routes/auth.js';
+import { learningRoutes } from './routes/learning.js';
 import { scanRoutes } from './routes/scans.js';
 import { addressKind } from './engine/net.js';
 
-const PAGES = /^\/(sign-in|sign-up|account|about|privacy|reports\/[\w-]+)?\/?$/;
+const PAGES = /^\/(sign-in|sign-up|account|about|privacy|learning|reports\/[\w-]+)?\/?$/;
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 export function createApp({ config, db, queue }) {
@@ -45,6 +46,7 @@ export function createApp({ config, db, queue }) {
     next(req.user ? undefined : new HttpError(401, 'Please sign in first.'));
   };
   api.use('/scans', mustBeSignedIn, scanRoutes({ config, db, queue }));
+  api.use('/learning', mustBeSignedIn, learningRoutes({ config, db }));
   api.use((req, res, next) => next(new HttpError(404, 'There is nothing at this address.')));
   app.use('/api', api);
 

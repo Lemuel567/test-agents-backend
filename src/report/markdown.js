@@ -23,10 +23,12 @@ function placeLine(p) {
   return `${where}${p.note ? `: ${text(p.note)}` : ''}`;
 }
 
-function finding(f, isLive) {
+const said = (learned) => `SENTINEL learned this from people's answers: this kind of finding was ${learned.from === 'potential' ? `right in ${learned.right}` : `wrong in ${learned.all - learned.right}`} of ${plural(learned.all, 'app')}.`;
+
+function finding(f, isLive, answer) {
   const lines = [`### ${f.id}: ${text(f.title)}`, ''];
   lines.push(`- **Severity:** ${SEVERITY[f.severity]}${f.cvss ? ` (CVSS ${f.cvss.score.toFixed(1)}, ${code(f.cvss.vector)})` : ''}`);
-  lines.push(`- **Confidence:** ${CERTAINTY[f.certainty]}`);
+  lines.push(`- **Confidence:** ${answer === 'right' ? 'Confirmed by a person' : CERTAINTY[f.certainty]}${f.learned ? `. ${said(f.learned)}` : ''}`);
   const category = [f.owasp && `OWASP ${f.owasp}`, f.cwe, f.wcag && `WCAG ${f.wcag}`].filter(Boolean).join(', ');
   if (category) lines.push(`- **Category:** ${category}`);
   lines.push(`- **Affected:** ${plural(f.total, 'place')}`, '');
@@ -60,7 +62,7 @@ export function toMarkdown(report) {
   if (app.languages.length) out.push(`- **Languages:** ${app.languages.map((l) => text(l.name)).join(', ')}${app.frameworks.length ? `. **Built with:** ${app.frameworks.map(text).join(', ')}` : ''}`);
   out.push(`- **When:** ${day(report.startedAt)} to ${day(report.finishedAt)}`);
   out.push(`- **Findings:** ${Object.entries(counts).map(([s, n]) => `${n} ${SEVERITY[s].toLowerCase()}`).join(', ')}`, '');
-  const top = findings.filter((f) => f.certainty !== 'potential' && /critical|high|medium/.test(f.severity)).slice(0, 5);
+  const top = findings.filter((f) => (f.certainty !== 'potential' || report.answers?.[f.key] === 'right') && /critical|high|medium/.test(f.severity)).slice(0, 5);
   if (top.length) out.push('**The biggest risks**', '', ...top.map((f, i) => `${i + 1}. **${text(f.title)}.** ${text(f.why)}`), '');
 
   const change = report.comparison;
@@ -82,9 +84,9 @@ export function toMarkdown(report) {
 
   out.push('## Findings', '');
   if (!findings.length) out.push('Nothing was found in what could be checked. That does not prove there are no flaws.', '');
-  for (const f of findings) out.push(finding(f, Boolean(app.site)), '');
+  for (const f of findings) out.push(finding(f, Boolean(app.site), report.answers?.[f.key]), '');
 
-  if (hidden.length) out.push('## Marked as not a problem', '', ...hidden.map((f) => `- ${f.id}: ${text(f.title)} (${SEVERITY[f.severity]}, ${plural(f.total, 'place')})`), '');
+  if (hidden.length) out.push('## Left out by a person', '', 'These do not count in the scores.', '', ...hidden.map((f) => `- ${f.id}: ${text(f.title)} (${SEVERITY[f.severity]}, ${plural(f.total, 'place')}). ${report.answers?.[f.key] === 'wrong' ? 'This is wrong' : 'This is fine in this app'}.`), '');
 
   if (report.endpoints.length) {
     const login = { yes: 'Yes', no: 'No', public: 'Meant to be public', unknown: 'Not clear' };

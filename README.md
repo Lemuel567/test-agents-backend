@@ -109,7 +109,7 @@ An app made with another framework still gets all the other checks, and the repo
 
 **Packages.** The packages of JavaScript, Python, PHP, Java, Kotlin, .NET, Go, Ruby, Rust, Dart and Swift apps are looked up in public databases of known security problems. So are well-known libraries that pages load by themselves, such as an old jQuery, also on a live site. A problem in a tool that only helps to make the app, such as `react-scripts` or `eslint`, counts as low, because the finished app runs without it. The report also names packages whose licence can ask for the source code of your app, or for money.
 
-**How sure it is.** Every finding says so: *Confirmed*, *Likely* or *Check by hand*. Mark one as "Not a problem" and it stays out of the score, also in later reports of the same app.
+**How sure it is.** Every finding says so: *Confirmed*, *Likely* or *Check by hand*. Under each one you can say "Right", "Wrong" or "Fine in my app". What is wrong or fine stays out of the score, also in later reports of the same app.
 
 ## What is in a report
 
@@ -122,10 +122,26 @@ An app made with another framework still gets all the other checks, and the repo
 
 It can be printed, saved as a PDF or downloaded as text.
 
+## Teach it
+
+SENTINEL learns from people's answers how sure it should be about a kind of flaw. This happens on the computer that it runs on, and costs nothing.
+
+1. **Allow it.** Tick "SENTINEL may learn from my answers about this app", when you hand in an app or at the end of its report. Otherwise your answers only count in your own report.
+2. **Answer.** Open a finding and say "Right" or "Wrong". "Fine in my app" teaches nothing, because the flaw is there.
+3. **It takes an exam.** Every app takes a turn: SENTINEL learns from the other apps only, and is then asked about this one. A lesson passes when it makes fewer mistakes than SENTINEL does without it.
+4. **You decide.** The page "What it learned" shows the lessons that passed. None is used before you say so, and you can stop using it at any time.
+
+Expect to need the same answer about the same kind of flaw, in the same programming language, in 4 or 5 apps. When people do not agree, it takes more.
+
+A lesson turns "Confirmed" or "Likely" into "Check by hand", or "Check by hand" into "Likely", and the finding says why. It never hides a flaw and never changes how serious it is. A critical or high-risk flaw is only played down when nobody ever said that it was right.
+
+**Did it miss a flaw?** Write it down at the end of the report. SENTINEL cannot make new rules by itself, but the page "What it learned" keeps the list, and turns each note into a task for a developer or an AI coding helper.
+
 ## What it does with an app
 
 - **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.
 - **It looks at live sites and never attacks them.** It opens up to 8 pages with at most 120 requests, 5 a second. It sends no forms, guesses no passwords and follows no links that could change something. People have to confirm that a site is theirs or that they may check it.
+- **It only learns when you allow it.** It then uses your answers, the kind of flaw, how sure it was and the programming language. No code and no names of files. The answers are deleted together with the report.
 - **It sends out very little.** Names and versions of packages and libraries go to the npm registry, PyPI and the OSV database, to look up known security problems. For a Spring Boot app, its version goes to Maven Central (or to Google's copy of it), to find out which packages it brings in. Code never leaves the computer that SENTINEL runs on.
 
 ## What it cannot do
@@ -164,7 +180,7 @@ Check a live site. `--mine` confirms that it is yours or that you may check it:
 npm run check -- --site https://my-app.com --mine
 ```
 
-`--fail-on high` ends with exit code 1 when something at least that serious was found, which is handy in automatic builds. `npm run check -- --help` lists the other options.
+`--fail-on high` ends with exit code 1 when something at least that serious was found, which is handy in automatic builds. What SENTINEL learned is not used here. `npm run check -- --help` lists the other options.
 
 ## Settings
 
@@ -178,6 +194,7 @@ All settings are optional. Copy `.env.example` to `.env` to change one. The file
 | `FRONTEND_DIR` | The built web pages | `../test-agent-frontend/dist` |
 | `ALLOW_LOCAL_SITES` | `1` allows checks of sites on this computer and in the local network | off |
 | `CLOSE_SIGN_UP` | `1` stops new people from making an account | off |
+| `OWNER_EMAIL` | On a server for several people: whose account decides which lessons are used | |
 | `MAX_RUNNING` | How many checks run at the same time | `2` |
 | `SENTINEL_BROWSER` | The browser for live sites | the one it finds |
 
@@ -185,9 +202,10 @@ All settings are optional. Copy `.env.example` to `.env` to change one. The file
 
 1. Put a web server that adds HTTPS in front of it, such as Caddy or nginx. Let it accept uploads of 100 MB, and set `PUBLIC_URL` to the public address.
 2. Leave `ALLOW_LOCAL_SITES` off, so that nobody can look into your own network through SENTINEL.
-3. Set `CLOSE_SIGN_UP=1` once everyone has an account, if it is not meant for everybody.
-4. Keep a copy of the `data` folder. It holds all accounts and reports. Stop SENTINEL before you copy it.
-5. Run one copy of the server. Accounts and checks live in one file, so several copies cannot share the work.
+3. Make your own account first. Then set `OWNER_EMAIL` to its email address and start SENTINEL again. This account decides which lessons are used, and reads the notes about missed flaws.
+4. Set `CLOSE_SIGN_UP=1` once everyone has an account, if it is not meant for everybody.
+5. Keep a copy of the `data` folder. It holds all accounts and reports. Stop SENTINEL before you copy it.
+6. Run one copy of the server. Accounts and checks live in one file, so several copies cannot share the work.
 
 Does the server only reach the internet through a proxy? Then also set `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY`, so that packages can be looked up.
 
@@ -206,6 +224,7 @@ The tests need no internet. The browser tests are skipped when no browser is ins
 | `src/checks` | The checks, one file for each subject. When one gets stuck on an app, it is left out and the report says so |
 | `src/rules` | What the report says about each kind of flaw: severity, reason, fix and example. The examples for each language and framework are in `src/rules/examples` |
 | `src/engine` | Reading apps, visiting sites, scoring and building the report |
+| `src/engine/learn.js` | How answers become lessons, and the exam |
 | `src/routes`, `src/app.js` | The server and its addresses |
 
 To add a check, describe the flaw in `src/rules`, report it from a file in `src/checks`, and add a test with one flawed and one clean example. A test fails when a rule is incomplete or never used.

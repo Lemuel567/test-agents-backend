@@ -9,6 +9,7 @@ import { strToU8, zipSync } from 'fflate';
 import { createApp } from '../src/app.js';
 import { readConfig } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
+import { kindOf } from '../src/engine/learn.js';
 import { createQueue } from '../src/queue.js';
 
 const PASSWORD = 'seven blue kettles';
@@ -192,25 +193,70 @@ test('a second check says what changed', { timeout: 60_000 }, async () => {
   assert.ok(comparison.fixed.some((f) => /system commands|command/i.test(f.title)), JSON.stringify(comparison));
 });
 
-test('a finding can be marked as not a problem, and stays marked', { timeout: 60_000 }, async () => {
+test('someone can say what they think of a finding, and it stays said', { timeout: 60_000 }, async () => {
   const p = main.person();
   await p.signUp();
   const { id } = (await p.upload(APP)).body.scan;
   await p.finished(id);
   const before = (await p.get(`/scans/${id}/report`)).body.report;
-  const [{ key }] = before.findings;
-  const { body } = await p.ask('PUT', `/scans/${id}/hidden`, { key, hidden: true });
-  assert.deepEqual(body.hidden, [key]);
-  assert.ok(body.verdict.score > before.verdict.score);
-  assert.equal((await p.get(`/scans/${id}`)).body.scan.verdict.score, body.verdict.score);
-  assert.match((await p.get(`/scans/${id}/report.md`)).body, /## Marked as not a problem/);
-  assert.equal((await p.ask('PUT', `/scans/${id}/hidden`, { key: 'made-up', hidden: true })).status, 400);
+  const [{ key }, second] = before.findings;
+  const say = (answer, who = p, about = key) => who.ask('PUT', `/scans/${id}/answers`, { key: about, answer });
+  for (const answer of ['wrong', 'fine']) {
+    const { body } = await say(answer);
+    assert.deepEqual([body.hidden, body.answers], [[key], { [key]: answer }]);
+    assert.ok(body.verdict.score > before.verdict.score);
+    assert.equal((await p.get(`/scans/${id}`)).body.scan.verdict.score, body.verdict.score);
+  }
+  assert.match((await p.get(`/scans/${id}/report.md`)).body, /## Left out by a person/);
+  assert.deepEqual((await say('right')).body.hidden, []);
+  assert.equal((await say('wrong', p, 'made-up')).status, 400);
+  assert.equal((await say('maybe')).status, 400);
   const stranger = main.person();
   await stranger.signUp();
-  assert.equal((await stranger.ask('PUT', `/scans/${id}/hidden`, { key, hidden: false })).status, 404);
+  assert.equal((await say('wrong', stranger)).status, 404);
+
+  // The next report about the same app starts with these answers.
+  await say('wrong');
+  await say('fine', p, second.key);
   const next = (await p.upload(APP, `mayTest=1&previousId=${id}`)).body.scan;
-  assert.equal((await p.finished(next.id)).verdict.score, body.verdict.score);
-  assert.deepEqual((await p.ask('PUT', `/scans/${id}/hidden`, { key, hidden: false })).body.hidden, []);
+  await p.finished(next.id);
+  assert.deepEqual((await p.get(`/scans/${next.id}/report`)).body.report.answers, { [key]: 'wrong', [second.key]: 'fine' });
+  assert.deepEqual((await p.ask('PUT', `/scans/${next.id}/answers`, { key })).body.answers, { [second.key]: 'fine' });
+});
+
+test('what SENTINEL learned is used for the next check', { timeout: 60_000 }, async () => {
+  const s = await startServer();
+  try {
+    const p = s.person();
+    const { email } = await p.signUp();
+    const first = (await p.upload(APP, 'name=Shop&mayTest=1&mayLearn=1')).body.scan;
+    assert.equal(first.mayLearn, true);
+    await p.finished(first.id);
+    const { report } = (await p.get(`/scans/${first.id}/report`)).body;
+    const about = report.findings.find((f) => /medium|low|info/.test(f.severity) && f.certainty !== 'potential');
+    // The same kind of finding is called wrong in four apps.
+    await p.ask('PUT', `/scans/${first.id}/answers`, { key: about.key, answer: 'wrong' });
+    for (const name of ['one', 'two', 'three']) {
+      s.db.addScan({ id: name, userId: s.db.userByEmail(email).id, name, kind: 'zip' });
+      s.db.setMayLearn(name, true);
+      s.db.setAnswer(name, about.key, 'wrong', kindOf(about));
+    }
+    const again = async () => {
+      const { id } = (await p.upload(APP, `name=Other${Math.random()}&mayTest=1`)).body.scan;
+      await p.finished(id);
+      return (await p.get(`/scans/${id}/report`)).body.report;
+    };
+    assert.equal((await again()).findings.find((f) => f.key === about.key).learned, undefined, 'nobody has chosen the lesson yet');
+    const { lessons } = (await p.get('/learning')).body.learning;
+    assert.equal(lessons.length, 1);
+    await p.ask('PUT', '/learning/lessons', { ids: [lessons[0].id], isUsed: true });
+    const taught = await again();
+    const now = taught.findings.find((f) => f.key === about.key);
+    assert.deepEqual([now.certainty, now.learned], ['potential', { from: about.certainty, right: 0, all: 4 }]);
+    assert.ok(taught.findings.filter((f) => f.key !== about.key).every((f) => !f.learned));
+  } finally {
+    await s.stop();
+  }
 });
 
 test('uploads that cannot be used get a clear answer', { timeout: 60_000 }, async () => {

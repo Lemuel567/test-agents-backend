@@ -6,6 +6,8 @@ import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import { createRateLimit, newId } from '../auth.js';
+import { ANSWERS, kindOf } from '../engine/learn.js';
+import { maskSecrets } from '../engine/mask.js';
 import { judge } from '../engine/report.js';
 import { addressKind, explain, parseAddress } from '../engine/net.js';
 import { parseGithubLink } from '../engine/source.js';
@@ -14,6 +16,7 @@ import { summaryOf } from '../queue.js';
 import { toMarkdown } from '../report/markdown.js';
 
 const MOST_OPEN = 3;
+const MOST_MISSED = 200;
 
 export function scanRoutes({ config, db, queue }) {
   const router = express.Router();
@@ -49,6 +52,8 @@ export function scanRoutes({ config, db, queue }) {
     const previousId = scan.previousId ?? (scan.target ? db.lastLike(req.user.id, scan.kind, scan.target) : null);
     const previous = previousId ? db.report(previousId, req.user.id) : null;
     db.addScan({ ...scan, previousId, userId: req.user.id });
+    // When an app is checked again, the box shows the earlier choice. So an empty one then takes the permission back.
+    if (scan.mayLearn || scan.previousId) db.setMayLearn(scan.id, scan.mayLearn);
     // Only what the comparison needs is handed over.
     queue.add({ id: scan.id, userId: req.user.id, job: { ...job, previous: previous && { verdict: previous.verdict, findings: previous.findings.map(({ id, key, check, title, severity, field, total }) => ({ id, key, check, title, severity, field, total })) } } });
     return brief(db.scan(scan.id, req.user.id));
@@ -57,7 +62,7 @@ export function scanRoutes({ config, db, queue }) {
   router.get('/', (req, res) => res.json({ scans: db.scans(req.user.id).map(brief) }));
 
   router.post('/', express.json({ limit: '10kb' }), (req, res) => {
-    const { github, site, mayTest, previousId } = req.body ?? {};
+    const { github, site, mayTest, mayLearn, previousId } = req.body ?? {};
     const address = checkSite(site);
     const repo = github ? parseGithubLink(github) : null;
     if (github && !repo) throw new HttpError(400, 'That does not look like a GitHub link. Example: https://github.com/owner/project');
@@ -66,11 +71,11 @@ export function scanRoutes({ config, db, queue }) {
     const id = newId();
     const name = repo ? repo.repo : new URL(address).host;
     const target = repo ? `https://github.com/${repo.owner}/${repo.repo}${repo.ref ? `/tree/${repo.ref}` : ''}` : address;
-    res.status(201).json({ scan: start(req, { id, name, kind: repo ? 'github' : 'site', target, site: repo ? address : null, previousId }, { ...(repo && { github: repo }), site: address, name }) });
+    res.status(201).json({ scan: start(req, { id, name, kind: repo ? 'github' : 'site', target, site: repo ? address : null, previousId, mayLearn: mayLearn === true }, { ...(repo && { github: repo }), site: address, name }) });
   });
 
   router.post('/upload', async (req, res) => {
-    const { name: given = '', site, mayTest, previousId } = req.query;
+    const { name: given = '', site, mayTest, mayLearn, previousId } = req.query;
     const address = checkSite(site);
     checkStart(req, { mayTest: mayTest === '1', previousId });
     const id = newId();
@@ -84,7 +89,7 @@ export function scanRoutes({ config, db, queue }) {
     }
     const name = String(given).replace(/\.zip$/i, '').replace(/[^\p{L}\p{N} ._()-]+/gu, ' ').trim().slice(0, 80) || 'Your app';
     try {
-      res.status(201).json({ scan: start(req, { id, name, kind: 'zip', site: address, previousId }, { zip, site: address, name }) });
+      res.status(201).json({ scan: start(req, { id, name, kind: 'zip', site: address, previousId, mayLearn: mayLearn === '1' }, { zip, site: address, name }) });
     } catch (err) {
       await rm(zip, { force: true });
       throw err;
@@ -97,7 +102,7 @@ export function scanRoutes({ config, db, queue }) {
     const { id } = ownScan(req);
     const report = db.report(id, req.user.id);
     if (!report) throw new HttpError(404, 'There is no report yet.');
-    return judge(report, db.hidden(id));
+    return judge(report, db.answers(id));
   };
   router.get('/:id/report', (req, res) => res.json({ report: reportOf(req) }));
   router.get('/:id/report.md', (req, res) => {
@@ -105,15 +110,39 @@ export function scanRoutes({ config, db, queue }) {
     res.attachment(`${report.app.name.replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'app'}-report.md`).type('text/markdown').send(toMarkdown(report));
   });
 
-  // Marks a finding as "not a problem", or takes that back.
-  router.put('/:id/hidden', express.json({ limit: '2kb' }), (req, res) => {
-    const { key, hidden } = req.body ?? {};
+  // What someone says about a finding: right, wrong, or fine in this app. Null takes an answer back.
+  router.put('/:id/answers', express.json({ limit: '2kb' }), (req, res) => {
+    const { key, answer = null } = req.body ?? {};
     const report = reportOf(req);
-    if (typeof hidden !== 'boolean' || !report.findings.some((f) => f.key === key)) throw new HttpError(400, 'This finding is not in the report.');
-    db.setHidden(req.params.id, key, hidden);
-    const { findings, ...rest } = judge(report, db.hidden(req.params.id));
-    db.setSummary(req.params.id, summaryOf({ ...rest, findings }));
-    res.json({ fields: rest.fields, counts: rest.counts, verdict: rest.verdict, together: rest.together, hidden: rest.hidden });
+    const finding = report.findings.find((f) => f.key === key);
+    if (!finding) throw new HttpError(400, 'This finding is not in the report.');
+    if (answer !== null && !ANSWERS.includes(answer)) throw new HttpError(400, `An answer is one of these: ${ANSWERS.join(', ')}.`);
+    db.setAnswer(req.params.id, key, answer, kindOf(finding));
+    const judged = judge(report, db.answers(req.params.id));
+    db.setSummary(req.params.id, summaryOf(judged));
+    const { fields, counts, verdict, together, hidden, answers } = judged;
+    res.json({ fields, counts, verdict, together, hidden, answers });
+  });
+
+  // Whether SENTINEL may learn from the answers about this app. It holds for all reports about it.
+  router.put('/:id/learning', express.json({ limit: '2kb' }), (req, res) => {
+    const { mayLearn } = req.body ?? {};
+    const { id } = ownScan(req);
+    if (typeof mayLearn !== 'boolean') throw new HttpError(400, 'Say yes or no.');
+    db.setMayLearn(id, mayLearn);
+    res.json({ scan: brief(db.scan(id, req.user.id)) });
+  });
+
+  // A flaw that SENTINEL should have found. It goes on the list for new rules.
+  router.post('/:id/missed', express.json({ limit: '10kb' }), (req, res) => {
+    const { mayLearn, id } = ownScan(req);
+    const read = (value, most) => (typeof value === 'string' ? maskSecrets(value.trim().slice(0, most)) : '');
+    const [text, place] = [read(req.body?.text, 1000), read(req.body?.place, 300)];
+    if (!mayLearn) throw new HttpError(403, 'First allow SENTINEL to learn from this app.');
+    if (text.length < 10) throw new HttpError(400, 'Describe the flaw in a few words, so that a rule can be made from it.');
+    if (db.countMissed(req.user.id) >= MOST_MISSED) throw new HttpError(429, 'You have a lot of notes on the list already. Remove some of them first.');
+    db.addMissed({ id: newId(), scanId: id, text, place: place || null });
+    res.status(201).json({ ok: true });
   });
 
   router.delete('/:id', (req, res) => {

@@ -1,6 +1,7 @@
 // Turns single hits into findings, scores each field and builds the report.
 import { FIELDS } from './fields.js';
 import { cvssScore } from './cvss.js';
+import { applyLessons, isOut } from './learn.js';
 import { maskConfigLine, maskSecrets } from './mask.js';
 import { exampleFor } from '../rules/examples.js';
 import { owaspFor, RULES } from '../rules/index.js';
@@ -18,13 +19,13 @@ const WITH_CODE = 12;
 
 const byList = (list, key) => (a, b) => list.indexOf(a[key]) - list.indexOf(b[key]);
 
-export function buildFindings(hits, project) {
+export function buildFindings(hits, project, lessons = []) {
   const groups = new Map();
   for (const hit of hits) {
     const key = hit.group ? `${hit.rule}#${hit.group}` : hit.rule;
     (groups.get(key) ?? groups.set(key, []).get(key)).push(hit);
   }
-  const findings = [...groups].map(([key, list]) => {
+  const findings = applyLessons([...groups].map(([key, list]) => {
     const rule = RULES[list[0].rule];
     const own = list.find((h) => h.title) ?? {};
     // Files come before pages, because the file is what gets changed.
@@ -38,7 +39,7 @@ export function buildFindings(hits, project) {
       links: own.links ?? [], total: list.length, atMost: list.find((h) => h.atMost)?.atMost ?? rule.atMost ?? null,
       places: list.slice(0, MAX_PLACES).map((h, i) => placeOf(h, project, i < WITH_CODE)),
     };
-  });
+  }), lessons);
   // Flaws in the app itself come before problems in packages of the same severity.
   const inPackages = (f) => Number(f.field === 'dependencies');
   findings.sort((a, b) => byList(SEVERITIES, 'severity')(a, b) || inPackages(a) - inPackages(b) || byList(CERTAINTIES, 'certainty')(a, b) || b.total - a.total || a.title.localeCompare(b.title));
@@ -97,14 +98,16 @@ function verdictOf(findings, fields) {
 
 const countBySeverity = (findings) => Object.fromEntries(SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length]));
 
-// Works out the scores and the verdict. Findings that the owner marked as "not a problem" do not count.
-export function judge(report, hidden = []) {
-  const findings = report.findings.filter((f) => !hidden.includes(f.key));
+// Works out the scores and the verdict from what someone said about the findings, as { key: right, wrong or fine }.
+// What is wrong or fine does not count. What is right counts fully, also when SENTINEL was not sure.
+export function judge(report, answers = {}) {
+  const hidden = report.findings.filter((f) => isOut(answers[f.key])).map((f) => f.key);
+  const findings = report.findings.filter((f) => !isOut(answers[f.key])).map((f) => (answers[f.key] === 'right' ? { ...f, certainty: 'confirmed' } : f));
   const fields = report.fields.map((field) => {
     const own = findings.filter((f) => f.field === field.id);
     return { ...field, score: field.isScored ? scoreOf(own) : null, counts: countBySeverity(own), total: own.length };
   });
-  return { ...report, fields, counts: countBySeverity(findings), verdict: verdictOf(findings, fields), together: combine(findings), hidden };
+  return { ...report, fields, counts: countBySeverity(findings), verdict: verdictOf(findings, fields), together: combine(findings), hidden, answers };
 }
 
 // What is different from an earlier report about the same app.
@@ -123,8 +126,10 @@ export function compareReports(before, findings, runs) {
   };
 }
 
-export function buildReport({ name, project = null, site = null, hits, runs, notes = [], startedAt, previous = null }) {
-  const findings = buildFindings(hits, project);
+// lessons: what people's answers about other apps taught SENTINEL
+export function buildReport({ name, project = null, site = null, hits, runs, notes = [], startedAt, previous = null, lessons = [] }) {
+  const findings = buildFindings(hits, project, lessons);
+  const learned = findings.filter((f) => f.learned).length;
   const fields = FIELDS.map((field) => {
     const about = runs.filter((r) => r.fields.includes(field.id));
     const did = about.filter((r) => r.status === 'checked' || r.status === 'partial');
@@ -152,7 +157,7 @@ export function buildReport({ name, project = null, site = null, hits, runs, not
     endpoints: (project?.endpoints ?? []).slice(0, 400), endpointsTotal: project?.endpoints?.length ?? 0,
     tryouts: tryoutsFor(project, site),
     coverage: runs.map(({ id, surface, fields: f, status, why }) => ({ id, surface, fields: f, status, why })),
-    notes: [...new Set(notes)], startedAt: startedAt ?? null, finishedAt: new Date().toISOString(),
+    notes: [...new Set([...notes, ...(learned ? [`SENTINEL learned from people's answers. That changed how sure it is about ${learned} ${learned === 1 ? 'finding' : 'findings'} here. Each of them says so.`] : [])])], startedAt: startedAt ?? null, finishedAt: new Date().toISOString(),
     comparison: compareReports(previous, findings, runs),
   });
 }

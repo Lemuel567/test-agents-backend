@@ -22,12 +22,17 @@ function webAddress(env, name) {
   return url;
 }
 
+export const isLoopback = (host) => /^(localhost|127\.|::1$)/.test(host);
+
 export function readConfig(env = process.env, flags = process.argv.slice(2)) {
   const frontend = env.FRONTEND_DIR?.trim() ? path.resolve(ROOT, env.FRONTEND_DIR.trim()) : path.resolve(ROOT, '../test-agent-frontend/dist');
+  const host = env.HOST?.trim() || '127.0.0.1';
+  const publicUrl = webAddress(env, 'PUBLIC_URL');
   return {
     port: wholeNumber(env, 'PORT', 4000, 0, 65_535),
-    host: env.HOST?.trim() || '127.0.0.1',
-    publicUrl: webAddress(env, 'PUBLIC_URL'),
+    host, publicUrl,
+    isPrivate: isLoopback(host) && !publicUrl, // Only people at this computer can open it.
+    ownerEmail: env.OWNER_EMAIL?.trim().toLowerCase() || null,
     dataDir: path.resolve(ROOT, env.DATA_DIR?.trim() || 'data'),
     frontendDir: existsSync(path.join(frontend, 'index.html')) ? frontend : null,
     allowLocalSites: env.ALLOW_LOCAL_SITES === '1' || flags.includes('--allow-local-sites'),

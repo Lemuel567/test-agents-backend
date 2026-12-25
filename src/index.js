@@ -1,10 +1,8 @@
 // Starts the server.
 import { createApp } from './app.js';
-import { loadEnvFile, readConfig } from './config.js';
+import { isLoopback, loadEnvFile, readConfig } from './config.js';
 import { openDatabase } from './db.js';
 import { createQueue } from './queue.js';
-
-const isLoopback = (host) => /^(localhost|127\.|::1$)/.test(host);
 
 function start() {
   loadEnvFile();
@@ -23,6 +21,7 @@ function start() {
     const { port } = server.address();
     console.log(`SENTINEL is running at ${config.publicUrl?.origin ?? `http://${isLoopback(config.host) ? 'localhost' : config.host}:${port}`}`);
     if (!config.frontendDir) console.log('The frontend has not been built yet, so only the API answers. See the README.');
+    if (config.ownerEmail && !db.userByEmail(config.ownerEmail)) console.warn('Warning: OWNER_EMAIL is set, but nobody has an account with this address yet. Make it now, before someone else does.');
     if (config.allowLocalSites) console.log('Sites on this computer and in the local network can be checked.');
     if (!isLoopback(config.host) && config.publicUrl?.protocol !== 'https:') console.warn('Warning: people reach this server without HTTPS, so passwords travel unprotected. Put it behind a proxy with HTTPS and set PUBLIC_URL.');
   });
