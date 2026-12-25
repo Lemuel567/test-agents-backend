@@ -7,12 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { lessonsInUse, study } from './engine/learn.js';
 import { judge } from './engine/report.js';
 
-// The worker reads code from strangers, so it gets none of the server's other settings.
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // SENTINEL's own program, without the settings and the data that may lie next to it.
 const PROGRAM = [path.join(ROOT, 'src', '*'), path.join(ROOT, 'node_modules', '*'), path.join(ROOT, 'package.json')];
 // Newer versions of Node close the network too, unless they are told otherwise.
 const ALLOW_NET = process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net'] : [];
+// The worker reads code from strangers, so it gets none of the server's other settings.
 const PASS_ON = /^(PATH|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|TMPDIR|SYSTEMROOT|PROGRAMFILES(\(X86\))?|LANG|SENTINEL_\w+|PLAYWRIGHT_BROWSERS_PATH|(HTTPS?|NO|ALL)_PROXY|NODE_USE_ENV_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR))$/i;
 
 export function createQueue({ db, config, workerFile = new URL('./worker.js', import.meta.url) }) {

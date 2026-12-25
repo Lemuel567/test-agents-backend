@@ -46,6 +46,9 @@ export function readConfig(env = process.env, flags = process.argv.slice(2)) {
   return {
     port: wholeNumber(env, 'PORT', 4000, 0, 65_535),
     host, publicUrl, isPrivate,
+    isSecure: publicUrl ? publicUrl.protocol === 'https:' : isOnRailway,
+    // A new name reaches the server only with the next update. Until then it answers to every name of this kind, which Railway only leads to the right server.
+    ownNames: isOnRailway ? '.up.railway.app' : null,
     // Whom to believe about a visitor's address: the one proxy in front of it, or nobody. Railway has several proxies, and writes the visitor first.
     trustProxy: isOnRailway ? true : publicUrl ? 1 : false,
     ownerEmail: env.OWNER_EMAIL?.trim().toLowerCase() || null,

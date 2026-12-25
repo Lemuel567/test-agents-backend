@@ -217,9 +217,9 @@ The `Dockerfile` puts the engine and the web pages in one container. It runs at 
 
 1. Make an account at [railway.com](https://railway.com) with your GitHub account.
 2. Make a new project, choose **GitHub Repo** and pick `test-agents-backend`.
-3. Right-click the new service, choose **Attach Volume** and enter `/data` as the mount path. Without it, all accounts and reports are gone after the next update.
+3. Right-click the new service, choose **Attach Volume** and enter `/data` as the mount path. Without it, all accounts and reports are gone after the next update. Railway collects such changes: click **Deploy** when it shows them.
 4. Open the service, then **Settings** and **Networking**, and click **Generate Domain**. This is the address for everyone.
-5. Open the address and make your own account before you tell others. Then add the variable `OWNER_EMAIL` with the email address of this account. It decides which lessons are used, and reads the notes about missed flaws.
+5. Open the address and make your own account before you tell others. Then open **Variables**, add `OWNER_EMAIL` with the email address of this account, and click **Deploy** again. This account decides which lessons are used, and reads the notes about missed flaws.
 
 Every change on `main` goes online by itself. The web pages are fetched again each time. After a change in `test-agent-frontend` alone, click **Redeploy**.
 

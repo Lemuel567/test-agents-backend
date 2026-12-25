@@ -34,6 +34,19 @@ test('the memory of a container counts, and not that of the whole machine', () =
   assert.equal(memoryHere(true, 2 ** 63, 256 * GB), 512);
 });
 
+test('on Railway it answers to its new name before the next update, and only passes the cookie on through HTTPS', async () => {
+  const { RAILWAY_PUBLIC_DOMAIN, ...early } = RAILWAY;
+  const s = await startServer({ env: early });
+  try {
+    const { answer } = await s.person().signUp();
+    assert.match(answer.set, /; Secure/);
+    const ask = (host) => new Promise((resolve) => http.get({ port: new URL(s.base).port, host: '127.0.0.1', path: '/api/fields', headers: { host } }, (res) => resolve(res.resume().statusCode)));
+    assert.deepEqual([await ask(RAILWAY_PUBLIC_DOMAIN), await ask('other-name.up.railway.app'), await ask('up.railway.app.evil.example'), await ask('sentinel.example.com')], [200, 200, 421, 421]);
+  } finally {
+    await s.stop();
+  }
+});
+
 test('limits count for each visitor, whatever proxies stand in between', { timeout: 30_000 }, async () => {
   const signUp = async (s, from) => (await s.person().ask('POST', '/auth/register', { email: `p${Math.random().toString(36).slice(2)}@example.com`, password: PASSWORD }, { 'x-forwarded-for': from })).status;
   // Railway puts the visitor first and its own machines after that.

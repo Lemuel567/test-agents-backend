@@ -15,7 +15,7 @@ const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src
 
 export function createApp({ config, db, queue }) {
   const app = express();
-  const isSecure = config.publicUrl?.protocol === 'https:';
+  const { isSecure } = config;
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
   app.set('query parser', 'simple');
@@ -66,11 +66,11 @@ export function createApp({ config, db, queue }) {
 }
 
 // Only answers to its own name. Otherwise a harmful site could point its name at this server and talk to it from a visitor's browser.
-function knownHost({ publicUrl }) {
+function knownHost({ publicUrl, ownNames }) {
   return (req, res, next) => {
     const url = URL.parse(`http://${req.headers.host ?? ''}`);
     const name = url?.hostname.replace(/^\[|\]$/g, '') ?? '';
-    const isKnown = url && (url.host === publicUrl?.host || name === 'localhost' || addressKind(name) !== 'never' || name === '0.0.0.0');
+    const isKnown = url && (url.host === publicUrl?.host || (ownNames && name.endsWith(ownNames)) || name === 'localhost' || addressKind(name) !== 'never' || name === '0.0.0.0');
     next(isKnown ? undefined : new HttpError(421, `This server does not know the name "${String(req.headers.host).slice(0, 100)}". Set PUBLIC_URL to the address people use.`));
   };
 }
