@@ -58,6 +58,12 @@ npm start
 
 To check an app that runs on your computer, such as `http://localhost:3000`, start it with `npm run start:local` instead.
 
+**Get a newer version:** stop SENTINEL with Ctrl+C, and run this in each of the two folders. Then do steps 2 and 3 again. Your account, reports and answers stay.
+
+```bash
+git pull
+```
+
 ## What it checks
 
 | Field | The question it answers |
