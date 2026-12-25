@@ -45,10 +45,14 @@ for (const name of readdirSync(FOLDER)) {
   }
 }
 
+// An account in an SQL file or in the settings: the cure belongs in the code of the app.
+const CURED_IN_CODE = new Set(['easy-first-account', 'plain-text-password']);
+
 export function exampleFor({ rule, file, url, check }, project) {
   const own = RULES[rule]?.example ?? null;
   // A finding about the whole app, such as missing tests, belongs to no file.
-  const kinds = file ? writtenWith(file, project, check) : url ? [] : mainlyWrittenWith(project);
+  const isData = CURED_IN_CODE.has(rule) && project?.fileAt(file)?.isCode === false;
+  const kinds = file && !isData ? writtenWith(file, project, check) : url ? [] : mainlyWrittenWith(project);
   const kind = [...kinds, 'any'].find((k) => EXAMPLES.get(k)?.has(rule));
   if (kind) return EXAMPLES.get(kind).get(rule);
   const language = languageOfRule.get(rule) ?? 'javascript';

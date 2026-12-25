@@ -96,6 +96,7 @@ export class Project {
   #answers = new Map();
   #resolve = null;
   #languages = null;
+  #hidden = new Map();
 
   constructor({ name, origin, texts, assets = [], copies = [], copied = [], copiedFiles = new Map(), skippedFolders = [], notes = [], incomplete = false }) {
     this.name = name;
@@ -146,6 +147,15 @@ export class Project {
   // Any file that was read, for showing its lines.
   fileAt(path) {
     return this.byPath.get(path) ?? this.copies.find((f) => f.path === path) ?? null;
+  }
+
+  // A password that a check met. The report blanks it out wherever it shows these lines, for whatever reason.
+  hideInReport(path, line, value) {
+    (this.#hidden.get(path) ?? this.#hidden.set(path, []).get(path)).push({ line, value });
+  }
+
+  hiddenNear(path, line) {
+    return (this.#hidden.get(path) ?? []).filter((h) => Math.abs(h.line - line) <= 12).map((h) => h.value);
   }
 
   ofLanguage(...langs) {

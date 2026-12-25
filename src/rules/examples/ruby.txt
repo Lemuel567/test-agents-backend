@@ -66,6 +66,9 @@ code = SecureRandom.random_number(100_000..999_999)
 == short-key
 key = OpenSSL::PKey::RSA.new(3072)
 
+== easy-first-account
+User.create!(email: ENV.fetch('FIRST_ADMIN_EMAIL'), password: ENV.fetch('FIRST_ADMIN_PASSWORD'))
+
 == hardcoded-secret, default-secret
 secret = ENV.fetch('JWT_SECRET') # the app stops when it is missing
 

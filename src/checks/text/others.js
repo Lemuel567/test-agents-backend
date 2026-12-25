@@ -3,6 +3,7 @@ import { checkFlow, FLOW_LANGS, readApp } from '../code/index.js';
 import { isServerPage } from '../code/server-pages.js';
 import { fixedDefault } from '../project/framework-settings.js';
 import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
+import { fixedLogins } from './fixed-login.js';
 import { brief, SECRET_WORD, SQL, SQL_CASE, textsIn, VALUE_SPOT, withoutComments } from './reading.js';
 
 const NAMES = { java: 'Java', kotlin: 'Kotlin', csharp: 'C#', go: 'Go', ruby: 'Ruby', dart: 'Dart', swift: 'Swift', rust: 'Rust', scala: 'Scala', c: 'C/C++' };
@@ -166,7 +167,10 @@ function checkFile(file, seen, report, project) {
   const plain = file.lang === 'go' && !/"html\/template"|text\/(?:plain|css|xml|javascript)|application\/\w/.test(code) ? /"text\/template"/.exec(code) : null;
   if (plain && /\.Execute(?:Template)?\(\s*(?:w|rw|res|resp|writer|(?:c|ctx|gc)\.(?:Writer|Response\(\)(?:\.Writer)?))\s*,/.test(code)) report({ rule: 'html-from-variable', file: file.path, line: file.lineAt(plain.index), certainty: 'likely', note: 'text/template shows every value as it is', example: 'import "html/template"' });
 
-  if (!FLOW_LANGS.includes(file.lang)) checkQueries(file, code, hit);
+  if (!FLOW_LANGS.includes(file.lang)) {
+    checkQueries(file, code, hit);
+    for (const { index, value, certainty } of fixedLogins(code)) hit('hardcoded-login', index, certainty, undefined, [value]);
+  }
   checkOrigins(code, hit);
   checkWaits(file, code, project, hit);
 

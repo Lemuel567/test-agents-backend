@@ -1,5 +1,6 @@
 // Where input does harm in Python code: queries, commands, files, addresses and pages. And what an answer gives away.
 import { keepHandOver } from '../hand-over.js';
+import { fixedLogins } from './fixed-login.js';
 import { brief, callsIn, inOrder, named, splitArguments, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
 
 const PASSWORD = /^(user_?|raw_?|plain_?|form_?|new_?)?(password|passwd|pwd|passw|pass)$/i;
@@ -123,6 +124,7 @@ export function checkSinks(l, taintOf, isChecked, env) {
     if (/passw|passwd|\bpwd\b/i.test(c.inside)) hit('fast-password-hash', line, 'likely', `Uses ${c.name.split('.')[1]}`);
     else if (/md5|sha1/.test(c.name) && !/etag|cache|checksum|gravatar|digest_size|fingerprint|usedforsecurity/i.test(`${code} ${around.slice(0, 400)}`)) hit('weak-hash', line, 'potential', `Uses ${c.name.split('.')[1]}`);
   }
+  for (const { value, certainty } of fixedLogins(code)) hit('hardcoded-login', line, certainty, undefined, [value]);
   // Passwords compared or searched as plain text.
   if (fn && !(fn.usesHash ??= /hash|bcrypt|argon|crypt|verify|digest/i.test(around))) {
     const compare = /(?<![\w.])([\w.]+(?:\[["'][\w-]+["']\])?)\s*[!=]=\s*([\w.]+(?:\[["'][\w-]+["']\])?)/.exec(code);

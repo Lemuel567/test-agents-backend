@@ -96,6 +96,13 @@ $secret = getenv('JWT_SECRET');
 == [laravel] hardcoded-secret
 'secret' => env('JWT_SECRET'), // in config/services.php
 
+== easy-first-account
+$password = getenv('FIRST_ADMIN_PASSWORD') ?: exit('FIRST_ADMIN_PASSWORD is not set');
+
+== [laravel] easy-first-account
+// In a command of your own, such as "php artisan admin:create"
+$password = $this->secret('Password for the first account');
+
 == default-secret
 $secret = getenv('JWT_SECRET') ?: throw new RuntimeException('JWT_SECRET is not set');
 

@@ -78,6 +78,11 @@ code = secrets.randbelow(900000) + 100000
 == short-key
 key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
 
+== easy-first-account
+password = os.environ['FIRST_ADMIN_PASSWORD']
+if len(password) < 12:
+    raise SystemExit('FIRST_ADMIN_PASSWORD needs at least 12 characters')
+
 == hardcoded-secret, default-secret
 SECRET_KEY = os.environ['SECRET_KEY']  # the app stops when it is missing
 

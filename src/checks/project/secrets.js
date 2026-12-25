@@ -2,6 +2,7 @@
 import { KEY_PATTERNS } from '../../engine/mask.js';
 import { HARMLESS_NAME, isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { replaceComments } from '../text/reading.js';
+import { reportFirstAccounts } from '../first-accounts/index.js';
 
 const DB_URL = /\b(postgres(?:ql)?|mysql2?|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|cockroachdb):\/\/([^\s:/@'"`<>{}$]+):([^\s@'"`]+)@([^\s/'"`?]+)/gi;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.(eyJ[A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]{16,}/g;
@@ -45,6 +46,7 @@ export default {
       else if (CONFIG_LANGS.has(file.lang) && !NOT_CONFIG.test(file.path) && !file.isTest) readConfig(file, report);
       if (/(^|\/)(firestore|storage|database)\.rules(\.json)?$/.test(file.path)) readFirebaseRules(file, report);
     }
+    reportFirstAccounts(project, report);
   },
 };
 

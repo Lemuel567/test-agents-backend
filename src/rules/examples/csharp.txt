@@ -61,6 +61,9 @@ using var rsa = RSA.Create(3072);
 == hardcoded-secret
 var secret = builder.Configuration["Jwt:Secret"];
 
+== easy-first-account
+var password = builder.Configuration["FirstAdminPassword"] ?? throw new InvalidOperationException("FirstAdminPassword is not set");
+
 == default-secret
 var secret = builder.Configuration["Jwt:Secret"] ?? throw new InvalidOperationException("Jwt:Secret is not set");
 

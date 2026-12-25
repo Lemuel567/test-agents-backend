@@ -25,16 +25,28 @@ const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"`]+:)([^\s@'"`/]+)(@)/gi
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
 const NAMED_VALUE = /((?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret)[\w-]*["'`]?\s*(?:[:=]>?|,|\|\||\?\?|===?|!==?)\s*)(["'`])([^"'`\s]{4,})\2/gi;
 const ENV_VALUE = /^(\s*(?:export\s+)?[\w.-]*(?:password|passwd|pwd|secret|token|key)[\w.-]*\s*[=:]\s*)([^\s"'#]{4,})/gim;
+// - DB_PASSWORD=… in a list for Docker, and ENV DB_PASSWORD=… or ENV DB_PASSWORD … in a Dockerfile
+const LISTED_VALUE = /^(\s*(?:-\s+["']?|(?:ENV|ARG)\s+)\w*(?:password|passwd|pwd|secret|token|key)\w*(?:=|(?<=ENV\s+\w{1,80})[ \t]+)["']?)([^\s"'#]{4,})/gim;
 
 export function hide(value) {
   const s = String(value);
-  return s.length <= 8 ? '•••• (hidden)' : `${s.slice(0, 4)}•••• (hidden, ${s.length} characters)`;
+  // The first letters help to recognise a key. Of a password they would say too much.
+  return s.length <= 16 ? '•••• (hidden)' : `${s.slice(0, 4)}•••• (hidden, ${s.length} characters)`;
+}
+
+// A password can be a plain word, such as "admin". It is blanked out where it stands as a value, so that the rest can still be read.
+function blankOut(text, value) {
+  const everywhere = () => (value.length < 3 ? text : text.split(value).join(hide(value)));
+  if (!/^\w{1,16}$/.test(value)) return everywhere();
+  const asValue = new RegExp(`(?<![\\w-])${value}(?=\\s?\\\\?["'](?!\\s*(?::|=>)))|(?<=[:=][ \\t]{0,20})${value}(?=[ \\t]*(?:[,;}#\\r]|$))`, 'gm');
+  const out = text.replace(asValue, hide(value));
+  return out === text ? everywhere() : out;
 }
 
 export function maskSecrets(text, extra = []) {
   if (typeof text !== 'string' || !text) return text;
   let out = text;
-  for (const value of extra) if (value && String(value).length >= 3) out = out.split(String(value)).join(hide(value));
+  for (const value of [...new Set(extra)].filter(Boolean).map(String).sort((a, b) => b.length - a.length)) out = blankOut(out, value);
   for (const { re } of KEY_PATTERNS) out = out.replace(re, (m) => (m.startsWith('-----') ? m : hide(m)));
   out = out.replace(JWT, hide);
   out = out.replace(URL_PASSWORD, (_, before, secret, at) => `${before}${/^\$?\{|^</.test(secret) ? secret : '••••'}${at}`);
@@ -43,5 +55,6 @@ export function maskSecrets(text, extra = []) {
 
 // For .env, YAML and properties files, where values have no quotes around them.
 export function maskConfigLine(text, extra = []) {
-  return maskSecrets(text, extra).replace(ENV_VALUE, (_, before, secret) => `${before}${secret.includes('••••') ? secret : hide(secret)}`);
+  const cover = (_, before, secret) => `${before}${secret.includes('••••') ? secret : hide(secret)}`;
+  return maskSecrets(text, extra).replace(ENV_VALUE, cover).replace(LISTED_VALUE, cover);
 }

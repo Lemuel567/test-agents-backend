@@ -56,6 +56,12 @@ key, err := rsa.GenerateKey(rand.Reader, 3072)
 == hardcoded-secret
 secret := os.Getenv("JWT_SECRET")
 
+== easy-first-account
+password := os.Getenv("FIRST_ADMIN_PASSWORD")
+if len(password) < 12 {
+	log.Fatal("FIRST_ADMIN_PASSWORD needs at least 12 characters")
+}
+
 == default-secret
 secret := os.Getenv("JWT_SECRET")
 if secret == "" {

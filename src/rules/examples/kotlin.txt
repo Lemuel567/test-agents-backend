@@ -58,6 +58,9 @@ val secret = System.getenv("JWT_SECRET")
 == [android kotlin] hardcoded-secret, default-secret
 -
 
+== easy-first-account
+val password = System.getenv("FIRST_ADMIN_PASSWORD") ?: error("FIRST_ADMIN_PASSWORD is not set")
+
 == default-secret
 val secret = System.getenv("JWT_SECRET") ?: error("JWT_SECRET is not set")
 

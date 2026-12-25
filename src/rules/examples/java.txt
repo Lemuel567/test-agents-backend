@@ -71,6 +71,9 @@ String secret = System.getenv("JWT_SECRET");
 == [android java] hardcoded-secret, default-secret
 -
 
+== easy-first-account
+String password = Objects.requireNonNull(System.getenv("FIRST_ADMIN_PASSWORD"), "FIRST_ADMIN_PASSWORD is not set");
+
 == default-secret
 String secret = Objects.requireNonNull(System.getenv("JWT_SECRET"), "JWT_SECRET is not set");
 

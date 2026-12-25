@@ -5,6 +5,7 @@ import { takesFewSigns } from '../code/routes-codeigniter.js';
 import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
 import { isDefaultSecret, isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
+import { fixedLogins } from './fixed-login.js';
 import { isQuoted, readPhp } from './php-code.js';
 import { checkPhpHabits } from './php-habits.js';
 import { assignmentIn, createPhpApp, endOfPart, followPhp, passOn, USES } from './php-input.js';
@@ -240,6 +241,7 @@ function checkFile(info, app, project, changed) {
     if (fast) hit('fast-password-hash', line, 'likely', `Uses ${fast[1]}`);
     const compare = /(\$\w+(?:\[['"]\w+['"]\]|->\w+)*)\s*(?:===?|!==?)\s*(\$\w+(?:\[['"]\w+['"]\]|->\w+)*)/.exec(code);
     if (compare && !hashes && compare.slice(1, 3).every((x) => /(^\$|['"]|->)(?:user_?|db_?|stored_?|my)?(password|passwd|pwd|pass)\b/i.test(x)) && !/md5|sha1/.test(whole) && compare[1] !== compare[2]) hit('plain-text-password', line, 'likely', brief(compare[0], 60));
+    for (const { value, certainty } of fixedLogins(code)) hit('hardcoded-login', line, certainty, undefined, [value]);
     const setCookie = callsIn(code, /^setcookie$/)[0];
     if (setCookie) checkCookie(setCookie, code, line, whole, project, hit);
     for (const c of callsIn(code, /^openssl_encrypt$/)) {

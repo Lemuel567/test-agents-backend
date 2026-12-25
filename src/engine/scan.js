@@ -9,7 +9,7 @@ const IN_TESTS = new Set(['leaked-key', 'leaked-webhook', 'private-key-file', 'd
 const COVERS = {
   'sql-injection': ['sql-string-building'], 'command-injection': ['command-string-building'], 'code-from-input': ['code-from-text'],
   'xss-from-input': ['html-from-variable'], 'leaked-key': ['hardcoded-secret', 'default-secret'], 'leaked-webhook': ['hardcoded-secret'], 'test-key': ['hardcoded-secret'],
-  'browser-api-key': ['hardcoded-secret'], 'database-password-in-url': ['hardcoded-secret'], 'hardcoded-login': ['hardcoded-secret', 'plain-text-password'], 'cors-any-site-login': ['cors-any-site'],
+  'browser-api-key': ['hardcoded-secret'], 'database-password-in-url': ['hardcoded-secret'], 'hardcoded-login': ['hardcoded-secret', 'plain-text-password'], 'easy-first-account': ['hardcoded-secret'], 'cors-any-site-login': ['cors-any-site'],
   'fast-password-hash': ['weak-hash'], 'docker-secret': ['hardcoded-secret'], 'secret-in-public-setting': ['hardcoded-secret'], 'default-secret': ['hardcoded-secret'],
   'control-no-name': ['fake-link'], 'broken-import': ['wrong-case-import'], 'jwt-not-verified': ['jwt-no-expiry'],
 };
@@ -112,9 +112,9 @@ export function tidy(hits, project) {
       if (rule.field !== 'security') continue;
       hit.certainty = lower(hit.certainty, 'potential');
     }
-    if (hit.rule === 'hardcoded-secret' && hit.file && isSampleData(hit.file) && /"[^"]*(pass|pwd)[^"]*"/i.test(hit.note ?? '')) {
+    if (hit.file && isSampleData(hit.file) && (hit.rule === 'easy-first-account' || (hit.rule === 'hardcoded-secret' && /"[^"]*(pass|pwd)[^"]*"/i.test(hit.note ?? '')))) {
       hit.certainty = 'potential';
-      hit.note = `${hit.note}. It looks like sample data. Make sure these accounts never exist in the real app`;
+      hit.note = `${hit.note ? `${hit.note}. ` : ''}It looks like sample data. Make sure these accounts never exist in the real app`;
     }
     if (hit.rule === 'syntax-error' && project?.loadedFiles && !project.loadedFiles.has(hit.file) && !isEntryName(file?.name ?? '') && /^(javascript|typescript)$/.test(file?.lang ?? '')) {
       hit.certainty = 'potential';

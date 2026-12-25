@@ -26,9 +26,9 @@ export const COMBINATIONS = [
     why: 'Without its secret setting the app falls back to a key that everybody can read in the code. Nothing tells the person who installs the app that this setting exists.',
   },
   {
-    id: 'guessed-passwords', parts: [['login-no-rate-limit'], ['no-password-rule', 'login-reveals-users']],
+    id: 'guessed-passwords', parts: [['login-no-rate-limit'], ['easy-first-account', 'no-password-rule', 'login-reveals-users']],
     title: 'Passwords can be guessed',
-    why: 'Someone can try as many passwords as they like. The second flaw makes it easy: short passwords are allowed, or the login tells which accounts exist.',
+    why: 'Someone can try as many passwords as they like. The second flaw makes it easy: an account has a password that everybody tries first, short passwords are allowed, or the login tells which accounts exist.',
   },
   {
     id: 'guessed-codes', parts: [['code-no-limit'], ['short-code']],

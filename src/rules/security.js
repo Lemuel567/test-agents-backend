@@ -214,6 +214,13 @@ export default {
     why: 'Anyone who can read the code has the password. In browser code, that means every visitor.',
     fix: 'Check logins on the server against accounts in a database, with hashed passwords.',
   },
+  'easy-first-account': {
+    field, severity: 'high', cwe: 'CWE-1392', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H'),
+    title: 'The app comes with an account that has an easy password',
+    why: 'Names such as "admin" with a password from this file are the first thing that strangers and bots try. Whoever gets in can do everything that this account may do.',
+    fix: 'Take the account out of the file. Let the app ask for a new password when it is set up, or read it from an environment variable. Where the account already exists, change its password now.',
+    example: "const password = process.env.FIRST_ADMIN_PASSWORD\nif (!password || password.length < 12) throw new Error('FIRST_ADMIN_PASSWORD needs at least 12 characters')",
+  },
   'leaked-key': {
     field, severity: 'critical', cwe: 'CWE-798', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N'),
     title: 'A real access key is in the code',

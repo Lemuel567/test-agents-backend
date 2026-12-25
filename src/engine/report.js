@@ -57,8 +57,9 @@ function placeOf(hit, project, withCode) {
   if (hit.element) place.element = maskSecrets(hit.element, hit.secrets);
   if (withCode && file && hit.line > 0 && !/^(keys|lock)$/.test(file.lang) && !/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(file.path)) {
     const from = Math.max(1, hit.line - 1);
-    // Mask the lines as one text first, so that a secret spread over lines is hidden too.
-    const lines = mask(file.lines.slice(from - 1, hit.line + 1).map((l) => (l.length > 220 ? `${l.slice(0, 220)}…` : l)).join('\n'), hit.secrets).split('\n');
+    // Mask the lines as one text first, so that a secret spread over lines is hidden too. A secret that is cut in half would not be recognised.
+    const secrets = [...(hit.secrets ?? []), ...project.hiddenNear(hit.file, hit.line)];
+    const lines = mask(file.lines.slice(from - 1, hit.line + 1).map((l) => l.slice(0, 2000)).join('\n'), secrets).split('\n').map((l) => (l.length > 220 ? `${l.slice(0, 220)}…` : l));
     place.code = { from: place.line - (hit.line - from), lines };
   }
   return place;
