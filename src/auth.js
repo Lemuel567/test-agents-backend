@@ -1,5 +1,6 @@
 // Passwords, sessions and the limits that slow down guessing.
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import net from 'node:net';
 import { promisify } from 'node:util';
 import { HttpError } from './http-error.js';
 
@@ -65,32 +66,34 @@ export function createSessions(db, { isSecure }) {
     }
     return null;
   };
-  const forget = (req) => {
+  const forget = async (req) => {
     const token = tokenOf(req);
-    if (token) db.removeSession(hashToken(token));
+    if (token) await db.removeSession(hashToken(token));
   };
   return {
     // Every sign-in gets a new session, and the one this browser had before ends.
-    start(req, res, userId) {
-      forget(req);
+    async start(req, res, userId) {
+      await forget(req);
       const token = randomBytes(32).toString('base64url');
-      db.addSession(hashToken(token), userId, Date.now() + DAYS_30);
+      await db.addSession(hashToken(token), userId, Date.now() + DAYS_30);
       res.cookie(COOKIE, token, { ...options, maxAge: DAYS_30 });
     },
-    end(req, res) {
-      forget(req);
+    async end(req, res) {
+      await forget(req);
       res.clearCookie(COOKIE, options);
     },
-    userOf(req) {
+    async userOf(req) {
       const token = tokenOf(req);
-      return token ? db.userBySession(hashToken(token)) ?? null : null;
+      return (token && (await db.userBySession(hashToken(token)))) || null;
     },
   };
 }
 
 // Whom a limit counts for. With IPv6, one connection has a whole network of addresses, so those count as one.
-export function clientOf(req) {
-  const ip = String(req.ip ?? '').replace(/^::ffff:(?=\d+\.)/i, '').replace(/%.*$/, '');
+// header: where the hosting company writes the visitor's address, when it has a header of its own for that
+export function clientOf(req, header) {
+  const given = header ? String(req.headers[header] ?? '') : '';
+  const ip = String((net.isIP(given) && given) || req.ip || '').replace(/^::ffff:(?=\d+\.)/i, '').replace(/%.*$/, '');
   if (!ip.includes(':')) return ip;
   const [head, tail] = ip.split('::').map((part) => (part ? part.split(':') : []));
   const groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;

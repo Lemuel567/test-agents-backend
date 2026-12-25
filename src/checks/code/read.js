@@ -13,6 +13,7 @@ export function readCode(file, lang = file.lang, text = file.text) {
   const statements = lang === 'ruby' ? rubyStatements(wordsOf(text, lang)) : braceStatements(wordsOf(text, lang), lang);
   const info = { file, lang, text, statements, functions: [], classes: [], package: '', imports: [] };
   statements.forEach((s, index) => {
+    s.items = trimmed(s.items);
     s.index = index;
     s.line = file.lineAt(s.items[0]?.s ?? s.start);
     s.end = lastOf(s.items)?.e ?? s.start;
@@ -21,6 +22,12 @@ export function readCode(file, lang = file.lang, text = file.text) {
   collect(info);
   restOf(info);
   return info;
+}
+
+// A list that grew one by one has room for many more. In a large app, those empty places need more memory than the code.
+function trimmed(items) {
+  for (const w of items) if (w.items) w.items = trimmed(w.items);
+  return items.slice();
 }
 
 // Code outside every function: scripts, class bodies in Ruby, and the start file of a C# app.

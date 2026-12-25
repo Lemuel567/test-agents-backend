@@ -42,8 +42,8 @@ export function createApp({ config, db, queue }) {
   api.use(ownPagesOnly(config));
   api.get('/fields', (req, res) => res.json({ fields: FIELDS.map(({ id, name, question, limits }) => ({ id, name, question, limits })) }));
   api.use('/auth', authRoutes({ config, db, queue, sessions }));
-  const mustBeSignedIn = (req, res, next) => {
-    req.user = sessions.userOf(req);
+  const mustBeSignedIn = async (req, res, next) => {
+    req.user = await sessions.userOf(req);
     next(req.user ? undefined : new HttpError(401, 'Please sign in first.'));
   };
   api.use('/scans', mustBeSignedIn, scanRoutes({ config, db, queue }));
@@ -66,11 +66,11 @@ export function createApp({ config, db, queue }) {
 }
 
 // Only answers to its own name. Otherwise a harmful site could point its name at this server and talk to it from a visitor's browser.
-function knownHost({ publicUrl, ownNames }) {
+function knownHost({ publicUrl }) {
   return (req, res, next) => {
     const url = URL.parse(`http://${req.headers.host ?? ''}`);
     const name = url?.hostname.replace(/^\[|\]$/g, '') ?? '';
-    const isKnown = url && (url.host === publicUrl?.host || (ownNames && name.endsWith(ownNames)) || name === 'localhost' || addressKind(name) !== 'never' || name === '0.0.0.0');
+    const isKnown = url && (url.host === publicUrl?.host || name === 'localhost' || addressKind(name) !== 'never' || name === '0.0.0.0');
     next(isKnown ? undefined : new HttpError(421, `This server does not know the name "${String(req.headers.host).slice(0, 100)}". Set PUBLIC_URL to the address people use.`));
   };
 }

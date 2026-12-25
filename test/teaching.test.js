@@ -1,10 +1,9 @@
 // Teaching SENTINEL through the server: who may allow it, who decides, and what is gone when someone changes their mind.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
+import { mkdtemp } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { after, before, test } from 'node:test';
+import { after, test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { newId } from '../src/auth.js';
 import { readConfig } from '../src/config.js';
@@ -12,28 +11,25 @@ import { openDatabase } from '../src/db.js';
 import { buildReport } from '../src/engine/report.js';
 import { createQueue, summaryOf } from '../src/queue.js';
 import { makeProject } from './helpers.js';
+import { dir, newDatabase, tidyUp } from './own-server.js';
 
 const PASSWORD = 'seven blue kettles';
-let dir;
-before(async () => {
-  dir = await mkdtemp(path.join(os.tmpdir(), 'sentinel-teach-'));
-});
-after(() => rm(dir, { recursive: true, force: true }));
+after(tidyUp);
 
 async function serve(t, env = {}) {
   const dataDir = await mkdtemp(path.join(dir, 'data-'));
-  const config = { ...readConfig({ DATA_DIR: dataDir, FRONTEND_DIR: path.join(dir, 'none'), ...env }, []), signUpsPerHour: 1000 };
-  const db = openDatabase(dataDir);
+  const config = { ...readConfig({ DATA_DIR: dataDir, FRONTEND_DIR: path.join(dir, 'none'), ...env }, []), signUpsPerHour: 1000, databaseUrl: await newDatabase() };
+  const db = await openDatabase(config);
   // Checks are not run here. The finished reports are put into the database directly.
-  const queue = { ...createQueue({ db, config }), add() {} };
+  const queue = { ...(await createQueue({ db, config })), add() {} };
   const server = await new Promise((resolve) => {
     const s = createApp({ config, db, queue }).listen(0, '127.0.0.1', () => resolve(s));
   });
   t.after(async () => {
-    queue.close();
+    await queue.close();
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
-    db.close();
+    await db.close();
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   const person = async (email) => {
@@ -44,18 +40,18 @@ async function serve(t, env = {}) {
       return { status: response.status, body: await response.json().catch(() => null) };
     };
     assert.equal((await ask('POST', '/auth/register', { email, password: PASSWORD })).status, 201);
-    const userId = db.userByEmail(email).id;
+    const userId = (await db.userByEmail(email)).id;
     return {
       ask, userId,
       learning: async () => (await ask('GET', '/learning')).body.learning,
       // A finished check of an app with a picture that has no text.
-      app(name, { mayLearn = true, previousId, hits = [{ rule: 'image-no-alt', certainty: 'likely', check: 'x', file: 'index.html', line: 1 }] } = {}) {
+      async app(name, { mayLearn = true, previousId, hits = [{ rule: 'image-no-alt', certainty: 'likely', check: 'x', file: 'index.html', line: 1 }] } = {}) {
         const id = newId();
         const project = makeProject({ 'index.html': '<img src="a.png">\n' }, { pkg: null });
         const report = buildReport({ name, project, hits: hits.map((h) => ({ ...h })), runs: [{ id: 'x', surface: 'X', fields: ['accessibility'], status: 'checked' }] });
-        db.addScan({ id, userId, name, kind: 'zip', previousId });
-        if (mayLearn) db.setMayLearn(id, true);
-        db.finish(id, name, summaryOf(report), report);
+        await db.addScan({ id, userId, name, kind: 'zip', previousId });
+        if (mayLearn) await db.setMayLearn(id, true);
+        await db.finish(id, name, summaryOf(report), report);
         return id;
       },
       say: async (id, answer, key = 'image-no-alt') => {
@@ -72,19 +68,19 @@ test('answers become a lesson, and the owner chooses to use it', async (t) => {
   const { person, db } = await serve(t);
   const ama = await person('ama@example.com');
   assert.deepEqual(await ama.learning(), { mayDecide: true, hasOwner: true, answers: 0, apps: 0, people: 0, unused: 0, lessons: [], next: [], missed: [] });
-  const ids = ['one', 'two', 'three'].map((name) => ama.app(name));
+  const ids = [await ama.app('one'), await ama.app('two'), await ama.app('three')];
   for (const id of ids) await ama.say(id, 'wrong');
   const soon = await ama.learning();
   assert.deepEqual([soon.answers, soon.apps, soon.people, soon.lessons], [3, 3, 1, []]);
   assert.deepEqual(soon.next.map((n) => [n.title, n.language, n.from, n.right, n.all, n.needed]), [['Images have no description', 'HTML', 'likely', 0, 3, 1]]);
 
-  await ama.say(ama.app('four'), 'wrong');
+  await ama.say(await ama.app('four'), 'wrong');
   const { lessons: [lesson], next } = await ama.learning();
   assert.deepEqual(next, []);
   assert.deepEqual({ from: lesson.from, to: lesson.to, before: lesson.before, after: lesson.after, isUsed: lesson.isUsed }, { from: 'likely', to: 'potential', before: 4, after: 0, isUsed: false });
 
   // Not used before somebody decided so.
-  assert.deepEqual(db.lessons(), []);
+  assert.deepEqual(await db.lessons(), []);
   const choose = (isUsed, chosen = [lesson.id]) => ama.ask('PUT', '/learning/lessons', { ids: chosen, isUsed });
   assert.equal((await choose(true)).body.learning.lessons[0].isUsed, true);
   assert.equal((await choose(true, ['made-up|likely|html|other'])).status, 409);
@@ -105,7 +101,8 @@ test('answers become a lesson, and the owner chooses to use it', async (t) => {
 test('without permission nothing is learned, and it can be taken back', async (t) => {
   const { person } = await serve(t);
   const ama = await person('ama@example.com');
-  const ids = ['one', 'two', 'three', 'four'].map((name) => ama.app(name, { mayLearn: false }));
+  const ids = [];
+  for (const name of ['one', 'two', 'three', 'four']) ids.push(await ama.app(name, { mayLearn: false }));
   for (const id of ids) await ama.say(id, 'wrong');
   const none = await ama.learning();
   assert.deepEqual([none.answers, none.unused, none.lessons, none.next], [0, 4, [], []]);
@@ -123,16 +120,16 @@ test('without permission nothing is learned, and it can be taken back', async (t
 test('several reports about one app count as one app, and share the permission', async (t) => {
   const { person, db } = await serve(t);
   const ama = await person('ama@example.com');
-  const first = ama.app('shop-v1', { mayLearn: false });
+  const first = await ama.app('shop-v1', { mayLearn: false });
   await ama.say(first, 'wrong');
   // Checked again under another name, and handed in once more under the same name.
-  const second = ama.app('shop-v2', { mayLearn: false, previousId: first });
-  const third = ama.app('Shop-V2', { mayLearn: false });
+  const second = await ama.app('shop-v2', { mayLearn: false, previousId: first });
+  const third = await ama.app('Shop-V2', { mayLearn: false });
   await ama.say(third, 'wrong');
-  const other = ama.app('bakery', { mayLearn: false });
+  const other = await ama.app('bakery', { mayLearn: false });
   await ama.say(other, 'wrong');
   await ama.ask('PUT', `/scans/${third}/learning`, { mayLearn: true });
-  for (const [id, mayLearn] of [[first, true], [second, true], [third, true], [other, false]]) assert.equal(db.scan(id, ama.userId).mayLearn, mayLearn);
+  for (const [id, mayLearn] of [[first, true], [second, true], [third, true], [other, false]]) assert.equal((await db.scan(id, ama.userId)).mayLearn, mayLearn);
   const { answers, apps } = await ama.learning();
   assert.deepEqual([answers, apps], [1, 1]);
   // Taking the answer back in the newest report is what counts, whatever the older ones say.
@@ -144,14 +141,14 @@ test('on a server that others can reach, only the owner decides', async (t) => {
   const site = { PUBLIC_URL: 'https://sentinel.example.com' };
   const nobody = await serve(t, site);
   const guest = await nobody.person('guest@example.com');
-  for (const name of ['one', 'two', 'three', 'four']) await guest.say(guest.app(name), 'wrong');
+  for (const name of ['one', 'two', 'three', 'four']) await guest.say(await guest.app(name), 'wrong');
   const seen = await guest.learning();
   assert.deepEqual([seen.mayDecide, seen.hasOwner, seen.lessons, seen.next, seen.answers], [false, false, [], [], 4]);
   assert.equal((await guest.ask('PUT', '/learning/lessons', { ids: ['image-no-alt|likely|html|other'], isUsed: true })).status, 403);
 
   const { person } = await serve(t, { ...site, OWNER_EMAIL: ' Boss@Example.com ' });
   const [boss, stranger] = [await person('boss@example.com'), await person('stranger@example.com')];
-  for (const name of ['one', 'two', 'three', 'four']) await stranger.say(stranger.app(name), 'wrong');
+  for (const name of ['one', 'two', 'three', 'four']) await stranger.say(await stranger.app(name), 'wrong');
   assert.deepEqual([(await stranger.learning()).mayDecide, (await stranger.learning()).lessons], [false, []]);
   const { mayDecide, lessons: [lesson] } = await boss.learning();
   assert.deepEqual([mayDecide, lesson.people], [true, 1]);
@@ -163,7 +160,7 @@ test('on a server that others can reach, only the owner decides', async (t) => {
 test('a flaw that was missed goes on the list, for its writer and the owner', async (t) => {
   const { person } = await serve(t, { PUBLIC_URL: 'https://sentinel.example.com', OWNER_EMAIL: 'boss@example.com' });
   const [boss, ama, kofi] = [await person('boss@example.com'), await person('ama@example.com'), await person('kofi@example.com')];
-  const id = ama.app('shop', { mayLearn: false });
+  const id = await ama.app('shop', { mayLearn: false });
   const note = (body, who = ama) => who.ask('POST', `/scans/${id}/missed`, body);
   assert.equal((await note({ text: 'The login has an easy password' })).status, 403);
   await ama.ask('PUT', `/scans/${id}/learning`, { mayLearn: true });
@@ -209,19 +206,19 @@ test('a database of an earlier version keeps its reports and marks', async () =>
   old.close();
   // Opening it a second time changes nothing.
   for (let i = 0; i < 2; i++) {
-    const db = openDatabase(dataDir);
+    const db = await openDatabase({ dataDir });
     try {
-      assert.deepEqual(db.answers('s1'), { 'no-tests': 'fine', 'old-package#left-pad': 'fine' });
-      assert.deepEqual(db.answers('s2'), {});
-      assert.deepEqual(db.scans('u1').map((s) => [s.id, s.mayLearn]), [['s2', false], ['s1', false]]);
-      assert.deepEqual(db.evidence(), []);
+      assert.deepEqual(await db.answers('s1'), { 'no-tests': 'fine', 'old-package#left-pad': 'fine' });
+      assert.deepEqual(await db.answers('s2'), {});
+      assert.deepEqual((await db.scans('u1')).map((s) => [s.id, s.mayLearn]), [['s2', false], ['s1', false]]);
+      assert.deepEqual(await db.evidence(), []);
       // Reports about one app belong together, for each person apart.
-      db.setMayLearn('s2', true);
-      assert.deepEqual([db.scan('s1', 'u1').mayLearn, db.scan('s3', 'u2').mayLearn], [true, false]);
-      assert.deepEqual(db.evidence().map((e) => [e.app, e.key, e.rule, e.answer]), [['s1', 'no-tests', 'no-tests', 'fine'], ['s1', 'old-package#left-pad', 'old-package', 'fine']]);
-      db.setMayLearn('s2', false);
+      await db.setMayLearn('s2', true);
+      assert.deepEqual([(await db.scan('s1', 'u1')).mayLearn, (await db.scan('s3', 'u2')).mayLearn], [true, false]);
+      assert.deepEqual((await db.evidence()).map((e) => [e.app, e.key, e.rule, e.answer]), [['s1', 'no-tests', 'no-tests', 'fine'], ['s1', 'old-package#left-pad', 'old-package', 'fine']]);
+      await db.setMayLearn('s2', false);
     } finally {
-      db.close();
+      await db.close();
     }
   }
 });

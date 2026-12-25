@@ -56,6 +56,7 @@ export default {
   surface: 'Server addresses (API)',
   fields: ['security', 'reliability'],
   notApplicable: 'No server addresses were found in the code.',
+  isBuiltOnOthers: true, // Whether it applies depends on what the checks before it found.
   applies: (project) => (project.pythonRoutes?.length ?? 0) > 0 || [...(project.facts?.values() ?? [])].some((f) => f.routes.length) || cloudAddresses(project).length > 0 || readApp(project).routes.length > 0 || phpPages(project).length > 0 || aboutUnread(project, false) !== null,
 
   async run({ project, report, note, cannot }) {

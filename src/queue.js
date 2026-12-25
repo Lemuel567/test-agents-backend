@@ -12,15 +12,21 @@ const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PROGRAM = [path.join(ROOT, 'src', '*'), path.join(ROOT, 'node_modules', '*'), path.join(ROOT, 'package.json')];
 // Newer versions of Node close the network too, unless they are told otherwise.
 const ALLOW_NET = process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net'] : [];
+// What Node compiled while the container was built. It only looks there when it may also write there. The folder itself does not let it.
+const CACHE = process.env.NODE_COMPILE_CACHE;
+const ALLOW_CACHE = CACHE ? [`--allow-fs-read=${path.join(CACHE, '*')}`, `--allow-fs-write=${path.join(CACHE, '*')}`] : [];
 // The worker reads code from strangers, so it gets none of the server's other settings.
-const PASS_ON = /^(PATH|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|TMPDIR|SYSTEMROOT|PROGRAMFILES(\(X86\))?|LANG|SENTINEL_\w+|PLAYWRIGHT_BROWSERS_PATH|(HTTPS?|NO|ALL)_PROXY|NODE_USE_ENV_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR))$/i;
+const PASS_ON = /^(PATH|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|TMPDIR|SYSTEMROOT|PROGRAMFILES(\(X86\))?|LANG|SENTINEL_\w+|NODE_COMPILE_CACHE|PLAYWRIGHT_BROWSERS_PATH|(HTTPS?|NO|ALL)_PROXY|NODE_USE_ENV_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR))$/i;
 
-export function createQueue({ db, config, workerFile = new URL('./worker.js', import.meta.url) }) {
+const RESTARTED = 'The server was restarted during this check. Please start it again.';
+const sleep = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+
+export async function createQueue({ db, config, workerFile = new URL('./worker.js', import.meta.url) }) {
   const uploads = config.uploadDir;
   mkdirSync(uploads, { recursive: true, mode: 0o700 });
   // Left over from an earlier run.
   for (const name of readdirSync(uploads)) rmSync(path.join(uploads, name), { force: true });
-  db.failOpen('The server was restarted during this check. Please start it again.');
+  await db.failOpen(RESTARTED);
 
   const waiting = [];
   const running = new Map();
@@ -49,47 +55,57 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
     child.disconnect();
   }
 
-  function start(entry) {
-    const run = { entry, child: null, check: null, percent: 0, step: 'Starting', isDone: false };
+  // A check takes minutes, so its result should not be lost because the database is away for a moment.
+  async function save(id, write) {
+    for (const pause of [...config.savePauses, null]) {
+      try {
+        return await write();
+      } catch (err) {
+        if (err.status !== 503 || pause === null) console.error('A result could not be saved:', err);
+        if (err.status !== 503) break;
+        if (pause !== null) await sleep(pause);
+      }
+    }
+    // When this does not work either, the next start of the server closes the check.
+    return db.fail(id, 'The report could not be saved on this server. Please try again later.').catch(() => { /* The database is still away. */ });
+  }
+
+  async function start(entry) {
+    const run = { entry, child: null, check: null, percent: 0, step: 'Starting', isDone: false, end: null };
     const skip = []; // Checks that got stuck on this app or crashed, as { id, why }
-    const chosen = db.lessons();
-    const lessons = chosen.length ? lessonsInUse(study(db.evidence()), chosen) : [];
+    const parts = new Map(); // What the finished checks found, by their id, the way the worker packed it
+    let took = 0; // How long that took, in milliseconds
+    // After three quarters of the time no new part begins, so that the rest is enough to finish and to write the report.
+    const time = { pace: Math.max(1, config.maxMinutes / 6), end: Date.now() + config.maxMinutes * 45_000 };
+    let lessons = [];
     let silence = null;
     running.set(entry.id, run);
-    db.setRunning(entry.id);
     // The upload is gone before the result is there. Windows keeps a file that is still being read until the check has stopped.
     const removeUpload = () => {
       if (!entry.job.zip) return;
       try {
         rmSync(entry.job.zip, { force: true });
       } catch {
-        run.child.once('exit', () => rm(entry.job.zip, { force: true }).catch((err) => console.error('An upload could not be deleted:', err)));
+        run.child?.once('exit', () => rm(entry.job.zip, { force: true }).catch((err) => console.error('An upload could not be deleted:', err)));
       }
     };
     const finish = (write) => {
-      if (run.isDone) return;
+      if (run.isDone) return run.end;
       run.isDone = true;
       clearTimeout(timer);
       clearTimeout(silence);
       removeUpload();
-      try {
-        write();
-      } catch (err) {
-        console.error('A result could not be saved:', err);
-        try {
-          db.fail(entry.id, 'The report could not be saved on this server. Please try again later.');
-        } catch {
-          // The next start of the server closes this check.
-        }
-      }
-      letGo(run.child);
-      running.delete(entry.id);
-      next();
+      if (run.child) letGo(run.child);
+      run.end = save(entry.id, write).then(() => {
+        running.delete(entry.id);
+        next();
+      });
+      return run.end;
     };
     const timer = setTimeout(() => finish(() => db.fail(entry.id, `This check took longer than ${config.maxMinutes} minutes and was stopped. Try sending only the part you want checked.`)), config.maxMinutes * 60_000);
-    run.stop = () => finish(() => {});
+    run.stop = (error) => finish(() => error && db.fail(entry.id, error));
 
-    // One check that gets stuck or crashes should not cost the whole report: everything starts again without it.
+    // One check that gets stuck or crashes should not cost the whole report: a new attempt goes on without it.
     const goOnWithout = (why) => {
       if (run.isDone || !run.check || skip.length >= 3) return false;
       console.error(`The check "${run.check}" was left out. ${why}`);
@@ -106,7 +122,7 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
     function launch() {
       const flags = [`--max-old-space-size=${config.checkMemory}`, '--disable-warning=ExperimentalWarning'];
       // Locked in, a check can read the program and this upload. It cannot read the accounts, write files or start other programs.
-      if (config.lockChecks) flags.push('--permission', ...ALLOW_NET, ...[...PROGRAM, fileURLToPath(workerFile), entry.job.zip].filter(Boolean).map((file) => `--allow-fs-read=${file}`));
+      if (config.lockChecks) flags.push('--permission', ...ALLOW_NET, ...ALLOW_CACHE, ...[...PROGRAM, fileURLToPath(workerFile), entry.job.zip].filter(Boolean).map((file) => `--allow-fs-read=${file}`));
       const child = fork(workerFile, [], {
         stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'advanced', execArgv: flags,
         env: Object.fromEntries(Object.entries(process.env).filter(([name]) => PASS_ON.test(name))),
@@ -114,13 +130,17 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
       // When the memory runs out, Linux should end this check and not the server.
       if (process.platform === 'linux' && child.pid) writeFile(`/proc/${child.pid}/oom_score_adj`, '1000', () => {});
       Object.assign(run, { child, check: null });
+      const launchedAt = Date.now();
       const isOver = () => run.isDone || run.child !== child;
       listen();
       child.on('message', (message) => {
         if (isOver()) return;
         listen();
         if (message.type === 'progress') Object.assign(run, { percent: Math.max(run.percent, message.percent), step: message.step, check: message.check ?? null });
-        else if (message.type === 'done') finish(() => db.finish(entry.id, message.report.app.name, summaryOf(judge(message.report, db.answers(entry.id))), message.report));
+        else if (message.type === 'part') {
+          parts.set(message.id, message.packed);
+          took = Date.now() - launchedAt;
+        } else if (message.type === 'done') finish(async () => db.finish(entry.id, message.report.app.name, summaryOf(judge(message.report, await db.answers(entry.id))), message.report));
         else if (message.type === 'failed') finish(() => db.fail(entry.id, message.error));
       });
       child.on('error', (err) => {
@@ -133,9 +153,17 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
         if (isOver() || goOnWithout(`${isOutOfMemory ? 'It needed more memory for this app than this server gives a check' : 'It crashed on this app'}, so what it looks for was not checked.`)) return;
         finish(() => db.fail(entry.id, 'The check stopped because the app is too large for this server. Try sending a smaller part of it.'));
       });
-      child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites, skip, lessons, maxZip: config.maxUpload } }, (err) => err && child.emit('error', err));
+      child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites, skip, earlier: { parts: [...parts.values()], took }, lessons, time, maxZip: config.maxUpload } }, (err) => err && child.emit('error', err));
     }
-    launch();
+    try {
+      await db.setRunning(entry.id);
+      const chosen = await db.lessons();
+      if (chosen.length) lessons = lessonsInUse(study(await db.evidence()), chosen);
+      if (!run.isDone) launch(); // It may have been stopped in the meantime.
+    } catch (err) {
+      console.error('A check could not be started:', err);
+      finish(() => db.fail(entry.id, 'The check could not be started. Please try again.'));
+    }
   }
 
   return {
@@ -161,10 +189,11 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
       }
       running.get(id)?.stop();
     },
-    close() {
+    async close() {
       isClosed = true;
-      for (const run of running.values()) run.stop();
+      const open = [...running.values()].map((run) => run.stop(RESTARTED));
       for (const child of leaving) child.kill('SIGKILL');
+      await Promise.allSettled([...open, ...waiting.map((e) => db.fail(e.id, RESTARTED))]);
     },
   };
 }

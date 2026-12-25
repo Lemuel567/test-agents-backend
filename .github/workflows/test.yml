@@ -31,9 +31,20 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  container:
+  # What is different on a server on the internet: a database outside, and everything in a container.
+  online:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust # It holds nothing, and is thrown away afterwards.
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -41,6 +52,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/database.test.js test/online.test.js test/server.test.js test/teaching.test.js
       - run: docker build -t sentinel .
       - run: node --disable-warning=ExperimentalWarning --test --test-reporter=spec test/container.test.js
         env:

@@ -9,7 +9,8 @@ import { projectFromFolder, projectFromGithub, projectFromZip, UserError } from 
 // job: { zip | folder | github, site, name, previous }
 // lessons: what SENTINEL learned from people's answers, and uses
 // maxZip: how large the code from GitHub may be, in bytes
-export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false, skip, lessons, maxZip } = {}) {
+// earlier, onPart: what an earlier attempt found, and who gets what this one finds. See scan.js.
+export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false, skip, earlier, onPart, lessons, maxZip } = {}) {
   const startedAt = new Date().toISOString();
   let project = null;
   let site = null;
@@ -31,7 +32,7 @@ export async function runJob(job, { onProgress = async () => {}, signal, online 
         return unreachableSite(job.site, err.message);
       });
     }
-    const result = await scanApp({ project, site }, { online, allowLocal, skip, signal, onProgress: (percent, step, check) => onProgress(Math.round(6 + percent * 0.92), step, check) });
+    const result = await scanApp({ project, site }, { online, allowLocal, skip, earlier, onPart, signal, onProgress: (percent, step, check) => onProgress(Math.round(6 + percent * 0.92), step, check) });
     await onProgress(99, 'Writing the report');
     return buildReport({ name: job.name ?? project?.name ?? site.host, project, site, ...result, startedAt, previous: job.previous ?? null, lessons });
   } finally {

@@ -1,5 +1,6 @@
 // A SENTINEL server for one test, and the people who use it.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,15 +13,41 @@ import { createQueue } from '../src/queue.js';
 
 export const PASSWORD = 'seven blue kettles';
 export const dir = await mkdtemp(path.join(os.tmpdir(), 'sentinel-test-'));
-export const tidyUp = () => rm(dir, { recursive: true, force: true });
+export async function tidyUp() {
+  await rm(dir, { recursive: true, force: true });
+  if (databases.length) await inPostgres(async (client) => { for (const name of databases) await client.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); });
+}
 process.env.SENTINEL_NPM_URL = 'http://127.0.0.1:1'; // No test needs the internet.
+
+// With TEST_DATABASE_URL, the servers of the tests keep everything in that Postgres instead of a file, each in a database of its own.
+const databases = [];
+async function inPostgres(work) {
+  const { default: pg } = await import('pg');
+  const client = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+  await client.connect();
+  try {
+    await work(client);
+  } finally {
+    await client.end();
+  }
+}
+export async function newDatabase() {
+  const all = process.env.TEST_DATABASE_URL;
+  if (!all) return null;
+  const name = `test_${randomBytes(8).toString('hex')}`;
+  await inPostgres((client) => client.query(`CREATE DATABASE ${name}`));
+  databases.push(name);
+  const url = new URL(all);
+  url.pathname = `/${name}`;
+  return url;
+}
 
 // Starts a server of its own, with the real worker unless another one is given.
 export async function startServer({ env = {}, workerFile, ...more } = {}) {
   const dataDir = await mkdtemp(path.join(dir, 'data-'));
-  const config = { ...readConfig({ DATA_DIR: dataDir, FRONTEND_DIR: path.join(dir, 'none'), ...env }, []), ...more };
-  const db = openDatabase(dataDir);
-  const queue = createQueue({ db, config, ...(workerFile && { workerFile }) });
+  const config = { ...readConfig({ DATA_DIR: dataDir, FRONTEND_DIR: path.join(dir, 'none'), ...env }, []), databaseUrl: await newDatabase(), ...more };
+  const db = await openDatabase(config);
+  const queue = await createQueue({ db, config, ...(workerFile && { workerFile }) });
   const server = await new Promise((resolve) => {
     const s = createApp({ config, db, queue }).listen(0, '127.0.0.1', () => resolve(s));
   });
@@ -29,10 +56,10 @@ export async function startServer({ env = {}, workerFile, ...more } = {}) {
     base, db, queue, config,
     person: () => person(base),
     async stop() {
-      queue.close();
+      await queue.close();
       server.closeAllConnections();
       await new Promise((r) => server.close(r));
-      db.close();
+      await db.close();
     },
   };
 }

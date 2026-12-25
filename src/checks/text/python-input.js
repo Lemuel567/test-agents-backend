@@ -1,4 +1,5 @@
 // Follows what visitors send through Python code: from the request into variables, and from one function or file to the next.
+import { until } from '../../engine/time.js';
 import { parametersOf, plain } from './python-code.js';
 import { brief, callsIn } from './reading.js';
 
@@ -93,8 +94,8 @@ export function traceInput({ files, resolve }) {
   };
 
   let queue = new Map([...files.values()].flatMap((info) => info.functions.map((fn) => [fn, info])));
-  const until = Date.now() + 60_000;
-  for (let round = 0; round < 8 && queue.size && Date.now() < until; round++) {
+  const end = until(60_000);
+  for (let round = 0; round < 8 && queue.size && Date.now() < end; round++) {
     const next = new Map();
     for (const [fn, info] of queue) {
       let answer = null;

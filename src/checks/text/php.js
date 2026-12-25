@@ -1,4 +1,5 @@
 // Flaws in PHP code. php-input.js works out which values a visitor can choose.
+import { until } from '../../engine/time.js';
 import { textsFrom } from '../code/address-parts.js';
 import { readApp } from '../code/index.js';
 import { takesFewSigns } from '../code/routes-codeigniter.js';
@@ -37,12 +38,12 @@ export default {
     app.cleansInput = project.ask('CodeIgniter cleans what visitors send', (text) => /\$config\['global_xss_filtering'\]\s*=\s*TRUE\b/i.test(text));
     guard.run(infos[0]?.file.path, () => fromAddresses(project, infos, app));
     const results = new Map();
-    const until = Date.now() + TIME_LIMIT;
+    const end = until(TIME_LIMIT);
     // A file whose functions turn out to receive input is read again, knowing where it came from.
     let waiting = new Set(infos);
     for (let round = 0; waiting.size && round < 8; round++) {
       const changed = new Set();
-      for (const info of waiting) if (!round || Date.now() < until) results.set(info, guard.run(info.file.path, () => checkFile(info, app, project, changed)) ?? results.get(info) ?? []);
+      for (const info of waiting) if (!round || Date.now() < end) results.set(info, guard.run(info.file.path, () => checkFile(info, app, project, changed)) ?? results.get(info) ?? []);
       waiting = changed;
     }
     for (const hits of results.values()) hits.forEach(report);

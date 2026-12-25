@@ -8,7 +8,7 @@ import { readConfig } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
 import { kindOf } from '../src/engine/learn.js';
 import { createQueue } from '../src/queue.js';
-import { APP, dir, PASSWORD, startServer, tidyUp, wait, worker } from './own-server.js';
+import { APP, dir, newDatabase, PASSWORD, startServer, tidyUp, wait, worker } from './own-server.js';
 
 let main;
 before(async () => {
@@ -81,11 +81,11 @@ test('one connection cannot make endless accounts', async () => {
 test('passwords and sessions are not stored as they are', async () => {
   const p = main.person();
   const { email, answer } = await p.signUp();
-  const stored = main.db.userByEmail(email).password;
+  const stored = (await main.db.userByEmail(email)).password;
   assert.match(stored, /^scrypt:/);
   assert.ok(!stored.includes(PASSWORD));
   const token = answer.set.split('=')[1].split(';')[0];
-  assert.equal(main.db.userBySession(token), undefined);
+  assert.equal(await main.db.userBySession(token), undefined);
 });
 
 test('checks an uploaded app and deletes the upload', { timeout: 60_000 }, async () => {
@@ -176,9 +176,8 @@ test('what SENTINEL learned is used for the next check', { timeout: 60_000 }, as
     // The same kind of finding is called wrong in four apps.
     await p.ask('PUT', `/scans/${first.id}/answers`, { key: about.key, answer: 'wrong' });
     for (const name of ['one', 'two', 'three']) {
-      s.db.addScan({ id: name, userId: s.db.userByEmail(email).id, name, kind: 'zip' });
-      s.db.setMayLearn(name, true);
-      s.db.setAnswer(name, about.key, 'wrong', kindOf(about));
+      await s.db.addScan({ id: name, userId: (await s.db.userByEmail(email)).id, name, kind: 'zip', mayLearn: true });
+      await s.db.setAnswer(name, about.key, 'wrong', kindOf(about));
     }
     const again = async () => {
       const { id } = (await p.upload(APP, `name=Other${Math.random()}&mayTest=1`)).body.scan;
@@ -261,11 +260,11 @@ test('deleting an account deletes everything in it', { timeout: 60_000 }, async 
   const { email } = await p.signUp();
   const { id } = (await p.upload(APP)).body.scan;
   await p.finished(id);
-  const userId = main.db.userByEmail(email).id;
+  const userId = (await main.db.userByEmail(email)).id;
   assert.equal((await p.ask('DELETE', '/auth/me', { password: 'not this one' })).status, 403);
   assert.equal((await p.ask('DELETE', '/auth/me', { password: PASSWORD })).status, 204);
-  assert.equal(main.db.userByEmail(email), undefined);
-  assert.equal(main.db.report(id, userId), null);
+  assert.equal(await main.db.userByEmail(email), undefined);
+  assert.equal(await main.db.report(id, userId), null);
   assert.equal((await p.get('/scans')).status, 401);
 });
 
@@ -378,14 +377,24 @@ test('a stopped check tidies up after itself, and a stuck one is stopped anyway'
 
 test('checks that were open when the server stopped are marked', async () => {
   const dataDir = await mkdtemp(path.join(dir, 'restart-'));
-  const config = { ...readConfig({ DATA_DIR: dataDir }, []), maxRunning: 1 };
-  const db = openDatabase(dataDir);
-  db.addUser({ id: 'u', email: 'a@example.com', password: 'x' });
-  db.addScan({ id: 's', userId: 'u', name: 'App', kind: 'zip' });
-  createQueue({ db, config }).close();
-  assert.equal(db.scan('s', 'u').status, 'failed');
-  assert.match(db.scan('s', 'u').error, /restarted/);
-  db.close();
+  const config = { ...readConfig({ DATA_DIR: dataDir }, []), databaseUrl: await newDatabase(), maxRunning: 1 };
+  const db = await openDatabase(config);
+  await db.addUser({ id: 'u', email: 'a@example.com', password: 'x' });
+  await db.addScan({ id: 's', userId: 'u', name: 'App', kind: 'zip' });
+  // After a crash, the next start marks them.
+  const queue = await createQueue({ db, config, workerFile: await worker('waits-on', "process.on('message', () => {}); setInterval(() => {}, 1000);") });
+  const old = await db.scan('s', 'u');
+  assert.deepEqual([old.status, /restarted/.test(old.error)], ['failed', true]);
+  // A server that is stopped does it by itself: for the check that runs, and for the one that waits.
+  for (const id of ['runs', 'waits']) {
+    await db.addScan({ id, userId: 'u', name: 'App', kind: 'zip' });
+    queue.add({ id, userId: 'u', job: {} });
+  }
+  await wait(200);
+  assert.deepEqual([(await db.scan('runs', 'u')).status, (await db.scan('waits', 'u')).status], ['running', 'waiting']);
+  await queue.close();
+  for (const id of ['runs', 'waits']) assert.match((await db.scan(id, 'u')).error, /restarted/);
+  await db.close();
 });
 
 test('settings that make no sense are refused', () => {

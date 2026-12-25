@@ -8,6 +8,13 @@ const RUBY_WORD = /(?:@@?|\$)?[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*(?:[?!](?!
 const NUMBER = /0[xXbB][\da-fA-F_]+[uUlL]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[a-zA-Z]*/y;
 const DEEPEST = 200; // Brackets inside brackets, and texts inside texts.
 
+// The same few thousand names come back all the time. They are kept once, because a large app has half a million words.
+const names = new Map();
+function kept(name) {
+  if (!names.has(name)) names.set(name, name);
+  return names.get(name);
+}
+
 export function checkDepth(depth) {
   if (depth > DEEPEST) throw new TooDeep();
 }
@@ -26,7 +33,8 @@ export function wordsOf(text, lang, start = 0, stop = text.length, inHole = 0) {
   let nl = true;
   let sp = true;
   const add = (t, v, end, more) => {
-    out.push({ t, v, s: i, e: end, nl, sp, ...more });
+    const w = { t, v: kept(v), s: i, e: end, nl, sp };
+    out.push(more ? { ...w, ...more } : w);
     i = end;
     nl = false;
     sp = false;

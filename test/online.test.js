@@ -1,26 +1,39 @@
 // SENTINEL on a server on the internet: strangers sign up, memory and disk are small, and proxies stand in front.
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { after, test } from 'node:test';
 import { zipSync } from 'fflate';
 import { clientOf, isRightPassword } from '../src/auth.js';
 import { memoryHere, readConfig } from '../src/config.js';
 import { projectFromGithub } from '../src/engine/source.js';
+import { HttpError } from '../src/http-error.js';
 import { APP, PASSWORD, startServer, tidyUp, wait, worker } from './own-server.js';
 
 const MB = 1024 * 1024;
-const RAILWAY = { HOST: '0.0.0.0', MEMORY_MB: '512', RAILWAY_ENVIRONMENT_NAME: 'production', RAILWAY_PUBLIC_DOMAIN: 'sentinel.up.railway.app' };
+const RENDER = { HOST: '0.0.0.0', MEMORY_MB: '512', RENDER: 'true', RENDER_EXTERNAL_URL: 'https://sentinel-a1b2.onrender.com' };
 const waits = () => worker('waits-online', "process.on('message', () => process.send({ type: 'progress', percent: 7, step: 'Reading' })); setInterval(() => {}, 1000);");
 after(tidyUp);
 
 test('a small server gets settings that fit it, and knows its own address', () => {
-  const small = readConfig(RAILWAY, []);
-  assert.equal(small.publicUrl.origin, 'https://sentinel.up.railway.app');
-  assert.deepEqual([small.isPrivate, small.maxRunning, small.checkMemory, small.maxUpload, small.maxReports, small.losesData], [false, 1, 252, 25 * MB, 100, true]);
-  assert.equal(readConfig({ ...RAILWAY, RAILWAY_VOLUME_MOUNT_PATH: '/data' }, []).losesData, false);
-  assert.equal(readConfig({ ...RAILWAY, PUBLIC_URL: 'https://sentinel.example.com' }, []).publicUrl.host, 'sentinel.example.com');
+  const small = readConfig(RENDER, []);
+  assert.equal(small.publicUrl.origin, 'https://sentinel-a1b2.onrender.com');
+  assert.deepEqual([small.isPrivate, small.isSecure, small.maxRunning, small.checkMemory, small.maxUpload, small.maxReports], [false, true, 1, 252, 25 * MB, 100]);
+  // A slow server gets more time, but not more than it stays awake without visitors.
+  assert.deepEqual([small.maxMinutes, small.maxSilence], [14, 240]);
+  assert.equal(readConfig({ ...RENDER, MAX_MINUTES: '30' }, []).maxMinutes, 30);
+  assert.equal(readConfig({ ...RENDER, PUBLIC_URL: 'https://sentinel.example.com' }, []).publicUrl.host, 'sentinel.example.com');
   const computer = readConfig({ MEMORY_MB: '16000' }, []);
-  assert.deepEqual([computer.isPrivate, computer.maxRunning, computer.checkMemory, computer.maxUpload, computer.maxReports, computer.losesData], [true, 2, 2048, 100 * MB, Infinity, false]);
+  assert.deepEqual([computer.isPrivate, computer.isSecure, computer.maxRunning, computer.checkMemory, computer.maxUpload, computer.maxReports, computer.maxMinutes, computer.databaseUrl], [true, false, 2, 2048, 100 * MB, Infinity, 6, null]);
+});
+
+test('the address of a database is taken as it was copied, and never repeated in a message', () => {
+  const address = 'postgresql://sentinel_owner:npg_Made-Up1@ep-made-up-a1b2-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require';
+  for (const copied of [address, ` ${address}\n`, `psql '${address}'`, `"${address}"`, `DATABASE_URL="${address}"`]) assert.equal(readConfig({ DATABASE_URL: copied }, []).databaseUrl.href, address);
+  for (const wrong of ['npg_Made-Up1', 'https://npg_Made-Up1@neon.tech', 'postgresql://npg_Made-Up1/neondb', 'postgresql://owner:npg_Made-Up1@host']) {
+    assert.throws(() => readConfig({ DATABASE_URL: wrong }, []), (err) => /DATABASE_URL has to look like/.test(err.message) && !err.message.includes('npg_Made-Up1'));
+  }
 });
 
 test('the memory of a container counts, and not that of the whole machine', () => {
@@ -34,31 +47,33 @@ test('the memory of a container counts, and not that of the whole machine', () =
   assert.equal(memoryHere(true, 2 ** 63, 256 * GB), 512);
 });
 
-test('on Railway it answers to its new name before the next update, and only passes the cookie on through HTTPS', async () => {
-  const { RAILWAY_PUBLIC_DOMAIN, ...early } = RAILWAY;
-  const s = await startServer({ env: early });
+test('it only answers to its own name, and only passes the cookie on through HTTPS', async () => {
+  const s = await startServer({ env: RENDER });
   try {
     const { answer } = await s.person().signUp();
     assert.match(answer.set, /; Secure/);
-    const ask = (host) => new Promise((resolve) => http.get({ port: new URL(s.base).port, host: '127.0.0.1', path: '/api/fields', headers: { host } }, (res) => resolve(res.resume().statusCode)));
-    assert.deepEqual([await ask(RAILWAY_PUBLIC_DOMAIN), await ask('other-name.up.railway.app'), await ask('up.railway.app.evil.example'), await ask('sentinel.example.com')], [200, 200, 421, 421]);
+    const ask = (host, address = '/api/fields') => new Promise((resolve) => http.get({ port: new URL(s.base).port, host: '127.0.0.1', path: address, headers: { host } }, (res) => resolve(res.resume().statusCode)));
+    assert.deepEqual([await ask('sentinel-a1b2.onrender.com'), await ask('other.onrender.com'), await ask('sentinel-a1b2.onrender.com.evil.example'), await ask('other.onrender.com', '/api/health')], [200, 421, 421, 200]);
   } finally {
     await s.stop();
   }
 });
 
 test('limits count for each visitor, whatever proxies stand in between', { timeout: 30_000 }, async () => {
-  const signUp = async (s, from) => (await s.person().ask('POST', '/auth/register', { email: `p${Math.random().toString(36).slice(2)}@example.com`, password: PASSWORD }, { 'x-forwarded-for': from })).status;
-  // Railway puts the visitor first and its own machines after that.
-  const hosted = await startServer({ env: RAILWAY, signUpsPerHour: 1 });
+  const signUp = async (s, from, more) => (await s.person().ask('POST', '/auth/register', { email: `p${Math.random().toString(36).slice(2)}@example.com`, password: PASSWORD }, { 'x-forwarded-for': from, ...more })).status;
+  // Render writes the visitor into a header of its own. In the usual one, anybody can add addresses at the front.
+  const hosted = await startServer({ env: RENDER, signUpsPerHour: 1 });
   // A single proxy adds the visitor at the end. What stands before that was made up by the visitor.
   const own = await startServer({ env: { PUBLIC_URL: 'https://sentinel.example.com' }, signUpsPerHour: 1 });
   // Without a proxy, nobody can be believed.
   const none = await startServer({ signUpsPerHour: 1 });
   try {
-    assert.deepEqual([await signUp(hosted, '198.51.100.1, 100.64.0.3'), await signUp(hosted, '198.51.100.2, 100.64.0.3'), await signUp(hosted, '198.51.100.1, 100.64.0.4')], [201, 201, 429]);
+    const visitor = (address) => ({ 'cf-connecting-ip': address });
+    assert.deepEqual([await signUp(hosted, '1.1.1.1', visitor('198.51.100.1')), await signUp(hosted, '2.2.2.2', visitor('198.51.100.1')), await signUp(hosted, '1.1.1.1', visitor('198.51.100.2')), await signUp(hosted, '1.1.1.1', visitor('2001:db8::1'))], [201, 429, 201, 201]);
+    // Without that header, or with nonsense in it, all count as one.
+    assert.deepEqual([await signUp(hosted, '3.3.3.3'), await signUp(hosted, '4.4.4.4', visitor('nonsense'))], [201, 429]);
     assert.deepEqual([await signUp(own, '1.1.1.1, 198.51.100.1'), await signUp(own, '2.2.2.2, 198.51.100.1'), await signUp(own, '198.51.100.2')], [201, 429, 201]);
-    assert.deepEqual([await signUp(none, '198.51.100.1'), await signUp(none, '198.51.100.2')], [201, 429]);
+    assert.deepEqual([await signUp(none, '198.51.100.1'), await signUp(none, '198.51.100.2', visitor('198.51.100.2'))], [201, 429]);
   } finally {
     await Promise.all([hosted.stop(), own.stop(), none.stop()]);
   }
@@ -77,10 +92,10 @@ test('one connection with many IPv6 addresses counts once', () => {
 });
 
 test('guessing one password from many connections is slowed down as well', { timeout: 60_000 }, async () => {
-  const s = await startServer({ env: RAILWAY, guessesPerAccount: 10 });
+  const s = await startServer({ env: RENDER, guessesPerAccount: 10 });
   try {
     const { email } = await s.person().signUp();
-    const guess = async (n, password = 'wrong password') => (await s.person().ask('POST', '/auth/login', { email, password }, { 'x-forwarded-for': `198.51.100.${n}` })).status;
+    const guess = async (n, password = 'wrong password') => (await s.person().ask('POST', '/auth/login', { email, password }, { 'cf-connecting-ip': `198.51.100.${n}` })).status;
     const all = await Promise.all(Array.from({ length: 14 }, (_, n) => guess(n)));
     assert.deepEqual([all.filter((x) => x === 401).length, all.filter((x) => x === 429).length], [10, 4]);
     assert.equal(await guess(200, PASSWORD), 429);
@@ -97,13 +112,13 @@ test('a flood of sign-ins gets a clear answer instead of taking all the memory',
 });
 
 test('a full disk, too many reports and a crowd get a clear answer', { timeout: 30_000 }, async () => {
-  const s = await startServer({ env: RAILWAY, maxWaiting: 2, maxReports: 4, workerFile: await waits() });
+  const s = await startServer({ env: RENDER, maxWaiting: 2, maxReports: 4, workerFile: await waits() });
   try {
     const [ama, kofi, efua] = [s.person(), s.person(), s.person()];
     for (const p of [ama, kofi, efua]) await p.signUp();
     const room = s.db.room;
-    assert.ok(room() > 0);
-    s.db.room = () => 10 * MB;
+    assert.ok((await room()) > 100 * MB);
+    s.db.room = async () => 10 * MB;
     const full = await ama.upload(APP);
     assert.deepEqual([full.status, /full/.test(full.body.error)], [507, true]);
     assert.equal((await s.person().post('/auth/register', { email: 'late@example.com', password: PASSWORD })).status, 507);
@@ -112,8 +127,8 @@ test('a full disk, too many reports and a crowd get a clear answer', { timeout: 
     assert.deepEqual([(await ama.upload(APP)).status, (await ama.upload(APP)).status, (await kofi.upload(APP)).status], [201, 201, 201]);
     const crowd = await efua.upload(APP);
     assert.deepEqual([crowd.status, /few minutes/.test(crowd.body.error)], [503, true]);
-    const { id } = s.db.userByEmail((await kofi.get('/auth/me')).body.user.email);
-    for (let i = 0; i < 3; i++) s.db.addScan({ id: `old-${i}`, userId: id, name: 'Old', kind: 'zip' });
+    const { id } = await s.db.userByEmail((await kofi.get('/auth/me')).body.user.email);
+    for (let i = 0; i < 3; i++) await s.db.addScan({ id: `old-${i}`, userId: id, name: 'Old', kind: 'zip' });
     const many = await kofi.upload(APP);
     assert.deepEqual([many.status, /4 reports/.test(many.body.error)], [409, true]);
   } finally {
@@ -144,10 +159,11 @@ test('uploads that are still on their way count too', { timeout: 30_000 }, async
 
 test('a check that is locked in cannot reach the accounts, and still makes a report', { timeout: 60_000 }, async () => {
   const nosy = new URL('./nosy-worker.js', import.meta.url);
-  const [open, locked, real] = [await startServer({ workerFile: nosy }), await startServer({ workerFile: nosy, env: { LOCK_CHECKS: '1' } }), await startServer({ env: { ...RAILWAY, LOCK_CHECKS: '1' } })];
+  const [open, locked, real] = [await startServer({ workerFile: nosy }), await startServer({ workerFile: nosy, env: { LOCK_CHECKS: '1' } }), await startServer({ env: { ...RENDER, LOCK_CHECKS: '1' } })];
   const check = async (s) => {
     const p = s.person();
     await p.signUp();
+    if (s.config.databaseUrl) await writeFile(path.join(s.config.dataDir, 'sentinel.sqlite'), 'There is always a file here to try.');
     return { p, scan: await p.finished((await p.upload(APP)).body.scan.id) };
   };
   try {
@@ -173,6 +189,50 @@ test('a report that cannot be saved does not stay open forever', { timeout: 30_0
   } finally {
     await s.stop();
   }
+});
+
+test('a report is not lost when the database is away for a moment', { timeout: 60_000 }, async () => {
+  const s = await startServer({ savePauses: [0.05, 0.05] });
+  const { finish } = s.db;
+  const away = (count, work) => async (...details) => {
+    if (count-- > 0) throw new HttpError(503, 'away');
+    return work(...details);
+  };
+  try {
+    const p = s.person();
+    await p.signUp();
+    s.db.finish = away(2, finish);
+    assert.equal((await p.finished((await p.upload(APP)).body.scan.id)).status, 'done');
+    // After three tries it is over. The next check can start all the same.
+    s.db.finish = away(3, finish);
+    const lost = await p.finished((await p.upload(APP)).body.scan.id);
+    assert.deepEqual([lost.status, /could not be saved/.test(lost.error)], ['failed', true]);
+    s.db.finish = finish;
+    assert.equal((await p.finished((await p.upload(APP)).body.scan.id)).status, 'done');
+  } finally {
+    await s.stop();
+  }
+});
+
+test('a server that is stopped still saves a result that is on its way', { timeout: 60_000 }, async () => {
+  const s = await startServer();
+  const { finish } = s.db;
+  const p = s.person();
+  const { email } = await p.signUp();
+  const { id: userId } = await s.db.userByEmail(email);
+  let saved = null;
+  const isSaving = new Promise((resolve) => {
+    s.db.finish = async (...details) => {
+      resolve();
+      await wait(300);
+      await finish(...details);
+      saved = (await s.db.scan(details[0], userId)).status;
+    };
+  });
+  await p.upload(APP);
+  await isSaving;
+  await s.stop();
+  assert.equal(saved, 'done');
 });
 
 test('code from GitHub may not be larger than an upload', async (t) => {

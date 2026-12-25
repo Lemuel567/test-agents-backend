@@ -454,9 +454,16 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       const loops = (n.type === 'ForOfStatement' && n.body === child && !n.await)
         || (n.type === 'ForStatement' && n.body === child && /\.length/.test(n.test ? src.getText(n.test) : ''))
         || (c?.type === 'CallExpression' && /^(map|forEach)$/.test(calleeName(c) ?? '') && c.arguments[0] === n && !isFetch);
+      if (loops && isQuery && isOtherQuery(call.arguments[0], c ? n : n.left ?? n.init)) return;
       if (loops) hit('query-in-loop', call, handler(call) ? 'likely' : 'potential', `${shorten(src.getText(call.callee), 40)}() runs once for every item`);
       if (loops || isFunction(n)) return;
     }
+  }
+
+  // for (const [sql, ...values] of steps) await client.query(sql, values) runs a different statement each time.
+  function isOtherQuery(sql, loop) {
+    if (!sql || !loop || /["'`]/.test(src.getText(sql))) return false;
+    return src.getDeclaredVariables(loop).some((v) => v.references.some(({ identifier: i }) => i.range[0] >= sql.range[0] && i.range[1] <= sql.range[1]));
   }
 
   function checkLoadAll(call, name) {

@@ -1,0 +1,11 @@
+# Puts SENTINEL online with Render, for free. The README explains it under "Put it online".
+services:
+  - type: web
+    name: sentinel
+    runtime: docker
+    plan: free # Without this line, Render picks a plan that costs money.
+    region: frankfurt # The database should be close by, as SENTINEL asks it a lot.
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL # Where accounts and reports are kept. It holds a password, so Render asks for it.
+        sync: false

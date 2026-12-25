@@ -23,6 +23,16 @@ function webAddress(env, name, fallback) {
   return url;
 }
 
+// Where an outside database is. Neon hands the address out inside a command, so only the address itself is taken.
+// It holds a password, so no message may repeat it.
+function databaseAddress(env) {
+  const value = env.DATABASE_URL?.trim();
+  if (!value) return null;
+  const url = URL.parse(/postgres(?:ql)?:\/\/[^\s'"]+/.exec(value)?.[0] ?? '');
+  if (!url?.hostname || !url.username || url.pathname.length < 2) throw new Error('DATABASE_URL has to look like postgresql://name:password@host/database. Copy it once more from the company that keeps the database.');
+  return url;
+}
+
 export const isLoopback = (host) => /^(localhost|127\.|::1$)/.test(host);
 
 // The memory that SENTINEL may use, in MB. In a container that is often less than the computer has.
@@ -35,26 +45,27 @@ export function memoryHere(isHosted, limit = process.constrainedMemory(), total 
 export function readConfig(env = process.env, flags = process.argv.slice(2)) {
   const frontend = env.FRONTEND_DIR?.trim() ? path.resolve(ROOT, env.FRONTEND_DIR.trim()) : path.resolve(ROOT, '../test-agent-frontend/dist');
   const host = env.HOST?.trim() || '127.0.0.1';
-  // Railway is a hosting company. It says under which name it put SENTINEL online.
-  const isOnRailway = Boolean(env.RAILWAY_ENVIRONMENT_NAME);
-  const publicUrl = webAddress(env, 'PUBLIC_URL', env.RAILWAY_PUBLIC_DOMAIN && `https://${env.RAILWAY_PUBLIC_DOMAIN.trim()}`);
+  // Render is a hosting company. It says under which address it put SENTINEL online. Its free servers have a tenth of a processor.
+  const isOnRender = Boolean(env.RENDER);
+  const publicUrl = webAddress(env, 'PUBLIC_URL', env.RENDER_EXTERNAL_URL?.trim());
   const isPrivate = isLoopback(host) && !publicUrl; // Only people at this computer can open it.
   const dataDir = path.resolve(ROOT, env.DATA_DIR?.trim() || 'data');
-  const memory = wholeNumber(env, 'MEMORY_MB', memoryHere(isOnRailway), 256, 1024 * 1024);
+  const memory = wholeNumber(env, 'MEMORY_MB', memoryHere(isOnRender), 256, 1024 * 1024);
   const isSmall = memory < 1500;
   const maxRunning = wholeNumber(env, 'MAX_RUNNING', isSmall ? 1 : 2, 1, 16);
   return {
     port: wholeNumber(env, 'PORT', 4000, 0, 65_535),
     host, publicUrl, isPrivate,
-    isSecure: publicUrl ? publicUrl.protocol === 'https:' : isOnRailway,
-    // A new name reaches the server only with the next update. Until then it answers to every name of this kind, which Railway only leads to the right server.
-    ownNames: isOnRailway ? '.up.railway.app' : null,
-    // Whom to believe about a visitor's address: the one proxy in front of it, or nobody. Railway has several proxies, and writes the visitor first.
-    trustProxy: isOnRailway ? true : publicUrl ? 1 : false,
+    isSecure: publicUrl?.protocol === 'https:',
+    // Whom to believe about a visitor's address: the one proxy in front of it, or nobody.
+    // On Render there are several, and visitors can add addresses to the usual header. Only this one is written anew for each request.
+    trustProxy: Boolean(publicUrl) && !isOnRender ? 1 : false,
+    visitorHeader: isOnRender ? 'cf-connecting-ip' : null,
     ownerEmail: env.OWNER_EMAIL?.trim().toLowerCase() || null,
     dataDir,
     uploadDir: env.UPLOAD_DIR?.trim() ? path.resolve(ROOT, env.UPLOAD_DIR.trim()) : path.join(dataDir, 'uploads'),
-    losesData: isOnRailway && !env.RAILWAY_VOLUME_MOUNT_PATH,
+    databaseUrl: databaseAddress(env),
+    databaseMb: wholeNumber(env, 'DATABASE_MB', 450, 50, 1024 * 1024), // How large the outside database may become
     frontendDir: existsSync(path.join(frontend, 'index.html')) ? frontend : null,
     allowLocalSites: env.ALLOW_LOCAL_SITES === '1' || flags.includes('--allow-local-sites'),
     signUpOpen: env.CLOSE_SIGN_UP !== '1',
@@ -68,8 +79,10 @@ export function readConfig(env = process.env, flags = process.argv.slice(2)) {
     maxUpload: (isSmall ? 25 : 100) * MB,
     maxReports: isPrivate ? Infinity : 100, // For each account
     minRoom: 50 * MB, // Free space that has to be left where accounts and reports are kept
-    maxMinutes: 6,
-    maxSilence: 90, // Seconds without a sign of life from a check
+    // A free server of Render goes to sleep 15 minutes after the last visit, also in the middle of a check.
+    maxMinutes: wholeNumber(env, 'MAX_MINUTES', isOnRender ? 14 : 6, 1, 120),
+    maxSilence: isOnRender ? 240 : 90, // Seconds without a sign of life from a check
+    savePauses: [2, 10, 30], // Seconds between the tries to save a result when the database is away
   };
 }
 

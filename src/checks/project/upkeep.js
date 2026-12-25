@@ -3,6 +3,7 @@ import { textsIn, withoutComments } from '../text/reading.js';
 
 const MANY = new Intl.NumberFormat('en-US');
 const WINDOW = 12; // Lines that must match before a copy counts.
+const MOST_LINES = 2 ** 20; // More than a file can have here.
 const HASH_COMMENT = /^(python|ruby|shell|yaml|config|docker|env|terraform)$/;
 
 export default {
@@ -97,34 +98,56 @@ function meaningfulLines(file) {
   return out;
 }
 
+// Every different line gets a number, and 12 lines in a row add up to one. A large app has half a million lines, and as texts they need more memory than a small server has.
 function findCopies(project, report) {
+  const numbers = new Map(); // line → its number
+  const numberOf = (text) => {
+    if (!numbers.has(text)) numbers.set(text, numbers.size);
+    return numbers.get(text);
+  };
   const files = project.files
     .filter((f) => (f.isCode || /^(css|html|template)$/.test(f.lang)) && !f.isTest && !f.isExample && !isData(f) && f.text.length < 400_000 && !/(^|\/)(migrations?|locales?|i18n|data|seeds?|components\/ui|generated|protos?)\//i.test(f.path))
-    .map((file) => ({ file, lines: meaningfulLines(file) }));
-  const seen = new Map(); // text of a window → first place
+    .map((file) => {
+      const lines = meaningfulLines(file);
+      return { file, ids: Uint32Array.from(lines, (l) => numberOf(l.text)), at: Uint32Array.from(lines, (l) => l.line) };
+    });
+  const seen = new Map(); // what a window adds up to → where it was first
   let found = 0;
-  for (const { file, lines } of files) {
+  for (const [index, { file, ids, at }] of files.entries()) {
     let skipTo = 0;
-    for (let i = 0; i + WINDOW <= lines.length; i++) {
-      const key = lines.slice(i, i + WINDOW).map((l) => l.text).join('\n');
-      const first = seen.get(key);
-      if (!first) {
-        seen.set(key, { lines, file, at: i });
+    for (let i = 0; i + WINDOW <= ids.length; i++) {
+      const sum = sumOf(ids, i);
+      const place = seen.get(sum);
+      if (place === undefined) {
+        seen.set(sum, index * MOST_LINES + i);
         continue;
       }
-      if (i < skipTo || (first.file === file && i < first.at + WINDOW)) continue;
+      const first = files[Math.floor(place / MOST_LINES)];
+      const start = place % MOST_LINES;
+      const isOwn = first.file === file;
+      if (i < skipTo || (isOwn && i < start + WINDOW)) continue;
       // See how far both copies go on.
-      let length = WINDOW;
-      while (lines[i + length] && first.lines[first.at + length]?.text === lines[i + length].text && !(first.file === file && first.at + length >= i)) length++;
+      let length = 0;
+      while (i + length < ids.length && start + length < first.ids.length && first.ids[start + length] === ids[i + length] && !(isOwn && start + length >= i)) length++;
+      if (length < WINDOW) continue; // Other lines that happen to add up to the same.
       skipTo = i + length;
-      const varied = new Set(lines.slice(i, i + length).map((l) => l.text)).size;
+      const varied = new Set(ids.subarray(i, i + length)).size;
       if (varied < WINDOW * 0.7) continue; // The same few lines over and over, such as table rows.
-      const from = first.lines[first.at].line;
       report({
-        rule: 'duplicate-code', file: file.path, line: lines[i].line, certainty: 'confirmed',
-        note: `${length} lines are the same as in ${first.file === file ? 'this file' : first.file.path}, from line ${from}`,
+        rule: 'duplicate-code', file: file.path, line: at[i], certainty: 'confirmed',
+        note: `${length} lines are the same as in ${isOwn ? 'this file' : first.file.path}, from line ${first.at[start]}`,
       });
       if (++found >= 200) return;
     }
   }
+}
+
+function sumOf(ids, from) {
+  let a = 0;
+  let b = 0;
+  for (let i = from; i < from + WINDOW; i++) {
+    a = Math.imul(a, 31) + ids[i] | 0;
+    b = Math.imul(b, 1_000_003) ^ ids[i];
+  }
+  return (a >>> 0) * 2 ** 21 + (b >>> 11);
 }

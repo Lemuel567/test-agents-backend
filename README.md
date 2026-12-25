@@ -195,33 +195,35 @@ All settings are optional. Copy `.env.example` to `.env` to change one. The file
 | Setting | What it does | Normally |
 |---|---|---|
 | `PORT`, `HOST` | Where the server listens | `4000`, `127.0.0.1` |
-| `PUBLIC_URL` | The public address, when it runs behind a proxy | Railway fills it in |
+| `PUBLIC_URL` | The public address, when it runs behind a proxy | Render fills it in |
 | `DATA_DIR` | Where accounts and reports are kept | `./data` |
+| `DATABASE_URL` | A Postgres database that keeps them instead. The address holds a password | |
+| `DATABASE_MB` | How large this database may become, in MB | `450` |
 | `FRONTEND_DIR` | The built web pages | `../test-agent-frontend/dist` |
 | `ALLOW_LOCAL_SITES` | `1` allows checks of sites on this computer and in the local network | off |
 | `CLOSE_SIGN_UP` | `1` stops new people from making an account | off |
 | `OWNER_EMAIL` | On a server for several people: whose account decides which lessons are used | |
 | `MEMORY_MB` | How much memory SENTINEL may use, in MB. The limits for checks and uploads follow from it | what is there |
 | `MAX_RUNNING` | How many checks run at the same time | `2`, with little memory `1` |
+| `MAX_MINUTES` | After how many minutes a check is stopped | `6`, on Render `14` |
 | `UPLOAD_DIR` | Where uploads wait for their check | in `DATA_DIR` |
 | `LOCK_CHECKS` | `1` locks each check in, so that it can only read the app and SENTINEL's own program. Browser checks do not work then | off, in the container `1` |
 | `SENTINEL_BROWSER` | The browser for live sites | the one it finds |
 
 ## Put it online
 
-The `Dockerfile` puts the engine and the web pages in one container. It runs at any hosting company that takes containers and offers a disk (often called a volume) for the accounts and reports. A server with 512 MB of memory is enough.
+The `Dockerfile` puts the engine and the web pages in one container. It runs at any hosting company that takes containers, and a server with 512 MB of memory is enough. Accounts and reports are kept on a disk of that server or in a Postgres database.
 
-### With Railway
+### For free, with Render and Neon
 
-[Railway](https://railway.com/pricing) has a free plan that needs no bank card. When the free use of a month is used up, SENTINEL pauses until the next month.
+[Render](https://render.com/docs/free) runs SENTINEL. Its free servers forget their files whenever they sleep. So the accounts and reports are kept in a free database at [Neon](https://neon.com/pricing).
 
-1. Make an account at [railway.com](https://railway.com) with your GitHub account.
-2. Make a new project, choose **GitHub Repo** and pick `test-agents-backend`.
-3. Right-click the new service, choose **Attach Volume** and enter `/data` as the mount path. Without it, all accounts and reports are gone after the next update. Railway collects such changes: click **Deploy** when it shows them.
-4. Open the service, then **Settings** and **Networking**, and click **Generate Domain**. This is the address for everyone.
-5. Open the address and make your own account before you tell others. Then open **Variables**, add `OWNER_EMAIL` with the email address of this account, and click **Deploy** again. This account decides which lessons are used, and reads the notes about missed flaws.
+1. Make an account at [neon.com](https://neon.com) with your GitHub account. Make a project there, and choose Frankfurt as the region.
+2. Click **Connect** in the project and copy the address of the database. It starts with `postgresql://` and holds a password, so do not show it to anyone.
+3. [Open this page of Render](https://render.com/deploy?repo=https://github.com/Lemuel567/test-agents-backend) and sign in with your GitHub account. Render reads the file `render.yaml` and asks for a name, which can be anything, and for `DATABASE_URL`. Paste the address there and confirm. After some minutes SENTINEL is online, at an address that ends in `.onrender.com`.
+4. Open this address and make your own account before you tell others. Then open the service at Render, go to **Environment** and add `OWNER_EMAIL` with the email address of this account. This account decides which lessons are used, and reads the notes about missed flaws.
 
-Every change on `main` goes online by itself. The web pages are fetched again each time. After a change in `test-agent-frontend` alone, click **Redeploy**.
+To put a newer version online, click **Manual Deploy** at Render. When Render [is connected to your GitHub account](https://render.com/docs/git-provider), every change on `main` goes online by itself. The web pages are fetched again each time, so a change in `test-agent-frontend` alone needs the click as well.
 
 ### On a server of your own
 
@@ -237,16 +239,20 @@ docker run -d --name sentinel --restart unless-stopped -p 127.0.0.1:4000:4000 -v
 
 Put your own address in `PUBLIC_URL`. Let the web server pass requests on to port 4000, accept uploads of 100 MB, and add the visitor's address to the header `X-Forwarded-For`. Without this header, the limits against guessing passwords count for all people together. Then make your own account and set `OWNER_EMAIL`, as above.
 
+At another hosting company, attach a disk at `/data` or set `DATABASE_URL`. Otherwise all accounts and reports are gone after the next update.
+
 ### What is different online
 
-- **It fits itself to the server.** With less than 1.5 GB of memory it runs one check at a time and takes uploads of up to 25 MB, otherwise two and 100 MB. Very large apps may need more memory than there is. Then some checks are left out, and the report says which.
-- **There are limits for each person:** 3 open checks, 60 checks an hour and 100 reports. A single check stops after 6 minutes.
+- **A free server sleeps when nobody uses it.** That happens after 15 minutes. The next visitor waits about a minute until it is awake. In one month, all free servers of a Render account together can run for 750 hours, which is enough for one.
+- **A free server is slow.** It has a tenth of a processor. A small app takes about half a minute and a large one several minutes. When a very large app takes too long, the last checks are left out, and the report says which.
+- **It fits itself to the server.** With less than 1.5 GB of memory it runs one check at a time and takes uploads of up to 25 MB, otherwise two and 100 MB. Very large apps may need more memory than there is. Then some checks are left out as well.
+- **There are limits for each person:** 3 open checks, 60 checks an hour and 100 reports. A single check stops after 6 minutes, and on Render after 14.
 - **Live sites are visited without a browser.** What only a browser can see, such as pages that do not fit on a phone, is listed as not checked.
 - **A lost password cannot be replaced yet,** because SENTINEL sends no emails.
 - **Everybody can make an account.** Set `CLOSE_SIGN_UP=1` when it is not meant for everybody.
 - **Each check is locked in.** It can only read the app and SENTINEL's own program. It cannot read the accounts, write files or start other programs.
 
-Keep a copy of the data folder. It holds all accounts and reports. Stop SENTINEL before you copy it. Only run one copy of the server, because all of them would need the same file. Leave `ALLOW_LOCAL_SITES` off, so that nobody can look into your own network.
+Keep a copy of the data folder or of the database. It holds all accounts and reports. Stop SENTINEL before you copy the folder. Only run one copy of the server, because the list of waiting checks is in its memory. Leave `ALLOW_LOCAL_SITES` off, so that nobody can look into your own network.
 
 ## For developers
 
@@ -264,6 +270,12 @@ docker build -t sentinel .
 SENTINEL_IMAGE=sentinel npm test
 ```
 
+The tests of the server use a file for the accounts. With the address of a Postgres server they use that instead, and each test makes a database of its own there:
+
+```bash
+TEST_DATABASE_URL=postgresql://postgres:password@localhost:5432/postgres npm test
+```
+
 | Folder | What is in it |
 |---|---|
 | `src/checks` | The checks, one file for each subject. When one gets stuck on an app, it is left out and the report says so |
@@ -271,7 +283,8 @@ SENTINEL_IMAGE=sentinel npm test
 | `src/engine` | Reading apps, visiting sites, scoring and building the report |
 | `src/engine/learn.js` | How answers become lessons, and the exam |
 | `src/routes`, `src/app.js` | The server and its addresses |
-| `Dockerfile`, `container` | The container for a server on the internet |
+| `src/db.js`, `src/storage` | Accounts, reports and answers, in a file or in Postgres |
+| `Dockerfile`, `container`, `render.yaml` | The container for a server on the internet, and the setup for Render |
 
 To add a check, describe the flaw in `src/rules`, report it from a file in `src/checks`, and add a test with one flawed and one clean example. A test fails when a rule is incomplete or never used.
 

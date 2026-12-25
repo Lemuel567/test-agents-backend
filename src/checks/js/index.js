@@ -1,9 +1,8 @@
 // Runs every JavaScript and TypeScript check on every script in the app, including scripts inside HTML and Vue files.
+import { createRequire } from 'node:module';
 import { Linter } from 'eslint';
-import tsParser from '@typescript-eslint/parser';
-import a11y from 'eslint-plugin-jsx-a11y';
-import reactHooks from 'eslint-plugin-react-hooks';
 import globals from 'globals';
+import { until } from '../../engine/time.js';
 import { checkNesting, createGuard, TooDeep } from '../guard.js';
 import { answersGraphql, numberArguments } from '../project/graphql.js';
 import { browserRules } from './browser.js';
@@ -21,6 +20,9 @@ import { createTaint } from './taint.js';
 import { scriptsIn } from './scripts.js';
 
 const FILES = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'].map((e) => `**/*.${e}`);
+// The other large parts are loaded when a script needs them for the first time. On a slow server that saves seconds.
+const load = createRequire(import.meta.url);
+const HAS_ELEMENTS = /<\s*\/|\/\s*>/; // Without one of these signs, there can be no <div>…</div> or <Item /> in a script.
 const TIME_LIMIT = 150_000;
 const LINK_TIME_LIMIT = 60_000;
 const SCHEMA_PACKAGES = ['joi', '@hapi/joi', 'celebrate', 'zod', 'yup', 'ajv', 'express-validator', 'class-validator', 'superstruct', 'valibot', '@sinclair/typebox', 'fastify', 'express-openapi-validator'];
@@ -78,10 +80,14 @@ const plugin = {
 
 const coreRules = Object.fromEntries(Object.entries(CORE).map(([id, [, options = []]]) => [id, ['error', ...options]]));
 
-function configFor({ typescript, jsx, sourceType, isTest, side, isPart }) {
+function configFor({ typescript, jsx, sourceType, isTest, side, isPart, hasElements, isReact }) {
   const rules = isTest ? {} : { ...coreRules };
   if (typescript) for (const id of NOT_FOR_TYPESCRIPT) delete rules[id];
-  if (side === 'server') for (const id of Object.keys(rules)) if (id.startsWith('jsx-a11y/')) delete rules[id];
+  const plugins = { sentinel: plugin };
+  for (const [name, isNeeded] of [['jsx-a11y', hasElements && side !== 'server' && !isTest], ['react-hooks', isReact && !isTest]]) {
+    if (isNeeded) plugins[name] = load(`eslint-plugin-${name}`);
+    else for (const id of Object.keys(rules)) if (id.startsWith(`${name}/`)) delete rules[id];
+  }
   if (isPart) {
     delete rules['no-unused-vars'];
     delete rules['no-unused-expressions'];
@@ -89,12 +95,12 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart }) {
   } else if (sourceType === 'script' && rules['no-unused-vars']) rules['no-unused-vars'] = ['error', { ...CORE['no-unused-vars'][1][0], vars: 'local' }];
   return [{
     files: FILES,
-    plugins: { sentinel: plugin, 'jsx-a11y': a11y, 'react-hooks': reactHooks },
+    plugins,
     linterOptions: { reportUnusedDisableDirectives: 'off' },
     languageOptions: {
       ecmaVersion: 'latest',
       sourceType,
-      ...(typescript ? { parser: tsParser, parserOptions: { ecmaFeatures: { jsx }, warnOnUnsupportedTypeScriptVersion: false } } : { parserOptions: { ecmaFeatures: { jsx: true } } }),
+      ...(typescript ? { parser: load('@typescript-eslint/parser'), parserOptions: { ecmaFeatures: { jsx }, warnOnUnsupportedTypeScriptVersion: false } } : { parserOptions: { ecmaFeatures: { jsx: true } } }),
     },
     rules: { 'sentinel/all': 'error', ...rules },
   }];
@@ -184,7 +190,7 @@ export default {
     const files = project.files.filter((f) => scriptsIn(f, { quick: true }));
     const facts = new Map();
     const waiting = [];
-    const started = Date.now();
+    const end = until(TIME_LIMIT);
     const autoImports = project.hasPackage('nuxt', 'unplugin-auto-import', '@nuxt/kit');
     const outsideScripts = usesUnknownScripts(project);
     const shared = new Set();
@@ -205,12 +211,14 @@ export default {
     let links = null;
     const check = (file) => {
       const side = sideOf(file, project);
+      const isReact = usesReact(file, project);
       const fileFacts = { path: file.path, side, ...noFacts() };
       const found = { items: [], waiting: [] };
       facts.set(file.path, fileFacts);
       for (const script of scriptsIn(file)) {
         const hits = [];
         const hit = (rule, node, certainty, text, secrets) => hits.push({ rule, line: node.loc.start.line, certainty, note: text, secrets });
+        const hasElements = HAS_ELEMENTS.test(script.code);
         let messages = [];
         let failure = null;
         for (const attempt of attempts(file, script)) {
@@ -220,7 +228,7 @@ export default {
             current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, graphql, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
           };
           const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
-          messages = verify(script.code, { ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart) }, name, start);
+          messages = verify(script.code, { ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart), hasElements, isReact }, name, start);
           const fatal = messages.find((m) => m.fatal);
           if (!fatal) {
             failure = null;
@@ -239,7 +247,7 @@ export default {
         for (const h of hits) found.items.push({ ...h, file: file.path });
         for (const m of messages) {
           const entry = CORE[m.ruleId];
-          if (!entry || (m.ruleId.startsWith('react-hooks/') && !usesReact(file, project))) continue;
+          if (!entry) continue;
           const lines = file.lines;
           if (/eslint-disable/.test(lines[m.line - 1] ?? '') || /eslint-disable-next-line/.test(lines[m.line - 2] ?? '')) continue;
           const name = /['"`]([^'"`]+)['"`]/.exec(m.message)?.[1];
@@ -278,8 +286,8 @@ export default {
     });
     let done = 0;
     for (const file of files) {
-      if (Date.now() - started > TIME_LIMIT) {
-        note(`Reading the JavaScript took too long, so the last ${files.length - done} files were not checked.`);
+      if (Date.now() > end) {
+        note(`Reading the JavaScript took too long, so the last ${files.length - done} files were not checked.`, { incomplete: true });
         break;
       }
       tryFile(file);
@@ -288,9 +296,9 @@ export default {
 
     // Follow input from file to file: a file that receives some is read again, knowing where it came from.
     links = createLinks(project, facts);
-    const until = Date.now() + LINK_TIME_LIMIT;
+    const linkEnd = until(LINK_TIME_LIMIT);
     const again = (paths) => {
-      for (const path of paths) if (Date.now() < until && facts.get(path)?.side !== 'browser') tryFile(project.byPath.get(path));
+      for (const path of paths) if (Date.now() < linkEnd && facts.get(path)?.side !== 'browser') tryFile(project.byPath.get(path));
     };
     if (hasSchemas) again(new Set([...facts.keys()].flatMap((path) => [...links.addChecked(path)])));
     let changed = new Set([...facts.keys()].flatMap((path) => [...links.addCalls(path)]));
