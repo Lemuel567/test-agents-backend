@@ -204,7 +204,7 @@ export default {
   'default-secret': {
     field, severity: 'high', cwe: 'CWE-1188', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N'),
     title: 'A built-in secret is used when the real one is missing',
-    why: 'If the setting is forgotten on the server, the app quietly uses a secret that anyone reading the code knows. They could then create valid logins for any account.',
+    why: 'If the setting is forgotten on the server, the app quietly uses a secret that everyone who can read the code knows. Depending on what it protects, they could sign in as any user or open the database.',
     fix: 'Stop the app at startup if the secret is missing.',
     example: "if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is not set')",
   },
@@ -254,8 +254,8 @@ export default {
   'env-file-included': {
     field, severity: 'high', cwe: 'CWE-538', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N'),
     title: 'A settings file with secrets is stored with the code',
-    why: 'The .env file holds passwords and keys. It is not on the ignore list, so it gets shared with everyone who gets the code.',
-    fix: 'Add .env to .gitignore, remove it with "git rm --cached .env", change every secret in it, and share a .env.example with empty values instead.',
+    why: 'This file holds passwords and keys. It is part of the project, so everyone who gets the code gets them too.',
+    fix: 'Make sure that .env is listed in .gitignore, take the file out with "git rm --cached .env", change every secret in it, and share a .env.example with empty values instead.',
   },
   'env-file-in-zip': {
     field: 'security', severity: 'info',
