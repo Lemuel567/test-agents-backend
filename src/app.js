@@ -17,7 +17,7 @@ export function createApp({ config, db, queue }) {
   const app = express();
   const isSecure = config.publicUrl?.protocol === 'https:';
   app.disable('x-powered-by');
-  app.set('trust proxy', config.publicUrl ? 1 : false);
+  app.set('trust proxy', config.trustProxy);
   app.set('query parser', 'simple');
 
   app.use((req, res, next) => {
@@ -28,6 +28,8 @@ export function createApp({ config, db, queue }) {
     });
     next();
   });
+  // The hosting company asks for this one under a name of its own, to see whether the server is well.
+  app.get('/api/health', (req, res) => res.set('Cache-Control', 'no-store').json({ ok: true }));
   app.use(knownHost(config));
   app.use(compression());
 
@@ -38,7 +40,6 @@ export function createApp({ config, db, queue }) {
     next();
   });
   api.use(ownPagesOnly(config));
-  api.get('/health', (req, res) => res.json({ ok: true }));
   api.get('/fields', (req, res) => res.json({ fields: FIELDS.map(({ id, name, question, limits }) => ({ id, name, question, limits })) }));
   api.use('/auth', authRoutes({ config, db, queue, sessions }));
   const mustBeSignedIn = (req, res, next) => {

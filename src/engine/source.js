@@ -230,7 +230,7 @@ export function parseGithubLink(input) {
   return { owner: m[1], repo: m[2], ref };
 }
 
-export async function projectFromGithub({ owner, repo, ref }, { signal } = {}) {
+export async function projectFromGithub({ owner, repo, ref }, { signal, maxZip = LIMITS.zipBytes } = {}) {
   const address = `https://codeload.github.com/${owner}/${repo}/zip/${ref ? ref.split('/').map(encodeURIComponent).join('/') : 'HEAD'}`;
   let response;
   try {
@@ -244,7 +244,7 @@ export async function projectFromGithub({ owner, repo, ref }, { signal } = {}) {
   let size = 0;
   for await (const chunk of response.body) {
     size += chunk.length;
-    if (size > LIMITS.zipBytes) throw new UserError(`This project is larger than ${LIMITS.zipBytes / 1024 / 1024} MB. Upload a ZIP with only your own code.`);
+    if (size > maxZip) throw new UserError(`This project is larger than ${Math.round(maxZip / 1024 / 1024)} MB. Upload a ZIP with only your own code.`);
     chunks.push(chunk);
   }
   return projectFromZip(Buffer.concat(chunks), { name: repo, origin: 'github' });

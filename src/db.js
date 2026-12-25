@@ -1,5 +1,5 @@
 // Accounts, sessions, scans and what people said about the findings, in one SQLite file.
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync, statfsSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -29,6 +29,7 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS lessons (id TEXT PRIMARY KEY, chosen_at INTEGER NOT NULL) STRICT;
   CREATE INDEX IF NOT EXISTS scans_by_user ON scans (user_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);
+  CREATE INDEX IF NOT EXISTS missed_by_scan ON missed (scan_id);
 `;
 const BRIEF = 'id, user_id AS userId, name, kind, target, site, previous_id AS previousId, status, error, summary, created_at AS createdAt, finished_at AS finishedAt, may_learn AS mayLearn';
 
@@ -99,7 +100,10 @@ export function openDatabase(dataDir) {
     removeMissed: q('DELETE FROM missed WHERE id = ?'),
     removeScan: q('DELETE FROM scans WHERE id = ? AND user_id = ?'),
     scanIds: q('SELECT id FROM scans WHERE user_id = ?'),
+    countScans: q('SELECT count(*) AS n FROM scans WHERE user_id = ?'),
+    emptyPages: q('PRAGMA freelist_count'),
   };
+  const pageSize = q('PRAGMA page_size').get().page_size;
   const readScan = (row) => row && { ...row, mayLearn: row.mayLearn === 1, summary: row.summary ? JSON.parse(row.summary) : null };
 
   return {
@@ -123,6 +127,13 @@ export function openDatabase(dataDir) {
     scan: (id, userId) => readScan(sql.scan.get(id, userId)),
     scans: (userId) => sql.scans.all(userId).map(readScan),
     scanIds: (userId) => sql.scanIds.all(userId).map((r) => r.id),
+    countScans: (userId) => sql.countScans.get(userId).n,
+    // How many bytes new reports can still take: free space on the disk, and what deleted reports left empty in the file.
+    room: () => {
+      if (file === ':memory:') return Infinity;
+      const { blocks, bavail, bsize } = statfsSync(dataDir);
+      return blocks ? bavail * bsize + sql.emptyPages.get().freelist_count * pageSize : Infinity;
+    },
     report: (id, userId) => {
       const packed = sql.report.get(id, userId)?.report;
       return packed ? JSON.parse(gunzipSync(packed).toString('utf8')) : null;

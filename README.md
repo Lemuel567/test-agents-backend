@@ -195,27 +195,58 @@ All settings are optional. Copy `.env.example` to `.env` to change one. The file
 | Setting | What it does | Normally |
 |---|---|---|
 | `PORT`, `HOST` | Where the server listens | `4000`, `127.0.0.1` |
-| `PUBLIC_URL` | The public address, when it runs behind a proxy | |
+| `PUBLIC_URL` | The public address, when it runs behind a proxy | Railway fills it in |
 | `DATA_DIR` | Where accounts and reports are kept | `./data` |
 | `FRONTEND_DIR` | The built web pages | `../test-agent-frontend/dist` |
 | `ALLOW_LOCAL_SITES` | `1` allows checks of sites on this computer and in the local network | off |
 | `CLOSE_SIGN_UP` | `1` stops new people from making an account | off |
 | `OWNER_EMAIL` | On a server for several people: whose account decides which lessons are used | |
-| `MAX_RUNNING` | How many checks run at the same time | `2` |
+| `MEMORY_MB` | How much memory SENTINEL may use, in MB. The limits for checks and uploads follow from it | what is there |
+| `MAX_RUNNING` | How many checks run at the same time | `2`, with little memory `1` |
+| `UPLOAD_DIR` | Where uploads wait for their check | in `DATA_DIR` |
+| `LOCK_CHECKS` | `1` locks each check in, so that it can only read the app and SENTINEL's own program. Browser checks do not work then | off, in the container `1` |
 | `SENTINEL_BROWSER` | The browser for live sites | the one it finds |
 
 ## Put it online
 
-1. Put a web server that adds HTTPS in front of it, such as Caddy or nginx. Let it accept uploads of 100 MB, and set `PUBLIC_URL` to the public address.
-2. Leave `ALLOW_LOCAL_SITES` off, so that nobody can look into your own network through SENTINEL.
-3. Make your own account first. Then set `OWNER_EMAIL` to its email address and start SENTINEL again. This account decides which lessons are used, and reads the notes about missed flaws.
-4. Set `CLOSE_SIGN_UP=1` once everyone has an account, if it is not meant for everybody.
-5. Keep a copy of the `data` folder. It holds all accounts and reports. Stop SENTINEL before you copy it.
-6. Run one copy of the server. Accounts and checks live in one file, so several copies cannot share the work.
+The `Dockerfile` puts the engine and the web pages in one container. It runs at any hosting company that takes containers and offers a disk (often called a volume) for the accounts and reports. A server with 512 MB of memory is enough.
 
-Does the server only reach the internet through a proxy? Then also set `NODE_USE_ENV_PROXY=1` with `HTTPS_PROXY`, so that packages can be looked up.
+### With Railway
 
-Limits per person: 3 open checks, 60 checks an hour and 100 MB for each upload. A single check stops after 6 minutes.
+[Railway](https://railway.com/pricing) has a free plan that needs no bank card. When the free use of a month is used up, SENTINEL pauses until the next month.
+
+1. Make an account at [railway.com](https://railway.com) with your GitHub account.
+2. Make a new project, choose **GitHub Repo** and pick `test-agents-backend`.
+3. Right-click the new service, choose **Attach Volume** and enter `/data` as the mount path. Without it, all accounts and reports are gone after the next update.
+4. Open the service, then **Settings** and **Networking**, and click **Generate Domain**. This is the address for everyone.
+5. Open the address and make your own account before you tell others. Then add the variable `OWNER_EMAIL` with the email address of this account. It decides which lessons are used, and reads the notes about missed flaws.
+
+Every change on `main` goes online by itself. The web pages are fetched again each time. After a change in `test-agent-frontend` alone, click **Redeploy**.
+
+### On a server of your own
+
+You need Docker, and a web server that adds HTTPS, such as Caddy or nginx.
+
+```bash
+docker build -t sentinel https://github.com/Lemuel567/test-agents-backend.git#main
+```
+
+```bash
+docker run -d --name sentinel --restart unless-stopped -p 127.0.0.1:4000:4000 -v sentinel:/data -e PUBLIC_URL=https://sentinel.example.com sentinel
+```
+
+Put your own address in `PUBLIC_URL`. Let the web server pass requests on to port 4000, accept uploads of 100 MB, and add the visitor's address to the header `X-Forwarded-For`. Without this header, the limits against guessing passwords count for all people together. Then make your own account and set `OWNER_EMAIL`, as above.
+
+### What is different online
+
+- **It fits itself to the server.** With less than 1.5 GB of memory it runs one check at a time and takes uploads of up to 25 MB, otherwise two and 100 MB. Very large apps may need more memory than there is. Then some checks are left out, and the report says which.
+- **There are limits for each person:** 3 open checks, 60 checks an hour and 100 reports. A single check stops after 6 minutes.
+- **Live sites are visited without a browser.** What only a browser can see, such as pages that do not fit on a phone, is listed as not checked.
+- **A lost password cannot be replaced yet,** because SENTINEL sends no emails.
+- **Everybody can make an account.** Set `CLOSE_SIGN_UP=1` when it is not meant for everybody.
+- **Each check is locked in.** It can only read the app and SENTINEL's own program. It cannot read the accounts, write files or start other programs.
+
+Keep a copy of the data folder. It holds all accounts and reports. Stop SENTINEL before you copy it. Only run one copy of the server, because all of them would need the same file. Leave `ALLOW_LOCAL_SITES` off, so that nobody can look into your own network.
 
 ## For developers
 
@@ -223,7 +254,15 @@ Limits per person: 3 open checks, 60 checks an hour and 100 MB for each upload. 
 npm test
 ```
 
-The tests need no internet. The browser tests are skipped when no browser is installed.
+The tests need no internet. The browser tests are skipped when no browser is installed. The container has a test of its own:
+
+```bash
+docker build -t sentinel .
+```
+
+```bash
+SENTINEL_IMAGE=sentinel npm test
+```
 
 | Folder | What is in it |
 |---|---|
@@ -232,6 +271,7 @@ The tests need no internet. The browser tests are skipped when no browser is ins
 | `src/engine` | Reading apps, visiting sites, scoring and building the report |
 | `src/engine/learn.js` | How answers become lessons, and the exam |
 | `src/routes`, `src/app.js` | The server and its addresses |
+| `Dockerfile`, `container` | The container for a server on the internet |
 
 To add a check, describe the flaw in `src/rules`, report it from a file in `src/checks`, and add a test with one flawed and one clean example. A test fails when a rule is incomplete or never used.
 

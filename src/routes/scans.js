@@ -21,6 +21,7 @@ const MOST_MISSED = 200;
 export function scanRoutes({ config, db, queue }) {
   const router = express.Router();
   const perHour = createRateLimit({ max: 60, minutes: 60 });
+  const arriving = []; // Who is uploading at the moment. These count as well, or many uploads at once could fill the disk.
 
   // Only ever returns scans of the person who asks. Someone else's scan looks like one that does not exist.
   const ownScan = (req) => {
@@ -42,9 +43,12 @@ export function scanRoutes({ config, db, queue }) {
   // What every new check needs, however the app is handed in.
   function checkStart(req, { mayTest, previousId }) {
     if (mayTest !== true) throw new HttpError(400, 'Please confirm that this app is yours or that you have permission to check it.');
-    if (queue.openFor(req.user.id) >= MOST_OPEN) throw new HttpError(429, `You already have ${MOST_OPEN} checks waiting or running. Wait until one is finished.`);
+    if (queue.openFor(req.user.id) + arriving.filter((id) => id === req.user.id).length >= MOST_OPEN) throw new HttpError(429, `You already have ${MOST_OPEN} checks waiting or running. Wait until one is finished.`);
     if (perHour.isOver(req.user.id)) throw new HttpError(429, 'You started a lot of checks in the last hour. Take a short break and try again.');
     if (previousId && db.scan(String(previousId), req.user.id)?.status !== 'done') throw new HttpError(400, 'The earlier report to compare with does not exist.');
+    if (db.countScans(req.user.id) >= config.maxReports) throw new HttpError(409, `You have ${config.maxReports} reports, and an account cannot keep more on this server. Delete some that you no longer need.`);
+    if (queue.waiting() + arriving.length >= config.maxWaiting) throw new HttpError(503, 'A lot of people are checking apps at the moment. Try again in a few minutes.');
+    if (db.room() < config.minRoom) throw new HttpError(507, 'This server is full, so it cannot make new reports at the moment. Please try again later.');
   }
 
   function start(req, scan, job) {
@@ -80,12 +84,15 @@ export function scanRoutes({ config, db, queue }) {
     checkStart(req, { mayTest: mayTest === '1', previousId });
     const id = newId();
     const zip = path.join(queue.uploads, `${id}.zip`);
+    arriving.push(req.user.id);
     try {
       await receive(req, zip, config.maxUpload);
     } catch (err) {
       await rm(zip, { force: true });
       res.set('Connection', 'close');
       throw err;
+    } finally {
+      arriving.splice(arriving.indexOf(req.user.id), 1);
     }
     const name = String(given).replace(/\.zip$/i, '').replace(/[^\p{L}\p{N} ._()-]+/gu, ' ').trim().slice(0, 80) || 'Your app';
     try {

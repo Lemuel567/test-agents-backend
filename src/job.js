@@ -8,7 +8,8 @@ import { projectFromFolder, projectFromGithub, projectFromZip, UserError } from 
 
 // job: { zip | folder | github, site, name, previous }
 // lessons: what SENTINEL learned from people's answers, and uses
-export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false, skip, lessons } = {}) {
+// maxZip: how large the code from GitHub may be, in bytes
+export async function runJob(job, { onProgress = async () => {}, signal, online = true, allowLocal = false, skip, lessons, maxZip } = {}) {
   const startedAt = new Date().toISOString();
   let project = null;
   let site = null;
@@ -21,7 +22,7 @@ export async function runJob(job, { onProgress = async () => {}, signal, online 
       project = await projectFromFolder(job.folder, { name: job.name });
     } else if (job.github) {
       await onProgress(1, 'Getting the code from GitHub');
-      project = await projectFromGithub(job.github, { signal });
+      project = await projectFromGithub(job.github, { signal, maxZip });
     }
     if (job.site) {
       await onProgress(project ? 4 : 1, 'Opening the site');

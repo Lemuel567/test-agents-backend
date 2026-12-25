@@ -22,6 +22,8 @@ function start() {
     console.log(`SENTINEL is running at ${config.publicUrl?.origin ?? `http://${isLoopback(config.host) ? 'localhost' : config.host}:${port}`}`);
     if (!config.frontendDir) console.log('The frontend has not been built yet, so only the API answers. See the README.');
     if (config.ownerEmail && !db.userByEmail(config.ownerEmail)) console.warn('Warning: OWNER_EMAIL is set, but nobody has an account with this address yet. Make it now, before someone else does.');
+    if (config.losesData) console.warn('Warning: no volume is attached to this service, so all accounts and reports are gone after the next update. Attach one with the mount path /data.');
+    if (!config.isPrivate) console.log(`Checks: ${config.maxRunning} at a time, with ${config.checkMemory} MB of memory each. Uploads: up to ${config.maxUpload / 1024 / 1024} MB.`);
     if (config.allowLocalSites) console.log('Sites on this computer and in the local network can be checked.');
     if (!isLoopback(config.host) && config.publicUrl?.protocol !== 'https:') console.warn('Warning: people reach this server without HTTPS, so passwords travel unprotected. Put it behind a proxy with HTTPS and set PUBLIC_URL.');
   });

@@ -1,16 +1,22 @@
 // Runs the checks one after another, a few at a time, each in its own process.
 import { fork } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync, writeFile } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { lessonsInUse, study } from './engine/learn.js';
 import { judge } from './engine/report.js';
 
 // The worker reads code from strangers, so it gets none of the server's other settings.
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+// SENTINEL's own program, without the settings and the data that may lie next to it.
+const PROGRAM = [path.join(ROOT, 'src', '*'), path.join(ROOT, 'node_modules', '*'), path.join(ROOT, 'package.json')];
+// Newer versions of Node close the network too, unless they are told otherwise.
+const ALLOW_NET = process.allowedNodeEnvironmentFlags.has('--allow-net') ? ['--allow-net'] : [];
 const PASS_ON = /^(PATH|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|TMPDIR|SYSTEMROOT|PROGRAMFILES(\(X86\))?|LANG|SENTINEL_\w+|PLAYWRIGHT_BROWSERS_PATH|(HTTPS?|NO|ALL)_PROXY|NODE_USE_ENV_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR))$/i;
 
 export function createQueue({ db, config, workerFile = new URL('./worker.js', import.meta.url) }) {
-  const uploads = path.join(config.dataDir, 'uploads');
+  const uploads = config.uploadDir;
   mkdirSync(uploads, { recursive: true, mode: 0o700 });
   // Left over from an earlier run.
   for (const name of readdirSync(uploads)) rmSync(path.join(uploads, name), { force: true });
@@ -70,6 +76,11 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
         write();
       } catch (err) {
         console.error('A result could not be saved:', err);
+        try {
+          db.fail(entry.id, 'The report could not be saved on this server. Please try again later.');
+        } catch {
+          // The next start of the server closes this check.
+        }
       }
       letGo(run.child);
       running.delete(entry.id);
@@ -93,10 +104,15 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
       silence = setTimeout(() => goOnWithout('It took too long on this app and was stopped, so what it looks for was not checked.'), config.maxSilence * 1000).unref();
     };
     function launch() {
+      const flags = [`--max-old-space-size=${config.checkMemory}`, '--disable-warning=ExperimentalWarning'];
+      // Locked in, a check can read the program and this upload. It cannot read the accounts, write files or start other programs.
+      if (config.lockChecks) flags.push('--permission', ...ALLOW_NET, ...[...PROGRAM, fileURLToPath(workerFile), entry.job.zip].filter(Boolean).map((file) => `--allow-fs-read=${file}`));
       const child = fork(workerFile, [], {
-        stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'advanced', execArgv: ['--max-old-space-size=2048', '--disable-warning=ExperimentalWarning'],
+        stdio: ['ignore', 'inherit', 'inherit', 'ipc'], serialization: 'advanced', execArgv: flags,
         env: Object.fromEntries(Object.entries(process.env).filter(([name]) => PASS_ON.test(name))),
       });
+      // When the memory runs out, Linux should end this check and not the server.
+      if (process.platform === 'linux' && child.pid) writeFile(`/proc/${child.pid}/oom_score_adj`, '1000', () => {});
       Object.assign(run, { child, check: null });
       const isOver = () => run.isDone || run.child !== child;
       listen();
@@ -112,11 +128,12 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
         console.error('A check could not be started:', err);
         finish(() => db.fail(entry.id, 'The check could not be started. Please try again.'));
       });
-      child.on('exit', () => {
-        if (isOver() || goOnWithout('It crashed on this app, so what it looks for was not checked.')) return;
+      child.on('exit', (code, signal) => {
+        const isOutOfMemory = code === 134 || signal === 'SIGABRT' || signal === 'SIGKILL';
+        if (isOver() || goOnWithout(`${isOutOfMemory ? 'It needed more memory for this app than this server gives a check' : 'It crashed on this app'}, so what it looks for was not checked.`)) return;
         finish(() => db.fail(entry.id, 'The check stopped because the app is too large for this server. Try sending a smaller part of it.'));
       });
-      child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites, skip, lessons } }, (err) => err && child.emit('error', err));
+      child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites, skip, lessons, maxZip: config.maxUpload } }, (err) => err && child.emit('error', err));
     }
     launch();
   }
@@ -128,6 +145,7 @@ export function createQueue({ db, config, workerFile = new URL('./worker.js', im
       waiting.push(entry);
       next();
     },
+    waiting: () => waiting.length,
     openFor: (userId) => waiting.filter((e) => e.userId === userId).length + [...running.values()].filter((r) => r.entry.userId === userId).length,
     progressOf(id) {
       const run = running.get(id);

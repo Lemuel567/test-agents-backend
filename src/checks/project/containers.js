@@ -8,6 +8,9 @@ export const isCompose = (f) => /(^|\/)(docker-)?compose[\w.-]*\.ya?ml$/i.test(f
 const PRACTICE = /^(postgres|mysql|mongo|root|admin|rootpassword|password\w*|example|changeme|dev\w*|test\w*)$/i;
 export const isWorkflow = (f) => /(^|\/)\.github\/(workflows|actions)\/.*\.ya?ml$/i.test(f.path);
 
+// Many start scripts begin as root, to prepare a disk, and then go on as an ordinary user.
+const LEAVES_ROOT = /^[ \t]*exec[ \t]+(?:gosu|su-exec|setpriv|runuser|chpst|s6-setuidgid)[ \t]+(?!(?:root|0)\b)/m;
+
 export default {
   id: 'containers',
   surface: 'Docker and automation files',
@@ -18,10 +21,11 @@ export default {
   async run({ project, report }) {
     // Kubernetes and Docker Compose can choose the user as well.
     const setsUser = project.files.some((f) => f.lang === 'yaml' && !f.isTest && (/^[ \t-]*(?:runAsNonRoot:[ \t]*true|runAsUser:[ \t]*[1-9])/m.test(f.text) || (isCompose(f) && /^[ \t]+user:[ \t]*["']?(?!root\b|0\b)[\w$]/m.test(f.text))));
+    const starters = project.files.filter((f) => /(?:\.sh|entrypoint[\w-]*)$/i.test(f.path) && LEAVES_ROOT.test(f.text)).map((f) => f.name);
     for (const file of project.files) {
       if (file.isTest) continue;
       const hit = (rule, line, certainty, note, secrets) => report({ rule, file: file.path, line, certainty, note, secrets });
-      if (file.lang === 'docker') readDockerfile(file, hit, setsUser);
+      if (file.lang === 'docker') readDockerfile(file, hit, setsUser, starters);
       else if (isCompose(file)) readCompose(file, hit);
       else if (isWorkflow(file)) {
         readWorkflow(file, hit);
@@ -72,7 +76,7 @@ export function imagesIn(file, list = instructions(file), settings = new Map()) 
   return out;
 }
 
-function readDockerfile(file, hit, setsUser) {
+function readDockerfile(file, hit, setsUser, starters) {
   const list = instructions(file);
   const images = new Map(imagesIn(file, list).map((x) => [x.line, x]));
   let from = null;
@@ -99,6 +103,7 @@ function readDockerfile(file, hit, setsUser) {
   while (!set.user && set.base) set = set.base;
   const last = set.user ?? '';
   if ((last && !/^(root|0)$/.test(last)) || /nonroot|unprivileged|rootless/i.test(set.image)) return;
+  if (starters.some((name) => file.text.includes(name)) || list.some((x) => /^(ENTRYPOINT|CMD)$/.test(x.word) && LEAVES_ROOT.test(`exec ${x.rest.replace(/^exec\s+|[[\]",]/g, '')}`))) return;
   if (setsUser) hit('docker-root', from.line, 'potential', 'Another file of the app chooses the user for its containers. Check that it does so for this one too');
   else hit('docker-root', from.line, last ? 'confirmed' : 'likely', last ? undefined : 'No USER line was found');
 }

@@ -98,6 +98,12 @@ test('Dockerfiles', async () => {
   assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24\n', 'k8s/app.yaml': 'kind: Deployment\nspec:\n  securityContext:\n    runAsNonRoot: true\n' }), ['docker-root Dockerfile:1 potential']);
   assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24\n', 'compose.yml': 'services:\n  app:\n    build: .\n    user: "1000:1000"\n' }), ['docker-root Dockerfile:1 potential']);
   assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24\n', 'compose.yml': 'services:\n  app:\n    build: .\n    user: root\n' }), ['docker-root Dockerfile:1 likely']);
+  // A start script that goes on as an ordinary user.
+  const start = (line) => ({ Dockerfile: 'FROM node:24\nCOPY docker/start.sh /start.sh\nENTRYPOINT ["/start.sh"]\n', 'docker/start.sh': `#!/bin/sh\nchown -R app /data\n${line}\n` });
+  for (const line of ['exec gosu app "$@"', 'exec su-exec app:app "$@"', 'exec setpriv --reuid=app --regid=app --init-groups "$@"']) assert.deepEqual(await list(containers, start(line)), [], line);
+  for (const line of ['exec "$@"', 'exec gosu root "$@"', '# exec gosu app "$@"']) assert.deepEqual(await list(containers, start(line)), ['docker-root Dockerfile:1 likely'], line);
+  assert.deepEqual(await list(containers, { ...start('exec gosu app "$@"'), Dockerfile: 'FROM node:24\nCMD ["node", "a.js"]\n' }), ['docker-root Dockerfile:1 likely']);
+  assert.deepEqual(await list(containers, { Dockerfile: 'FROM node:24\nCMD ["gosu", "app", "node", "a.js"]\n' }), []);
 });
 
 test('Compose files', async () => {

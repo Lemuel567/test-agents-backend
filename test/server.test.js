@@ -1,83 +1,22 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { pathToFileURL } from 'node:url';
 import { strToU8, zipSync } from 'fflate';
-import { createApp } from '../src/app.js';
 import { readConfig } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
 import { kindOf } from '../src/engine/learn.js';
 import { createQueue } from '../src/queue.js';
+import { APP, dir, PASSWORD, startServer, tidyUp, wait, worker } from './own-server.js';
 
-const PASSWORD = 'seven blue kettles';
-let dir;
 let main;
-
-// Starts a server of its own, with the real worker unless another one is given.
-async function startServer({ env = {}, workerFile, ...more } = {}) {
-  const dataDir = await mkdtemp(path.join(dir, 'data-'));
-  const config = { ...readConfig({ DATA_DIR: dataDir, FRONTEND_DIR: path.join(dir, 'none'), ...env }, []), ...more };
-  const db = openDatabase(dataDir);
-  const queue = createQueue({ db, config, ...(workerFile && { workerFile }) });
-  const server = await new Promise((resolve) => {
-    const s = createApp({ config, db, queue }).listen(0, '127.0.0.1', () => resolve(s));
-  });
-  const base = `http://127.0.0.1:${server.address().port}`;
-  return {
-    base, db, queue, config,
-    person: () => person(base),
-    async stop() {
-      queue.close();
-      server.closeAllConnections();
-      await new Promise((r) => server.close(r));
-      db.close();
-    },
-  };
-}
-
-// A browser of one person: keeps the cookie and sends the usual headers.
-function person(base) {
-  let cookie = '';
-  const ask = async (method, address, body, headers = {}) => {
-    const isJson = body !== undefined && !(body instanceof Uint8Array);
-    const response = await fetch(`${base}/api${address}`, { method, body: isJson ? JSON.stringify(body) : body, headers: { origin: base, ...(cookie && { cookie }), ...(isJson && { 'content-type': 'application/json' }), ...headers } });
-    const set = response.headers.get('set-cookie');
-    if (set) cookie = set.split(';')[0];
-    const text = await response.text();
-    return { status: response.status, headers: response.headers, set, body: /json/.test(response.headers.get('content-type') ?? '') ? JSON.parse(text) : text };
-  };
-  return {
-    ask, get: (a) => ask('GET', a), post: (a, b) => ask('POST', a, b ?? {}), upload: (files, query = 'name=Shop.zip&mayTest=1') => ask('POST', `/scans/upload?${query}`, zipSync(files), { 'content-type': 'application/zip' }),
-    async signUp(email = `p${Math.random().toString(36).slice(2)}@example.com`) {
-      const answer = await ask('POST', '/auth/register', { email, password: PASSWORD });
-      assert.equal(answer.status, 201, JSON.stringify(answer.body));
-      return { email, answer };
-    },
-    async finished(id) {
-      for (let i = 0; i < 300; i++) {
-        const { scan } = (await ask('GET', `/scans/${id}`)).body;
-        if (/done|failed/.test(scan.status)) return scan;
-        await new Promise((r) => setTimeout(r, 50));
-      }
-      throw new Error('The check did not finish');
-    },
-  };
-}
-
-const APP = { 'shop/package.json': strToU8('{"name":"shop","dependencies":{}}'), 'shop/server.js': strToU8("const { exec } = require('child_process');\nconst app = require('express')();\napp.get('/ping', (req, res) => { exec('ping -c 1 ' + req.query.host, () => res.end()); });\napp.listen(3000);\n") };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-
 before(async () => {
-  dir = await mkdtemp(path.join(os.tmpdir(), 'sentinel-test-'));
-  process.env.SENTINEL_NPM_URL = 'http://127.0.0.1:1'; // No test needs the internet.
   main = await startServer({ signUpsPerHour: 1000 });
 });
 after(async () => {
   await main.stop();
-  await rm(dir, { recursive: true, force: true });
+  await tidyUp();
 });
 
 test('sign up, sign out and sign in again', async () => {
@@ -299,9 +238,11 @@ test('other websites cannot send anything', async () => {
   assert.equal((await from({ origin: 'null' })).status, 403);
   assert.equal((await from({ origin: '', 'sec-fetch-site': 'cross-site' })).status, 403);
   assert.equal((await from({})).status, 200);
-  const ask = (host) => new Promise((resolve) => http.get({ port: new URL(main.base).port, host: '127.0.0.1', path: '/api/health', headers: { host } }, (res) => resolve(res.resume().statusCode)));
-  assert.equal(await ask('rebound.evil.example'), 421);
-  assert.equal(await ask('localhost:4000'), 200);
+  const ask = (host, address) => new Promise((resolve) => http.get({ port: new URL(main.base).port, host: '127.0.0.1', path: address, headers: { host } }, (res) => resolve(res.resume().statusCode)));
+  assert.equal(await ask('rebound.evil.example', '/api/fields'), 421);
+  assert.equal(await ask('localhost:4000', '/api/fields'), 200);
+  // The hosting company asks for this one under a name of its own.
+  assert.equal(await ask('health.host.example', '/api/health'), 200);
 });
 
 test('answers carry the safety headers and tell nothing about the inside', async () => {
@@ -328,12 +269,6 @@ test('deleting an account deletes everything in it', { timeout: 60_000 }, async 
   assert.equal((await p.get('/scans')).status, 401);
 });
 
-async function worker(name, code) {
-  const file = path.join(dir, `${name}.mjs`);
-  await writeFile(file, code);
-  return pathToFileURL(file);
-}
-
 test('a check that hangs or crashes is ended with a clear message', { timeout: 30_000 }, async () => {
   const hangs = await startServer({ workerFile: await worker('hangs', "process.on('message', () => { for (;;); });"), maxMinutes: 0.01 });
   const crashes = await startServer({ workerFile: await worker('crashes', "process.on('message', () => process.exit(9));") });
@@ -357,9 +292,10 @@ test('a check that gets stuck or crashes is left out, and the rest of the report
       process.send({ type: 'done', report: await runJob(job, { ...options, online: false }) }, () => process.exit(0));
     });`;
   const stuck = await startServer({ workerFile: await worker('one-stuck', code('for (;;);')), maxSilence: 1 });
-  const crash = await startServer({ workerFile: await worker('one-crashes', code('process.abort();')) });
+  const crash = await startServer({ workerFile: await worker('one-crashes', code('process.exit(3);')) });
+  const full = await startServer({ workerFile: await worker('one-too-large', code('process.abort();')) });
   try {
-    for (const [server, why] of [[stuck, /took too long on this app/], [crash, /crashed on this app/]]) {
+    for (const [server, why] of [[stuck, /took too long on this app/], [crash, /crashed on this app/], [full, /needed more memory/]]) {
       const p = server.person();
       await p.signUp();
       const { id } = (await p.upload(APP)).body.scan;
@@ -376,6 +312,7 @@ test('a check that gets stuck or crashes is left out, and the rest of the report
   } finally {
     await stuck.stop();
     await crash.stop();
+    await full.stop();
   }
 });
 
