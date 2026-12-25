@@ -126,7 +126,7 @@ An app made with another framework still gets all the other checks, and the repo
 - **What changed** since the last check of the same app
 - **What was checked and what was not,** and why
 
-It can be printed, saved as a PDF or downloaded as text.
+It can be printed, saved as a PDF or downloaded as text. The page `/example` shows a whole report without an account.
 
 ## Teach it
 
@@ -222,7 +222,7 @@ The `Dockerfile` puts the engine and the web pages in one container. It runs at 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Lemuel567/test-agents-backend)
 
 1. Click this button and sign in with your GitHub account. Render reads the file `render.yaml` and only asks for a name, which can be anything. Then click **Deploy Blueprint**. After some minutes SENTINEL is online, at an address that ends in `.onrender.com`.
-2. Open this address and make your own account before you tell others. Then open the service `sentinel` at Render, go to **Environment** and add `OWNER_EMAIL` with the email address of this account. This account decides which lessons are used, and reads the notes about missed flaws.
+2. Open this address and make your own account before you tell others. Then open the service `sentinel` at Render, go to **Environment** and add `OWNER_EMAIL` with the email address of this account. This account decides which lessons are used, and reads the notes about missed flaws. Its page "Account" then says that you are the owner.
 
 Render gives each account only one free database. If you already use yours for something else, this needs another account.
 
@@ -257,7 +257,7 @@ At another hosting company, attach a disk at `/data` or set `DATABASE_URL`. Othe
 - **It fits itself to the server.** With less than 1.5 GB of memory it runs one check at a time and takes uploads of up to 25 MB, otherwise two and 100 MB. Very large apps may need more memory than there is. Then some checks are left out as well.
 - **There are limits for each person:** 3 open checks, 60 checks an hour and 100 reports. A single check stops after 6 minutes, and on Render after 14.
 - **Live sites are visited without a browser.** What only a browser can see, such as pages that do not fit on a phone, is listed as not checked.
-- **A lost password cannot be replaced yet,** because SENTINEL sends no emails.
+- **A lost password cannot be replaced yet,** because SENTINEL sends no emails. Someone who still knows it can change it on the page "Account".
 - **Everybody can make an account.** Set `CLOSE_SIGN_UP=1` when it is not meant for everybody.
 - **Each check is locked in.** It can only read the app and SENTINEL's own program. It cannot read the accounts, write files or start other programs.
 

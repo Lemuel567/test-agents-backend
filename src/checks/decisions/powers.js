@@ -3,6 +3,7 @@ import { FREE_AMOUNT } from '../names.js';
 import { spacedPath } from '../project/logins.js';
 import { brief } from '../text/reading.js';
 import { comparisons } from './codes.js';
+import { functionsIn } from './functions.js';
 import { isSearch, sentIn, settingsIn } from './sent.js';
 import { asksAdmin, isLoggedIn } from './words.js';
 
@@ -98,11 +99,23 @@ const OTHER_WAY = /forg[eo]t|reset|recover|invit|activat|first|initial|sign_?up|
 // AddPasswordAsync only works for people who have no password yet.
 const KNOWS_OLD = /\bsudo|require_sudo|re_?auth|confirm_?password|password[._]confirm|recent_?login|RequirePassword|AddPasswordAsync|compare\w*\(|check_?password|password_verify|verify_?password|Hash::check|\.matches\(|CheckPassword|CompareHashAndPassword|ChangePasswordAsync|authenticate\w*\(|(?:current|old|existing|previous|present)_?-?(?:password|pass\b|pwd|passwd)|(?:password|pass|pwd)_?(?:old|current)|isMatch|is_?valid_?password|valid_?password|VerifyHashedPassword|verify\(|PasswordChangeForm|update_with_password|updatePassword\(|reauth|validPassword|checkpw/i;
 
-export function checkPasswordChange(fn, { report }) {
+// Somewhere else, only a comparison of passwords counts. A function that checks a login token does not ask for the old password.
+const COMPARES = /\bcompare(?:Sync)?\s*\(|argon2\w*\.verify\(|\b(?:verify|authenticate)\w*\([^()]*passw|(?:compare|verify|check|match)_?(?:the_?|old_?|current_?)?passw|password_verify|Hash::check|CompareHashAndPassword|VerifyHashedPassword|checkpw|\bis_?(?:right|correct|same|current|matching|old)_?passw|\bre_?auth|recent_?login|fresh_?login|fresh\s*=\s*True|\bsudo|password[._]confirm|RequirePassword/i;
+
+// Whether the old password is asked for around the function itself.
+function asksElsewhere(fn, project) {
+  // The steps in front of it: router.put('/password', requireLogin, checkOldPassword, change)
+  const steps = fn.routes.map((r) => `${r.guards.join(' ')} ${project.byPath.get(r.file)?.lines.slice(r.line - 1, r.line + 5).join('\n').split(/=>|\bfunction\b|;|\)\s*\{/)[0] ?? ''}`).join('\n');
+  // The functions of the app that it uses: const user = await askAgain(req)
+  const names = new Set([...Array.from(fn.text.matchAll(/\b(\w{3,60})\s*\(/g), (m) => m[1]), ...(steps.match(/\b\w{3,60}\b/g) ?? [])]);
+  return COMPARES.test(`${steps}\n${fn.text}`) || functionsIn(project).some((f) => f !== fn && names.has(f.name) && COMPARES.test(f.text));
+}
+
+export function checkPasswordChange(fn, { project, report }) {
   if (!fn.isGuarded || fn.forAdmins || !fn.routes.some((r) => /^(?:POST|PUT|PATCH|ALL)$/.test(r.method))) return;
   const says = `${fn.name} ${fn.routes.map((r) => spacedPath(r.path)).join(' ')}`.replace(/-/g, '_').replace(/([a-z\d])([A-Z])/g, '$1_$2');
   if (!CHANGES.test(says) || OTHER_WAY.test(says) || KNOWS_OLD.test(fn.text) || asksAdmin(fn.text)) return;
   const at = settingsIn(fn, NEW_PASSWORD)[0]?.index ?? fn.text.search(/set_?password\s*\(|setPassword\s*\(|update\s*\(|save\s*\(/i);
-  if (at < 0) return;
+  if (at < 0 || asksElsewhere(fn, project)) return;
   report({ rule: 'password-change-no-check', file: fn.file.path, line: fn.lineAt(at), certainty: 'likely', note: fn.routes[0].isPage ? null : `${fn.routes[0].method} ${fn.routes[0].path}` });
 }

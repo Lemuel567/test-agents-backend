@@ -1,7 +1,7 @@
 // Tells real-looking secrets apart from labels, placeholders and sample values.
 export const SECRET_FIELD = /(^|[_.-]|[a-z])(password|passwd|pwd|secret|secret_?key|api_?key|apikey|access_?key|auth_?token|access_?token|private_?key|client_?secret|jwt_?secret|encryption_?key|signing_?key|db_?pass|smtp_?pass)$|^(pass|token|secret|bearer|passphrase)$/i;
 
-const PLACEHOLDER = /^(your|my|the|some|enter|insert|replace|change|add|put|paste|example|sample|dummy|fake|test(ing)?|todo|tbd|none|null|undefined|true|false|xxx|abc|foo|bar|n\/a|secret|password|token|string|key|value|default|placeholder|redacted|hidden)([\W_].*|here|key|secret|token|password|\d*)?$|x{4,}|\*{3,}|\.{3}|…|<[^<>]*>|\$\{|\{\{|%\(|^\$|change[_-]?(me|this)|your[_-]|_here$|-here$|goes[_-]?here|example\.|placeholder/i;
+const PLACEHOLDER = /^(your|my|the|some|enter|insert|replace|change|add|put|paste|example|sample|dummy|fake|test(ing)?|todo|tbd|none|null|undefined|true|false|xxx|abc|foo|bar|n\/a|secret|password|token|string|key|value|default|placeholder|redacted|hidden)([\W_].*|here|key|secret|token|password|\d*)?$|x{4,}|\*{3,}|\.{3}|…|<[^<>]*>|\$\{|\{\{|%\(|^\$|change[_-]?(me|this)|made[_-]up|your[_-]|_here$|-here$|goes[_-]?here|example\.|placeholder/i;
 
 // Whether a setting holds something secret, so that a built-in value for it is a flaw: JWT_SECRET yes, JWT_EXPIRES and SESSION_COOKIE no.
 const HOLDS_SECRET = /SECRET|PASSW|(?:PRIVATE|API|APP|JWT|TOKEN|SESSION|COOKIE|CRYPT\w*?|SIGN(?:ING)?|AUTH|HMAC|ACCESS|MASTER)[_.:-]?KEY|(?:^|[_.:-])(?:JWT|TOKEN|SESSION|PWD|PASS)$/i;

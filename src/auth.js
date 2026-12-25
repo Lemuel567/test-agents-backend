@@ -57,6 +57,10 @@ export function readEmail(value) {
   return email.length <= 200 && /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>".]{2,}$/.test(email) ? email : null;
 }
 
+// The owner decides what SENTINEL learns from. On someone's own computer everybody who can open it may decide.
+// On a public server, strangers could teach it wrong things, so only the person with this email address may.
+export const isOwner = ({ ownerEmail, isPrivate }, { email }) => (ownerEmail ? email.toLowerCase() === ownerEmail : isPrivate);
+
 export function createSessions(db, { isSecure }) {
   const options = { httpOnly: true, sameSite: 'strict', secure: isSecure, path: '/' };
   const tokenOf = (req) => {

@@ -1,4 +1,5 @@
 // The web server: safety headers, the API and the built frontend.
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import compression from 'compression';
 import express from 'express';
@@ -10,7 +11,7 @@ import { learningRoutes } from './routes/learning.js';
 import { scanRoutes } from './routes/scans.js';
 import { addressKind } from './engine/net.js';
 
-const PAGES = /^\/(sign-in|sign-up|account|about|privacy|learning|reports\/[\w-]+)?\/?$/;
+const PAGES = /^\/(sign-in|sign-up|account|about|example|privacy|learning|reports\/[\w-]+)?\/?$/;
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 export function createApp({ config, db, queue }) {
@@ -51,7 +52,7 @@ export function createApp({ config, db, queue }) {
   api.use((req, res, next) => next(new HttpError(404, 'There is nothing at this address.')));
   app.use('/api', api);
 
-  if (config.frontendDir) serveFrontend(app, config.frontendDir);
+  if (config.frontendDir) serveFrontend(app, config);
   else app.get('/', (req, res) => res.type('text').send('The SENTINEL server is running. To see the app, build the frontend (npm run build in test-agent-frontend) and start this server again.'));
 
   app.use((err, req, res, next) => {
@@ -85,12 +86,15 @@ function ownPagesOnly({ publicUrl }) {
   };
 }
 
-function serveFrontend(app, dir) {
+function serveFrontend(app, { frontendDir: dir, publicUrl }) {
   app.use(express.static(dir, {
     index: false,
     setHeaders: (res, file) => res.set('Cache-Control', path.relative(dir, file).startsWith('assets') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600'),
   }));
-  app.get('/{*path}', (req, res) => {
-    res.set('Cache-Control', 'no-cache').status(PAGES.test(req.path) ? 200 : 404).sendFile('index.html', { root: dir });
+  app.get('/{*path}', async (req, res) => {
+    const page = await readFile(path.join(dir, 'index.html'), 'utf8');
+    // When someone shares a link, WhatsApp and others show a picture with it. They need its whole address for that.
+    const shared = publicUrl ? page.replaceAll('content="/preview.png"', `content="${publicUrl.origin}/preview.png"`) : page;
+    res.set('Cache-Control', 'no-cache').status(PAGES.test(req.path) ? 200 : 404).type('html').send(shared);
   });
 }

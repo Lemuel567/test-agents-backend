@@ -53,7 +53,7 @@ export const CORE = {
   'jsx-a11y/anchor-has-content': ['control-no-name', [], 'likely'],
   'jsx-a11y/heading-has-content': ['control-no-name', [], 'likely'],
   'jsx-a11y/click-events-have-key-events': ['click-no-keyboard'],
-  'jsx-a11y/no-static-element-interactions': ['click-no-keyboard', [{ handlers: ['onClick', 'onMouseDown', 'onMouseUp', 'onKeyDown'] }]],
+  'jsx-a11y/no-static-element-interactions': ['click-no-keyboard', [{ handlers: ['onClick', 'onMouseDown', 'onMouseUp'] }]],
   'jsx-a11y/no-noninteractive-element-interactions': ['click-no-keyboard', [{ handlers: ['onClick'] }]],
   'jsx-a11y/tabindex-no-positive': ['tab-order'],
   'jsx-a11y/html-has-lang': ['no-page-language'],

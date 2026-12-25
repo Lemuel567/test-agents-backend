@@ -60,9 +60,11 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
 
   const isStorage = (node) => /^(localStorage|sessionStorage|AsyncStorage)$/.test(pathOf(node)?.at(-1) ?? '');
 
+  // Asks the words of the program itself. An example of a page that only stands in quotes says nothing about this file.
+  const isPage = () => side === 'browser' || src.ast.tokens.some(({ value }, i, all) => /^['"]react-dom\/client['"]$/.test(value) || (/^(?:useState|useEffect|createRoot)$/.test(value) && /^[(<]$/.test(all[i + 1]?.value)));
+
   function checkImport(module, node) {
-    const inPage = side === 'browser' || /\buse(State|Effect)\(|createRoot\(|['"]react-dom\/client['"]/.test(text);
-    if (inPage && DATABASE.test(module)) hit('database-in-browser-code', node, 'likely', `Uses ${module}`);
+    if (DATABASE.test(module) && isPage()) hit('database-in-browser-code', node, 'likely', `Uses ${module}`);
     if (module === 'moment') hit('whole-library', node, 'likely', 'moment is large and no longer developed. Day.js and date-fns are smaller');
   }
 

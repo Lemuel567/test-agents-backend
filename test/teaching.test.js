@@ -150,6 +150,9 @@ test('on a server that others can reach, only the owner decides', async (t) => {
   const [boss, stranger] = [await person('boss@example.com'), await person('stranger@example.com')];
   for (const name of ['one', 'two', 'three', 'four']) await stranger.say(await stranger.app(name), 'wrong');
   assert.deepEqual([(await stranger.learning()).mayDecide, (await stranger.learning()).lessons], [false, []]);
+  // Everybody is told what they are, right after signing in and later.
+  const isOwner = async (who) => (await who.ask('GET', '/auth/me')).body.user.isOwner;
+  assert.deepEqual([await isOwner(boss), await isOwner(stranger), await isOwner(guest)], [true, false, false]);
   const { mayDecide, lessons: [lesson] } = await boss.learning();
   assert.deepEqual([mayDecide, lesson.people], [true, 1]);
   assert.equal((await stranger.ask('PUT', '/learning/lessons', { ids: [lesson.id], isUsed: true })).status, 403);

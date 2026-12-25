@@ -82,6 +82,8 @@ export async function openDatabase({ dataDir, databaseUrl, databaseMb, databaseP
     addUser: async (u) => (await run('INSERT INTO users (id, email, password, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', u.id, u.email, u.password, Date.now())) === 1,
     userByEmail: (email) => row('SELECT id, email, password FROM users WHERE lower(email) = lower(?)', email),
     userById: (id) => row('SELECT id, email, password FROM users WHERE id = ?', id),
+    // Whoever is signed in with the old password has to sign in again.
+    setPassword: (id, password) => together([['UPDATE users SET password = ? WHERE id = ?', password, id], ['DELETE FROM sessions WHERE user_id = ?', id]]),
     removeUser: (id) => run('DELETE FROM users WHERE id = ?', id),
     async addSession(hash, userId, expiresAt) {
       await run('DELETE FROM sessions WHERE expires_at <= ?', Date.now());

@@ -158,13 +158,22 @@ function usesUnknownScripts(project) {
     && [...f.text.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].some(([, src]) => /^(https?:)?\/\//.test(src) || !known.has(src.split(/[?#]/)[0].split('/').at(-1))));
 }
 
+// The part of the code that a message is about.
+function textOf({ line, column, endLine = line, endColumn = Infinity }, lines) {
+  const part = lines.slice(line - 1, endLine);
+  const after = part.at(-1).length - (endColumn - 1);
+  return part.join('\n').slice(column - 1, after > 0 ? -after : undefined);
+}
+
 // (list || [])?.map(…) always has something before ?. and so has data?.items after if (!data?.items) return
 function isNeverMissing(m, lines) {
-  const text = lines.slice(m.line - 1, m.endLine).join('\n').slice(m.column - 1, m.line === m.endLine ? m.endColumn - 1 : undefined);
+  const text = textOf(m, lines);
   if (/^\([^()]{1,200}(?:\|\||\?\?)\s*(?:\[[^[\]]{0,80}\]|\{[^{}]{0,80}\}|["'`][^"'`]{0,80}["'`]|\d+)\s*\)\?\.[^?]*$/.test(text)) return true;
   const asked = /^[\w$]+(?:(?:\?\.|\.)[\w$]+)+$/.test(text) ? text : null;
   return Boolean(asked) && lines.slice(Math.max(0, m.line - 13), m.line).some((l) => /\b(?:return|throw|continue)\b/.test(l) && l.includes(`!${asked}`) && !/[\w$.?[(]/.test(l.split(`!${asked}`)[1][0] ?? ''));
 }
+
+const worksWithKeys = (element) => /\btabIndex=/.test(element) && /\bonKey(?:Down|Up|Press)=/.test(element);
 
 // class Keys { useHeld() { const [held] = useState(…) } } is a hook in a class that is no part of a page.
 function isHookOfClass(m, lines) {
@@ -258,6 +267,8 @@ export default {
           if (m.ruleId === 'no-unmodified-loop-condition' && lines.slice(Math.max(0, m.line - 6), m.line + 1).join('\n').split(/\b(?:while|for)\s*\(/).at(-1).includes('&&')) continue; // The other part ends the loop.
           // Several steps on one line, such as: i--, ready && start();
           if (m.ruleId === 'no-unused-expressions' && m.line === m.endLine && /,/.test(lines[m.line - 1]) && /\+\+|--|[^=!<>]=(?![=>])|\w\(/.test(lines[m.line - 1].slice(m.column - 1, m.endColumn))) continue;
+          // <div tabIndex={0} onClick={…} onKeyDown={…}> does work with the keyboard.
+          if (/element-interactions$/.test(m.ruleId) && worksWithKeys(textOf(m, lines))) continue;
           if (/-has-content$/.test(m.ruleId) && lines.slice(m.line - 1, m.line + 25).join('\n').split('>')[0].includes('{...')) continue;
           if (m.ruleId === 'no-unused-vars' && (current.declared.has(`${m.line}:${name}`) || current.declaredRanges.some(([a, b]) => m.line >= a && m.line <= b) || /\.d\.ts$/.test(file.path))) continue;
           const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? (/neither a React function/.test(m.message) ? 'likely' : 'confirmed'), note: noteFor(m.ruleId, m.message) ?? undefined };

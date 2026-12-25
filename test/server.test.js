@@ -40,6 +40,44 @@ test('a session that was ended cannot be used again', async () => {
   assert.equal((await fetch(`${main.base}/api/scans`, { headers: { cookie: old } })).status, 401);
 });
 
+test('someone can change the password, and every other browser is signed out', async () => {
+  const [computer, phone] = [main.person(), main.person()];
+  const { email } = await computer.signUp();
+  assert.equal((await phone.post('/auth/login', { email, password: PASSWORD })).status, 200);
+  const change = (who, password, newPassword) => who.ask('PUT', '/auth/me/password', { password, newPassword });
+  const [next, stored] = ['four green lanterns', (await main.db.userByEmail(email)).password];
+
+  for (const [password, newPassword, status, message] of [
+    ['wrong password', next, 403, /The password is not right/], [undefined, next, 403, /not right/], [{ $ne: 1 }, next, 403, /not right/],
+    [PASSWORD, 'short', 400, /at least 10/], [PASSWORD, undefined, 400, /at least 10/], [PASSWORD, 'password123', 400, /too easy/], [PASSWORD, email, 400, /./],
+    [PASSWORD, PASSWORD, 400, /that you have now/],
+  ]) {
+    const { status: got, body } = await change(computer, password, newPassword);
+    assert.equal(got, status, JSON.stringify([password, newPassword, body]));
+    assert.match(body.error, message);
+  }
+  assert.equal((await main.db.userByEmail(email)).password, stored);
+  assert.equal((await phone.get('/scans')).status, 200, 'nothing has changed so far');
+  assert.equal((await change(main.person(), PASSWORD, next)).status, 401);
+
+  const done = await change(computer, PASSWORD, next);
+  assert.equal(done.status, 204);
+  assert.match(done.set, /^sentinel_session=[\w-]{43}; .*HttpOnly; SameSite=Strict$/);
+  assert.deepEqual([(await computer.get('/scans')).status, (await phone.get('/scans')).status], [200, 401]);
+  assert.equal((await phone.post('/auth/login', { email, password: PASSWORD })).status, 401);
+  assert.equal((await phone.post('/auth/login', { email, password: next })).status, 200);
+});
+
+test('at an open browser, nobody can try out passwords without end', async () => {
+  const p = main.person();
+  await p.signUp();
+  const tries = [];
+  for (let i = 0; i < 10; i++) tries.push((await p.ask(...(i % 2 ? ['PUT', '/auth/me/password', { password: `wrong ${i}`, newPassword: 'four green lanterns' }] : ['DELETE', '/auth/me', { password: `wrong ${i}` }]))).status);
+  assert.deepEqual(tries, [...Array(8).fill(403), 429, 429]);
+  assert.equal((await p.ask('DELETE', '/auth/me', { password: PASSWORD })).status, 429);
+  assert.equal((await p.get('/scans')).status, 200);
+});
+
 test('bad sign-up details get a clear answer', async () => {
   const p = main.person();
   for (const [email, password, message] of [['nobody', PASSWORD, /email address/], ['a@example.com', 'short', /at least 10/], ['a@example.com', 'password123', /too easy/], ['a@example.com', undefined, /at least 10/], [{ $ne: 1 }, PASSWORD, /email address/]]) {

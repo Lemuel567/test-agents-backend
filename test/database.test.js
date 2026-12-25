@@ -31,6 +31,12 @@ async function everythingWorks(db) {
   await db.removeSession('new');
   assert.equal(await db.userBySession('new'), undefined);
 
+  // With a new password, only this one person has to sign in again.
+  for (const [token, id] of [['here', 'u1'], ['there', 'u1'], ['kofi', 'u2']]) await db.addSession(token, id, Date.now() + 60_000);
+  await db.setPassword('u1', 'new hash of u1');
+  assert.deepEqual([(await db.userById('u1')).password, (await db.userById('u2')).password], ['new hash of u1', 'hash of u2']);
+  assert.deepEqual([await db.userBySession('here'), await db.userBySession('there'), (await db.userBySession('kofi')).id], [undefined, undefined, 'u2']);
+
   const before = Date.now();
   await db.addScan({ id: 's1', userId: 'u1', name: 'Shop', kind: 'zip', site: 'https://shop.example' });
   const { createdAt, ...rest } = await db.scan('s1', 'u1');

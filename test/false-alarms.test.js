@@ -1,6 +1,7 @@
 // Mistakes SENTINEL once made on real apps. Each has the harmless code that was reported, and the flaw that must still be found.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import decisions from '../src/checks/decisions/index.js';
 import js from '../src/checks/js/index.js';
 import api from '../src/checks/project/api.js';
 import docs from '../src/checks/project/docs.js';
@@ -196,4 +197,38 @@ test('the version of a drawing is no number of Google Analytics', async () => {
   const visitors = async (line) => (await runCheck(pages, makeProject({ 'index.html': `<!DOCTYPE html>\n<html lang="en"><head><title>Shop</title></head>\n<body><h1>Shop</h1>\n${line}\n</body></html>\n` }, { pkg: null }))).filter((h) => /Google Analytics/.test(h.note ?? '')).length;
   assert.equal(await visitors('<svg><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 20010904//EN" "http://www.w3.org/TR/2001/REC-SVG-20010904/DTD/svg10.dtd"></svg>'), 0);
   assert.equal(await visitors("<script>gtag('config', 'G-ABCD123456');</script>"), 1);
+});
+
+test('a part of a page that listens to keys is not only there for the mouse', async () => {
+  const forMouse = async (element) => rulesOf(await run({ 'src/menu.jsx': `import { useState } from 'react';\nexport function Menu({ close }) {\n  const [isOpen, setOpen] = useState(false);\n  const onKey = (e) => e.key === 'Escape' && close();\n  return ${element};\n}\n` }, { react: '^19.0.0' })).includes('click-no-keyboard');
+  // Keys that are pressed on the buttons inside arrive here as well.
+  assert.equal(await forMouse('<header onKeyDown={onKey}><button type="button" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>Menu</button></header>'), false);
+  assert.equal(await forMouse('<div tabIndex={0} onClick={() => setOpen(!isOpen)} onKeyDown={onKey}>Menu</div>'), false);
+  // Without tabIndex the keyboard never gets there.
+  assert.equal(await forMouse('<div onClick={() => setOpen(!isOpen)} onKeyDown={onKey}>Menu</div>'), true);
+  assert.equal(await forMouse('<div tabIndex={0} onClick={() => setOpen(!isOpen)}>Menu</div>'), true);
+});
+
+test('a server file with an example of a page in quotes is not browser code', async () => {
+  const inBrowser = async (files) => rulesOf(await run(files, { pg: '^8.0.0', react: '^19.0.0' })).includes('database-in-browser-code');
+  const example = "import pg from 'pg';\nconst PAGE = `import { useEffect } from 'react';\nexport function List() { useEffect(() => { document.title = 'List'; }, []); return <p>List</p>; }`;\nawait new pg.Pool().query('SELECT $1::text', [PAGE]);\n";
+  assert.equal(await inBrowser({ 'scripts/warm-up.js': example }), false);
+  assert.equal(await inBrowser({ 'src/list.jsx': "import pg from 'pg';\nimport { useState } from 'react';\nexport function List() {\n  const [rows, setRows] = useState([]);\n  return <button type=\"button\" onClick={() => new pg.Pool().query('SELECT 1').then((r) => setRows(r.rows))}>{rows.length}</button>;\n}\n" }), true);
+});
+
+test('a password change can ask for the old password in a function of its own', async () => {
+  const asks = async (helper, step = '') => {
+    const project = makeProject({ 'routes/account.js': `const bcrypt = require('bcrypt');\nconst jwt = require('jsonwebtoken');\nconst router = require('express').Router();\nconst { requireLogin } = require('../auth');\nconst User = require('../user');\n${helper}\nrouter.post('/account/password', requireLogin, ${step}async (req, res) => {\n  const user = ${step ? 'await User.findById(req.user.id)' : 'await askAgain(req)'};\n  user.password = await bcrypt.hash(req.body.newPassword, 12);\n  await user.save();\n  res.end();\n});\nmodule.exports = router;\n`, 'auth.js': "const jwt = require('jsonwebtoken');\nexports.requireLogin = (req, res, next) => { req.user = jwt.verify(req.headers.authorization, process.env.KEY); next(); };\n", 'server.js': "const express = require('express');\nconst app = express();\napp.use(require('./routes/account'));\napp.listen(process.env.PORT);\n" }, { pkg: { dependencies: { express: '^5.0.0', bcrypt: '^6.0.0', jsonwebtoken: '^9.0.0', mongoose: '^9.0.0' } } });
+    await runCheck(js, project);
+    await runCheck(api, project);
+    return !rulesOf(await runCheck(decisions, project)).includes('password-change-no-check');
+  };
+  assert.equal(await asks("async function askAgain(req) {\n  const user = await User.findById(req.user.id);\n  if (!(await bcrypt.compare(req.body.password, user.password))) throw new Error('wrong');\n  return user;\n}"), true);
+  assert.equal(await asks("const askAgain = async (req) => {\n  const user = await User.findById(req.user.id);\n  if (!(await isRightPassword(req.body.password, user.password))) throw new Error('wrong');\n  return user;\n};"), true);
+  // The same as a step in front of it, from this file or from another one.
+  assert.equal(await asks("async function askAgain(req, res, next) {\n  const user = await User.findById(req.user.id);\n  if (!(await bcrypt.compare(req.body.password, user.password))) return res.status(403).end();\n  next();\n}", 'askAgain, '), true);
+  assert.equal(await asks("const { checkOldPassword } = require('../auth');", 'checkOldPassword, '), true);
+  assert.equal(await asks("const { checkBody } = require('../auth');", 'checkBody, '), false);
+  // This one only looks at the login.
+  assert.equal(await asks("async function askAgain(req) {\n  const { id } = jwt.verify(req.headers.authorization, process.env.KEY);\n  return User.findById(id);\n}"), false);
 });

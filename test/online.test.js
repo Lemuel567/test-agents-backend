@@ -1,7 +1,7 @@
 // SENTINEL on a server on the internet: strangers sign up, memory and disk are small, and proxies stand in front.
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { zipSync } from 'fflate';
@@ -9,7 +9,7 @@ import { clientOf, isRightPassword } from '../src/auth.js';
 import { memoryHere, readConfig } from '../src/config.js';
 import { projectFromGithub } from '../src/engine/source.js';
 import { HttpError } from '../src/http-error.js';
-import { APP, PASSWORD, startServer, tidyUp, wait, worker } from './own-server.js';
+import { APP, dir, PASSWORD, startServer, tidyUp, wait, worker } from './own-server.js';
 
 const MB = 1024 * 1024;
 const RENDER = { HOST: '0.0.0.0', MEMORY_MB: '512', RENDER: 'true', RENDER_EXTERNAL_URL: 'https://sentinel-a1b2.onrender.com' };
@@ -86,6 +86,28 @@ test('it only answers to its own name, and only passes the cookie on through HTT
   } finally {
     await s.stop();
   }
+});
+
+test('a shared link shows a picture, and every page of the app is known', async () => {
+  const frontend = path.join(dir, 'pages');
+  await mkdir(frontend, { recursive: true });
+  await writeFile(path.join(frontend, 'index.html'), '<!doctype html><title>SENTINEL</title><meta property="og:image" content="/preview.png" />');
+  await writeFile(path.join(frontend, 'preview.png'), 'a picture');
+  const ask = async (env, address) => {
+    const s = await startServer({ env: { ...env, FRONTEND_DIR: frontend } });
+    try {
+      const host = env.RENDER_EXTERNAL_URL ? 'sentinel-a1b2.onrender.com' : undefined;
+      const get = (a) => new Promise((resolve, reject) => http.get({ port: new URL(s.base).port, host: '127.0.0.1', path: a, headers: host && { host } }, async (res) => resolve({ status: res.statusCode, type: res.headers['content-type'], cache: res.headers['cache-control'], text: (await res.toArray()).join('') })).on('error', reject));
+      return await Promise.all([].concat(address).map(get));
+    } finally {
+      await s.stop();
+    }
+  };
+  const [start, example, missing, picture] = await ask(RENDER, ['/', '/example', '/not-a-page', '/preview.png']);
+  // Other sites only show a picture with a whole address. On someone's own computer there is no address to share.
+  assert.match(start.text, /content="https:\/\/sentinel-a1b2\.onrender\.com\/preview\.png"/);
+  assert.deepEqual([start.status, start.type, start.cache, example.status, missing.status, picture.status], [200, 'text/html; charset=utf-8', 'no-cache', 200, 404, 200]);
+  assert.match((await ask({}, '/'))[0].text, /content="\/preview\.png"/);
 });
 
 test('limits count for each visitor, whatever proxies stand in between', { timeout: 30_000 }, async () => {
