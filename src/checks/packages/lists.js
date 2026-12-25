@@ -10,7 +10,7 @@ export default {
   id: 'package-lists',
   surface: 'Package lists',
   fields: ['dependencies'],
-  notApplicable: 'No package list was found.',
+  notApplicable: 'No package list for JavaScript, Python, PHP or Ruby was found.',
   applies: (project) => project.packages.length > 0 || project.all.some((f) => /(^|\/)(requirements[\w.-]*\.txt|pyproject\.toml|composer\.json|Gemfile|pubspec\.yaml|Cargo\.toml)$/i.test(f.path)),
 
   async run({ project, report }) {
