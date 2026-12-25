@@ -1,11 +1,19 @@
 # Puts SENTINEL online with Render, for free. The README explains it under "Put it online".
+databases:
+  - name: sentinel-db # Keeps the accounts and reports. Render deletes its free databases after 30 days.
+    plan: free # Without this line, and the same one below, Render picks a plan that costs money.
+    region: frankfurt # Has to be the same region as below, or SENTINEL cannot find it.
+    ipAllowList: [] # Nobody can reach it from the internet, only SENTINEL.
+
 services:
   - type: web
     name: sentinel
     runtime: docker
-    plan: free # Without this line, Render picks a plan that costs money.
-    region: frankfurt # The database should be close by, as SENTINEL asks it a lot.
+    plan: free
+    region: frankfurt
     healthCheckPath: /api/health
     envVars:
-      - key: DATABASE_URL # Where accounts and reports are kept. It holds a password, so Render asks for it.
-        sync: false
+      - key: TRIAL_DATABASE_URL # Render fills in the address. DATABASE_URL takes its place when you add a database that lasts.
+        fromDatabase:
+          name: sentinel-db
+          property: connectionString

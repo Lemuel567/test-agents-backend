@@ -27,6 +27,7 @@ const TABLES = `
     text TEXT NOT NULL, place TEXT, created_at INTEGER NOT NULL
   ) STRICT;
   CREATE TABLE IF NOT EXISTS lessons (id TEXT PRIMARY KEY, chosen_at INTEGER NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value INTEGER NOT NULL) STRICT;
   CREATE UNIQUE INDEX IF NOT EXISTS users_by_email ON users (lower(email));
   CREATE INDEX IF NOT EXISTS scans_by_user ON scans (user_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS sessions_by_user ON sessions (user_id);
@@ -58,13 +59,25 @@ function update(db) {
   db.exec('COMMIT');
 }
 
-export async function openDatabase({ dataDir, databaseUrl, databaseMb }) {
-  const store = databaseUrl ? await openPostgres(databaseUrl, TABLES_FOR_POSTGRES, { mostMb: databaseMb }) : openFile(dataDir, TABLES, update);
+// trialDays: after how many days the database is deleted by the company that keeps it.
+export async function openDatabase({ dataDir, databaseUrl, databaseMb, databasePatience, moveFrom, trialDays }) {
+  const store = databaseUrl
+    ? await openPostgres(databaseUrl, TABLES_FOR_POSTGRES, { mostMb: databaseMb, patience: databasePatience, moveFrom }).catch((err) => {
+      if (trialDays) err.message += `\nThis is a trial database, and those are deleted after ${trialDays} days. The README explains how to go on, under "Put it online".`;
+      throw err;
+    })
+    : openFile(dataDir, TABLES, update);
   const { rows, run, together, room, close } = store;
   const row = async (sql, ...values) => (await rows(sql, ...values))[0];
+  let keptUntil = null; // The last day on which everything is certainly there, or null when it stays
+  if (trialDays) {
+    await run("INSERT INTO facts (name, value) VALUES ('first start', ?) ON CONFLICT DO NOTHING", Date.now());
+    keptUntil = (await row("SELECT value FROM facts WHERE name = 'first start'")).value + (trialDays - 1) * 86_400_000;
+  }
   const readScan = (found) => found && { ...found, mayLearn: found.mayLearn === 1, summary: found.summary ? JSON.parse(found.summary) : null };
 
   return {
+    keptUntil,
     // Says whether it worked. It does not when there already is an account with this address.
     addUser: async (u) => (await run('INSERT INTO users (id, email, password, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING', u.id, u.email, u.password, Date.now())) === 1,
     userByEmail: (email) => row('SELECT id, email, password FROM users WHERE lower(email) = lower(?)', email),

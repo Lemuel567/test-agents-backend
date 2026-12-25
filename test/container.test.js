@@ -73,7 +73,7 @@ async function useIt({ ask, send, isReady }) {
 }
 
 // Uses the container like a person does, and then puts a new one in its place, as every update does.
-async function useAndReplace(name, address, options) {
+async function useAndReplace(name, address, options, later = options) {
   const visitor = visitorOf(name, address);
   start(name, options);
   const id = await useIt(visitor);
@@ -89,7 +89,7 @@ async function useAndReplace(name, address, options) {
   docker('stop', name);
   assert.equal(docker('inspect', '-f', '{{.State.ExitCode}}', name), '0');
   docker('rm', name);
-  start(name, options);
+  start(name, later);
   await visitor.isReady();
   const cookie = (await visitor.send('/api/auth/login', account)).headers['set-cookie'][0].split(';')[0];
   assert.deepEqual((await visitor.ask('GET', '/api/scans', { cookie })).body.scans.map((s) => [s.id, s.status]), [[id, 'done']]);
@@ -107,11 +107,15 @@ test('the container works on a small server with a disk, and keeps everything wh
   await useAndReplace(`${NAME}-disk`, 'sentinel.example.com', ['-v', `${NAME}:/data`, ...settings({ PUBLIC_URL: 'https://sentinel.example.com' })]);
 });
 
-test('on Render, a database outside keeps everything', { skip: skip || (process.env.TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL is not set'), timeout: 120_000 }, async () => {
-  const database = await newDatabase();
-  database.hostname = 'host.docker.internal';
-  database.searchParams.set('sslmode', 'disable');
-  await useAndReplace(`${NAME}-render`, 'sentinel.onrender.com', ['--add-host', 'host.docker.internal:host-gateway', ...settings({ RENDER: 'true', RENDER_EXTERNAL_URL: 'https://sentinel.onrender.com', DATABASE_URL: database.href })]);
+test('on Render, its own free database keeps everything, until it all moves to one that lasts', { skip: skip || (process.env.TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL is not set'), timeout: 120_000 }, async () => {
+  // Inside its network, Render names a database without a dot.
+  const [trial, lasting] = [await newDatabase(), await newDatabase()];
+  Object.assign(trial, { protocol: 'postgresql:', hostname: 'dpg-made-up-a' });
+  Object.assign(lasting, { hostname: 'database.example.com' });
+  lasting.searchParams.set('sslmode', 'disable');
+  const render = (env) => ['--add-host', 'dpg-made-up-a:host-gateway', '--add-host', 'database.example.com:host-gateway', ...settings({ RENDER: 'true', RENDER_EXTERNAL_URL: 'https://sentinel.onrender.com', TRIAL_DATABASE_URL: trial.href, ...env })];
+  await useAndReplace(`${NAME}-render`, 'sentinel.onrender.com', render({}), render({ DATABASE_URL: lasting.href }));
+  assert.match(docker('logs', `${NAME}-render`), /^Everything moved to the new database\. Accounts: 1, reports: 1\.$/m);
 });
 
 test('it also works where a container may not change its user', { skip, timeout: 120_000 }, async () => {

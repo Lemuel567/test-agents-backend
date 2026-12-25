@@ -198,6 +198,7 @@ All settings are optional. Copy `.env.example` to `.env` to change one. The file
 | `PUBLIC_URL` | The public address, when it runs behind a proxy | Render fills it in |
 | `DATA_DIR` | Where accounts and reports are kept | `./data` |
 | `DATABASE_URL` | A Postgres database that keeps them instead. The address holds a password | |
+| `TRIAL_DATABASE_URL` | One that is deleted after 30 days. Everything moves from there when `DATABASE_URL` is added | Render fills it in |
 | `DATABASE_MB` | How large this database may become, in MB | `450` |
 | `FRONTEND_DIR` | The built web pages | `../test-agent-frontend/dist` |
 | `ALLOW_LOCAL_SITES` | `1` allows checks of sites on this computer and in the local network | off |
@@ -214,14 +215,22 @@ All settings are optional. Copy `.env.example` to `.env` to change one. The file
 
 The `Dockerfile` puts the engine and the web pages in one container. It runs at any hosting company that takes containers, and a server with 512 MB of memory is enough. Accounts and reports are kept on a disk of that server or in a Postgres database.
 
-### For free, with Render and Neon
+### For free, with Render
 
-[Render](https://render.com/docs/free) runs SENTINEL. Its free servers forget their files whenever they sleep. So the accounts and reports are kept in a free database at [Neon](https://neon.com/pricing).
+[Render](https://render.com/docs/free) runs SENTINEL and gives it a free database for the accounts and reports. You only need a GitHub account.
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Lemuel567/test-agents-backend)
+
+1. Click this button and sign in with your GitHub account. Render reads the file `render.yaml` and only asks for a name, which can be anything. Then click **Deploy Blueprint**. After some minutes SENTINEL is online, at an address that ends in `.onrender.com`.
+2. Open this address and make your own account before you tell others. Then open the service `sentinel` at Render, go to **Environment** and add `OWNER_EMAIL` with the email address of this account. This account decides which lessons are used, and reads the notes about missed flaws.
+
+Render gives each account only one free database. If you already use yours for something else, this needs another account.
+
+**Render deletes its free databases after 30 days,** together with all accounts and reports. SENTINEL shows the last day to everybody. To keep them, give SENTINEL a database that lasts before that day comes. [Neon](https://neon.com/pricing) has free ones:
 
 1. Make an account at [neon.com](https://neon.com) with your GitHub account. Make a project there, and choose AWS Europe (Frankfurt) as the region.
 2. Click **Connect** in the project and copy the address of the database. It starts with `postgresql://` and holds a password, so do not show it to anyone.
-3. [Open this page of Render](https://render.com/deploy?repo=https://github.com/Lemuel567/test-agents-backend) and sign in with your GitHub account. Render reads the file `render.yaml` and asks for a name, which can be anything, and for `DATABASE_URL`. Paste the address there and confirm. After some minutes SENTINEL is online, at an address that ends in `.onrender.com`.
-4. Open this address and make your own account before you tell others. Then open the service at Render, go to **Environment** and add `OWNER_EMAIL` with the email address of this account. This account decides which lessons are used, and reads the notes about missed flaws.
+3. Open the service `sentinel` at Render, go to **Environment**, add `DATABASE_URL` and paste the address there. SENTINEL starts again and takes all accounts and reports along by itself.
 
 To put a newer version online, click **Manual Deploy** at Render. When Render [is connected to your GitHub account](https://render.com/docs/git-provider), every change on `main` goes online by itself. The web pages are fetched again each time, so a change in `test-agent-frontend` alone needs the click as well.
 

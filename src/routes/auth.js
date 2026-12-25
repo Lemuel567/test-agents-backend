@@ -13,7 +13,8 @@ export function authRoutes({ config, db, queue, sessions }) {
 
   router.get('/me', async (req, res) => {
     const user = await sessions.userOf(req);
-    res.json({ user: user && { email: user.email }, settings: { signUpOpen: config.signUpOpen, localSites: config.allowLocalSites, maxUpload: config.maxUpload } });
+    const keptUntil = db.keptUntil > Date.now() ? db.keptUntil : null; // When everything is still there after that day, someone keeps it.
+    res.json({ user: user && { email: user.email }, settings: { signUpOpen: config.signUpOpen, localSites: config.allowLocalSites, maxUpload: config.maxUpload, keptUntil } });
   });
 
   router.post('/register', async (req, res) => {

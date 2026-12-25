@@ -25,11 +25,11 @@ function webAddress(env, name, fallback) {
 
 // Where an outside database is. Neon hands the address out inside a command, so only the address itself is taken.
 // It holds a password, so no message may repeat it.
-function databaseAddress(env) {
-  const value = env.DATABASE_URL?.trim();
+function databaseAddress(env, name) {
+  const value = env[name]?.trim();
   if (!value) return null;
   const url = URL.parse(/postgres(?:ql)?:\/\/[^\s'"]+/.exec(value)?.[0] ?? '');
-  if (!url?.hostname || !url.username || url.pathname.length < 2) throw new Error('DATABASE_URL has to look like postgresql://name:password@host/database. Copy it once more from the company that keeps the database.');
+  if (!url?.hostname || !url.username || url.pathname.length < 2) throw new Error(`${name} has to look like postgresql://name:password@host/database. Copy it once more from the company that keeps the database.`);
   return url;
 }
 
@@ -47,6 +47,8 @@ export function readConfig(env = process.env, flags = process.argv.slice(2)) {
   const host = env.HOST?.trim() || '127.0.0.1';
   // Render is a hosting company. It says under which address it put SENTINEL online. Its free servers have a tenth of a processor.
   const isOnRender = Boolean(env.RENDER);
+  // Render also has free databases, but deletes them after 30 days. DATABASE_URL takes the place of such a trial.
+  const [lasting, trial] = [databaseAddress(env, 'DATABASE_URL'), databaseAddress(env, 'TRIAL_DATABASE_URL')];
   const publicUrl = webAddress(env, 'PUBLIC_URL', env.RENDER_EXTERNAL_URL?.trim());
   const isPrivate = isLoopback(host) && !publicUrl; // Only people at this computer can open it.
   const dataDir = path.resolve(ROOT, env.DATA_DIR?.trim() || 'data');
@@ -64,7 +66,10 @@ export function readConfig(env = process.env, flags = process.argv.slice(2)) {
     ownerEmail: env.OWNER_EMAIL?.trim().toLowerCase() || null,
     dataDir,
     uploadDir: env.UPLOAD_DIR?.trim() ? path.resolve(ROOT, env.UPLOAD_DIR.trim()) : path.join(dataDir, 'uploads'),
-    databaseUrl: databaseAddress(env),
+    databaseUrl: lasting ?? trial,
+    trialDays: trial && !lasting ? 30 : null,
+    moveFrom: lasting && trial, // Accounts and reports move from here to the database that lasts.
+    databasePatience: isOnRender ? 600 : 10, // Seconds to wait at the start for a database that is still being made
     databaseMb: wholeNumber(env, 'DATABASE_MB', 450, 50, 1024 * 1024), // How large the outside database may become
     frontendDir: existsSync(path.join(frontend, 'index.html')) ? frontend : null,
     allowLocalSites: env.ALLOW_LOCAL_SITES === '1' || flags.includes('--allow-local-sites'),

@@ -36,6 +36,35 @@ test('the address of a database is taken as it was copied, and never repeated in
   }
 });
 
+test('a free database of Render is only a trial, and one that lasts takes its place', async () => {
+  const [trial, lasting] = ['postgresql://sentinel:made-up@dpg-made-up-a/sentinel_db', 'postgresql://owner:made-up@ep-made-up.eu-central-1.aws.neon.tech/neondb?sslmode=require'];
+  const plan = (env) => {
+    const c = readConfig(env, []);
+    return [c.databaseUrl?.href, c.trialDays, c.moveFrom?.href, c.databasePatience];
+  };
+  assert.deepEqual(plan({ ...RENDER, TRIAL_DATABASE_URL: trial }), [trial, 30, undefined, 600]);
+  assert.deepEqual(plan({ ...RENDER, TRIAL_DATABASE_URL: trial, DATABASE_URL: lasting }), [lasting, null, trial, 600]);
+  assert.deepEqual(plan({ DATABASE_URL: lasting }), [lasting, null, undefined, 10]);
+  assert.throws(() => readConfig({ TRIAL_DATABASE_URL: 'made-up' }, []), /^Error: TRIAL_DATABASE_URL has to look like/);
+
+  // People are told, before they make an account and afterwards.
+  const kept = async (more) => {
+    const s = await startServer({ env: RENDER, ...more });
+    try {
+      const someone = s.person();
+      const [before] = [(await someone.get('/auth/me')).body.settings.keptUntil, await someone.signUp()];
+      assert.equal((await someone.get('/auth/me')).body.settings.keptUntil, before);
+      return before;
+    } finally {
+      await s.stop();
+    }
+  };
+  const days = ((await kept({ trialDays: 30 })) - Date.now()) / 86_400_000;
+  assert.ok(days > 28.99 && days <= 29, `${days}`);
+  // It is still there after that day, so someone must have kept it.
+  assert.deepEqual([await kept({ trialDays: 1 }), await kept({})], [null, null]);
+});
+
 test('the memory of a container counts, and not that of the whole machine', () => {
   const GB = 1024 * MB;
   assert.equal(memoryHere(false, 0, 16 * GB), 16 * 1024);

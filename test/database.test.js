@@ -2,12 +2,15 @@
 // The parts about Postgres need one: TEST_DATABASE_URL=postgresql://postgres:password@127.0.0.1/postgres
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
+import net from 'node:net';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { openDatabase } from '../src/db.js';
-import { dir, newDatabase, tidyUp } from './own-server.js';
+import { isEncrypted } from '../src/storage/postgres.js';
+import { dir, newDatabase, tidyUp, wait } from './own-server.js';
 
 const MB = 1024 * 1024;
+const DAY = 86_400_000;
 const NEEDS = { skip: process.env.TEST_DATABASE_URL ? false : 'TEST_DATABASE_URL is not set', timeout: 60_000 };
 const KIND = { rule: 'no-tests', certainty: 'certain', language: 'js', isSerious: false };
 const file = async () => openDatabase({ dataDir: await mkdtemp(path.join(dir, 'file-')) });
@@ -159,7 +162,129 @@ test('reports that are deleted make room again', NEEDS, async () => {
 
 test('a database that cannot be reached is named clearly, without its password', { timeout: 30_000 }, async () => {
   const databaseUrl = new URL('postgresql://owner:made-up-password@127.0.0.1:1/sentinel');
-  await assert.rejects(openDatabase({ databaseUrl, databaseMb: 450 }), (err) => /DATABASE_URL could not be opened: .*ECONNREFUSED/.test(err.message) && !JSON.stringify([err.message, err.stack, String(err.cause)]).includes('made-up-password'));
+  await assert.rejects(openDatabase({ databaseUrl, databaseMb: 450 }), (err) => /The database could not be opened: .*ECONNREFUSED/.test(err.message) && !JSON.stringify([err.message, err.stack, String(err.cause)]).includes('made-up-password'));
+});
+
+test('what goes over the internet is encrypted, and what stays inside the network of a hosting company is not', () => {
+  const list = (addresses) => addresses.filter((a) => isEncrypted(new URL(`postgresql://owner:made-up@${a}`)));
+  const outside = ['ep-made-up-pooler.eu-central-1.aws.neon.tech/db?sslmode=require', 'dpg-made-up-a.frankfurt-postgres.render.com/db', 'db.example.com/db?sslmode=prefer', '10.0.0.5/db', '[2001:db8::1]/db', 'dpg-made-up-a/db?sslmode=require', 'localhost/db?sslmode=verify-full'];
+  assert.deepEqual(list(outside), outside);
+  assert.deepEqual(list(['dpg-made-up-a/db', 'postgres:5432/db', 'localhost/db', '127.0.0.1:5432/db', '[::1]/db', 'db.example.com/db?sslmode=disable']), []);
+});
+
+test('a new database that does not answer yet is waited for, and one with a wrong name is not', { ...NEEDS, timeout: 30_000 }, async (t) => {
+  const databaseUrl = await newDatabase();
+  const said = t.mock.method(console, 'log', () => {});
+  const entrance = net.createServer((a) => {
+    const b = net.connect(Number(databaseUrl.port) || 5432, databaseUrl.hostname);
+    for (const [from, to] of [[a, b], [b, a]]) from.pipe(to).on('error', () => from.destroy());
+  });
+  const listen = (port) => new Promise((resolve) => entrance.listen(port, '127.0.0.1', () => resolve(entrance.address().port)));
+  const port = await listen(0);
+  await new Promise((resolve) => entrance.close(resolve));
+  const late = new URL(databaseUrl);
+  Object.assign(late, { hostname: '127.0.0.1', port });
+  const opening = postgres({ databaseUrl: late, databasePatience: 20 });
+  await wait(3500);
+  await listen(port);
+  const db = await opening;
+  await db.addUser({ id: 'u1', email: 'ama@example.com', password: 'x' });
+  assert.equal((await db.userById('u1')).email, 'ama@example.com');
+  assert.deepEqual(said.mock.calls.map((c) => /^Waiting for the database: .*ECONNREFUSED/.test(c.arguments[0])), [true]);
+  await db.close();
+  entrance.close();
+
+  const wrong = new URL(databaseUrl);
+  wrong.pathname = '/not_there';
+  const before = Date.now();
+  await assert.rejects(postgres({ databaseUrl: wrong, databasePatience: 20 }), /could not be opened: .*does not exist/);
+  assert.ok(Date.now() - before < 5000);
+});
+
+test('a trial database says until when everything is kept, and at the end how to go on', async () => {
+  const dataDir = await mkdtemp(path.join(dir, 'trial-'));
+  const before = Date.now();
+  const first = await openDatabase({ dataDir, trialDays: 30 });
+  assert.ok(first.keptUntil >= before + 29 * DAY && first.keptUntil <= Date.now() + 29 * DAY);
+  await first.close();
+  await wait(20);
+  const second = await openDatabase({ dataDir, trialDays: 30 });
+  assert.equal(second.keptUntil, first.keptUntil, 'the first start counts');
+  await second.close();
+  const lasting = await openDatabase({ dataDir });
+  assert.equal(lasting.keptUntil, null);
+  await lasting.close();
+  await assert.rejects(openDatabase({ databaseUrl: new URL('postgresql://a:made-up@127.0.0.1:1/b'), databaseMb: 450, trialDays: 30 }), /ECONNREFUSED[^]*deleted after 30 days\. The README explains how to go on/);
+});
+
+test('everything moves from a trial database to one that lasts, once', NEEDS, async (t) => {
+  const said = t.mock.method(console, 'log', () => {});
+  const [trialUrl, lastingUrl] = [await newDatabase(), await newDatabase()];
+  const trial = await postgres({ databaseUrl: trialUrl, trialDays: 30 });
+  const report = { app: { name: 'Shop – "ünïcode" \\ 😀\n' }, noise: Array.from({ length: 60_000 }, () => Math.random().toString(36)) };
+  for (const id of ['u1', 'u2']) await trial.addUser({ id, email: `${id}@Example.com`, password: `hash$of\\${id}` });
+  await trial.addSession('open', 'u1', Date.now() + DAY);
+  await trial.addScan({ id: 's1', userId: 'u1', name: "Ama's shop \\ 😀", kind: 'zip', mayLearn: true });
+  await trial.finish('s1', "Ama's shop \\ 😀", { counts: { high: 1 } }, report);
+  await trial.addScan({ id: 's2', userId: 'u2', name: 'Second', kind: 'github', target: 'https://github.com/a/b' });
+  await trial.fail('s2', 'It "did not" work');
+  for (let i = 0; i < 450; i++) await trial.setAnswer('s1', `no-tests#${i}`, i % 2 ? 'right' : 'wrong', KIND);
+  await trial.addMissed({ id: 'm1', scanId: 's1', text: 'Missed this', place: null });
+  await trial.setLesson('no-tests|js', true);
+  const everything = async (db) => {
+    const people = await Promise.all(['u1', 'u2'].map((id) => db.userById(id)));
+    const scans = await Promise.all(['u1', 'u2'].map((id) => db.scans(id)));
+    return { people, scans, open: await db.userBySession('open'), report: await db.report('s1', 'u1'), answers: await db.answers('s1'), evidence: (await db.evidence()).sort((a, b) => (a.key < b.key ? -1 : 1)), missed: await db.missed(), lessons: await db.lessons() };
+  };
+  const before = await everything(trial);
+  assert.deepEqual([before.report, Object.keys(before.answers).length], [report, 450]);
+
+  const move = () => postgres({ databaseUrl: lastingUrl, moveFrom: trialUrl });
+  const lasting = await move();
+  assert.deepEqual(await everything(lasting), before);
+  assert.equal(lasting.keptUntil, null);
+  assert.deepEqual(said.mock.calls.map((c) => c.arguments[0]), ['Everything moved to the new database. Accounts: 2, reports: 2.']);
+  assert.deepEqual(await everything(trial), before, 'the old database stays as it is');
+
+  // From now on only the new one counts, also after another start.
+  await lasting.removeUser('u2');
+  await lasting.close();
+  await trial.addUser({ id: 'u3', email: 'late@example.com', password: 'x' });
+  const later = await move();
+  assert.deepEqual([await later.userById('u2'), await later.userById('u3'), (await later.userById('u1')).id], [undefined, undefined, 'u1']);
+  await Promise.all([later.close(), trial.close()]);
+});
+
+test('a move that breaks off leaves nothing behind, and an old database that is gone stops nobody', NEEDS, async (t) => {
+  const warned = t.mock.method(console, 'warn', () => {});
+  const [trialUrl, lastingUrl] = [await newDatabase(), await newDatabase()];
+  const trial = await postgres({ databaseUrl: trialUrl });
+  await trial.addUser({ id: 'u1', email: 'ama@example.com', password: 'x' });
+  await trial.addScan({ id: 's1', userId: 'u1', name: 'Shop', kind: 'zip' });
+  await trial.close();
+  // A new database in which the reports cannot be stored: the accounts must not stay behind alone.
+  const { default: pg } = await import('pg');
+  const other = new pg.Client({ connectionString: lastingUrl.href });
+  await other.connect();
+  await (await postgres({ databaseUrl: lastingUrl })).close();
+  await other.query("ALTER TABLE scans ADD CONSTRAINT never CHECK (name <> 'Shop')");
+  await assert.rejects(postgres({ databaseUrl: lastingUrl, moveFrom: trialUrl }), /Nothing was moved from the database in TRIAL_DATABASE_URL\. .*violates check constraint/);
+  assert.equal((await other.query('SELECT 1 FROM users')).rowCount, 0);
+  await other.query('ALTER TABLE scans DROP CONSTRAINT never');
+  const moved = await postgres({ databaseUrl: lastingUrl, moveFrom: trialUrl });
+  assert.equal((await moved.scan('s1', 'u1')).name, 'Shop');
+  await moved.close();
+  await other.end();
+
+  // Never used, or gone.
+  const empty = await postgres({ moveFrom: await newDatabase() });
+  assert.equal(await empty.userById('u1'), undefined);
+  await empty.close();
+  assert.equal(warned.mock.callCount(), 0);
+  const late = await postgres({ moveFrom: new URL('postgresql://a:made-up@127.0.0.1:1/b') });
+  assert.equal(await late.addUser({ id: 'u1', email: 'ama@example.com', password: 'x' }), true);
+  await late.close();
+  assert.match(warned.mock.calls[0].arguments[0], /TRIAL_DATABASE_URL is gone, so nothing could be moved from there: .*ECONNREFUSED/);
 });
 
 test('a database that goes away gives people a clear answer', NEEDS, async (t) => {

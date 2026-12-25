@@ -4,7 +4,7 @@
 set -e
 export DATA_DIR="${DATA_DIR:-/data}"
 export UPLOAD_DIR="${UPLOAD_DIR:-/tmp/sentinel}"
-if [ -z "$DATABASE_URL" ] && [ "$(stat -c %d "$DATA_DIR" 2>/dev/null || stat -c %d /)" = "$(stat -c %d /)" ]; then
+if [ -z "$DATABASE_URL$TRIAL_DATABASE_URL" ] && [ "$(stat -c %d "$DATA_DIR" 2>/dev/null || stat -c %d /)" = "$(stat -c %d /)" ]; then
   if [ -n "$RENDER" ]; then
     echo "DATABASE_URL is missing. This server forgets its files whenever it sleeps, so accounts and reports need a database. The README explains it under \"Put it online\"." >&2
     exit 1
