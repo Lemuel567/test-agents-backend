@@ -163,6 +163,31 @@ export function closing(text, open) {
 export const LONGEST = 20_000;
 export const DEEPEST = 60;
 
+// Collects a statement and its bare form piece by piece, up to the longest one. Added letter by letter to a text, each letter would take the memory of thirty.
+export function pieces() {
+  const codes = [];
+  const bares = [];
+  return {
+    size: 0,
+    add(code, bare) {
+      if (this.size > LONGEST) return;
+      codes.push(code);
+      bares.push(bare);
+      this.size += code.length;
+    },
+    addLetters(code, bare) {
+      const room = LONGEST + 1 - this.size;
+      if (room > 0) this.add(code.slice(0, room), bare.slice(0, room));
+    },
+    lastOf: (count) => bares.slice(-count).join('').slice(-count),
+    ready() {
+      const code = codes.join('');
+      const bare = bares.join('');
+      return { code, bare: bare === code ? code : bare };
+    },
+  };
+}
+
 // Splits "a, f(b, c), d" at the commas that separate arguments.
 export function splitArguments(text) {
   const out = [];

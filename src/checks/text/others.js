@@ -4,7 +4,7 @@ import { isServerPage } from '../code/server-pages.js';
 import { fixedDefault } from '../project/framework-settings.js';
 import { looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { fixedLogins } from './fixed-login.js';
-import { brief, SECRET_WORD, SQL, SQL_CASE, textsIn, VALUE_SPOT, withoutComments } from './reading.js';
+import { brief, closing, SECRET_WORD, SQL, SQL_CASE, textsIn, VALUE_SPOT, withoutComments } from './reading.js';
 
 const NAMES = { java: 'Java', kotlin: 'Kotlin', csharp: 'C#', go: 'Go', ruby: 'Ruby', dart: 'Dart', swift: 'Swift', rust: 'Rust', scala: 'Scala', c: 'C/C++' };
 const LANGS = Object.keys(NAMES);
@@ -146,6 +146,42 @@ function isOneValue(call, before, project) {
 
 // XML that belongs to the app: parse(new ClassPathResource("a.xml").getInputStream()), parse(new File("a.xml"))
 const OWN_XML = /\bClassPathResource\s*\(|\bgetResource(?:AsStream)?\s*\(|\bnew\s+File\s*\(\s*"[^"]*"\s*\)|\bPaths?\.(?:get|of)\s*\(\s*"[^"]*"\s*\)/;
+// Where XML is read without switching off entities, which can pull in other files. One method can be safe and the next one not.
+const XML_READER = /\b(?:DocumentBuilderFactory|SAXParserFactory)\s*\.\s*newInstance|\bXMLInputFactory\s*\.\s*new\w+|\bXMLReaderFactory\s*\.\s*createXMLReader|\bnew\s+(?:SAXReader|SAXBuilder)\s*\(\s*\)/g;
+const XML_CLOSED = /disallow-doctype-decl["']\s*,(?!\s*false)|(?<=^|\W)(?:DISALLOW_DOCTYPE\w*|SUPPORT_DTD|ACCESS_EXTERNAL_DTD|FEATURE_SECURE_PROCESSING|IS_SUPPORTING_EXTERNAL_ENTITIES)\b|external-general-entities["']\s*,\s*false|setEntityResolver/i;
+
+function openXmlReaders(code) {
+  const out = [];
+  for (const m of code.matchAll(XML_READER)) {
+    const part = methodAround(code, m.index);
+    const name = /(\w+)\s*=\s*(?:\([\w.]+\)\s*)?$/.exec(code.slice(Math.max(0, m.index - 80), m.index))?.[1];
+    if (XML_CLOSED.test(part ?? code) || readsOwnFile(part ?? code) || (part && readsOwnFile(code))) continue;
+    // Made safe by another method: secure(factory). Or handed on, so that the settings are somewhere else in the file.
+    const isHandedOn = !part || !name || new RegExp(`(?<!\\.)\\b\\w+\\(\\s*${name}\\s*[,)]|\\breturn\\s+${name}\\b|\\bthis\\.${name}\\s*=`).test(part);
+    if (isHandedOn && XML_CLOSED.test(code)) continue;
+    out.push(m.index);
+    if (out.length === 8) break;
+  }
+  return out;
+}
+
+// The method that a place stands in, or null for a field of the class.
+function methodAround(code, at) {
+  let depth = 0;
+  for (let i = at; i > Math.max(0, at - 20_000); i--) {
+    if (code[i] === '}') depth++;
+    else if (code[i] !== '{') continue;
+    else if (depth) depth--;
+    else {
+      const before = code.slice(Math.max(0, i - 300), i);
+      if (!/\)\s*(?:throws\s+[\w.,\s]+|:\s*[\w<>?.]+\s*)?$/.test(before) || /\b(?:if|for|while|switch|catch|synchronized)\s*\((?:[^()]|\([^()]*\))*\)\s*$/.test(before)) continue;
+      const end = closing(code, i);
+      return end > at ? code.slice(i, end) : null;
+    }
+  }
+  return null;
+}
+
 function readsOwnFile(code) {
   const isOwn = (value, depth = 0) => {
     if (OWN_XML.test(value)) return true;
@@ -197,7 +233,7 @@ function checkFile(file, seen, report, project) {
   checkOrigins(code, hit);
   checkWaits(file, code, project, hit);
 
-  if (/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/.test(code) && !/disallow-doctype-decl|SUPPORT_DTD|ACCESS_EXTERNAL_DTD|FEATURE_SECURE_PROCESSING/.test(code) && !readsOwnFile(code)) hit('xxe', code.search(/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/), 'likely', 'External entities are not switched off');
+  if (JVM.includes(file.lang)) for (const index of openXmlReaders(code)) hit('xxe', index, 'likely', 'External entities are not switched off');
   if (file.lang === 'csharp' && /UseDeveloperExceptionPage\(\)/.test(code) && !/IsDevelopment\(\)/.test(code)) hit('error-details-leak', code.search(/UseDeveloperExceptionPage/), 'confirmed', 'The developer error page is always on');
 
   // new Cookie("role", role), Cookies.Append("UserId", id), http.Cookie{Name: "user", Value: name}, cookies[:user_id] = id

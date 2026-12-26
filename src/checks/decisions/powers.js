@@ -1,5 +1,6 @@
 // Who someone is and what they may do: roles, owners and new passwords that come from the browser.
 import { FREE_AMOUNT } from '../names.js';
+import { checkWhose } from './visitors.js';
 import { spacedPath } from '../project/logins.js';
 import { brief } from '../text/reading.js';
 import { comparisons } from './codes.js';
@@ -60,7 +61,8 @@ const FROM_HEADER = /\bheaders?\b|getHeader|\.header\(|GetHeader|Header\.Get|req
 const GATEWAY = /x-?forwarded-?(?:user|email|groups|preferred)|oauth2[-_]?proxy|x-auth-request|x-goog-authenticated|cf-access|x-ms-client-principal|x-amzn-oidc|api[-_ ]?gateway|cloud\.gateway|traefik|envoy|istio|\bkong\b|krakend|auth_request|ocelot/i;
 
 // Another server may stand in front, check the login and add this header itself.
-const behindGateway = (code, project) => FROM_HEADER.test(code) && GATEWAY.test(`${project.codeText}${project.files.filter((f) => /^(?:yaml|config|docker)$/.test(f.lang)).map((f) => f.text).join('\n')}`);
+const hasGateway = (project) => project.ask('gateway', (text) => GATEWAY.test(text) || project.files.some((f) => /^(?:yaml|config|docker)$/.test(f.lang) && GATEWAY.test(f.text)));
+const behindGateway = (code, project) => FROM_HEADER.test(code) && hasGateway(project);
 
 export function checkIdentity(fn, { project, report }) {
   if (!fn.routes.length || fn.forAdmins) return;
@@ -90,6 +92,7 @@ export function checkIdentity(fn, { project, report }) {
     if (/^[^,;{}]{0,120},\s*["']?(?:password|passwd|pwd|pass)\b/.test(fn.text.slice(s.index, s.index + 200))) continue; // createConnection({ user: …, password: … })
     return void report({ rule: 'identity-from-browser', file: fn.file.path, line: fn.lineAt(s.index), certainty: isLoggedIn(fn.text) ? 'potential' : 'likely', note: `${s.name} = ${brief(s.value)}, although people are logged in here` });
   }
+  checkWhose(fn, { report });
 }
 
 // --- New passwords ---

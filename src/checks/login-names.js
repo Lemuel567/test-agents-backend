@@ -9,6 +9,7 @@ const OTHER_JOB = new RegExp([
   'optional|maybe|permit_?all|allow_?(?:any|all)(?:$|\\W)|ClerkExpressWithAuth|stateful',
   '(?<!(?:non|no|not|reject|deny|block|forbid|disallow|redirect)_?)(?:anonymous|guests?)',
   'if_?(?:authenticated|auth|logged_?in|signed_?in)|forward_?auth|logged_?out|signed_?out|not_?(?:auth|logged|signed)|already_?(?:auth|logged|signed)',
+  'authenticate_?session(?!s)', // Laravel's AuthenticateSession ends the logins on other devices after a new password.
   // They write down what happens, look at the form or prepare something.
   '(?:^|\\.|with_?)logged$|logg(?:er|ing)(?!_?in)',
   'valid(?!\\w*(?:session|token|auth|jwt|api_?key|role|permission|access))|upload|captcha|turnstile|verify_?(?:e_?mail|phone)',

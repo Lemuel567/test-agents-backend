@@ -1,7 +1,7 @@
 // HTML pages, templates and stylesheets inside the app.
 import { TYPED } from '../typed-by-people.js';
 import { handedOver } from '../hand-over.js';
-import { closer, replaceComments, replaceParts } from '../text/reading.js';
+import { closer, closing, replaceComments, replaceParts } from '../text/reading.js';
 import { examinePage, parsePage, phonePages, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
@@ -75,7 +75,7 @@ export default {
       const isTemplate = file.lang !== 'html' || /\{\{|\{%|<%/.test(file.text);
       let source = isTemplate ? withoutTemplateCode(file.text) : file.text;
       if (file.lang === 'vue') source = onlyMarkup(source);
-      if (file.lang === 'svelte' || file.lang === 'astro') source = onlyMarkup(source.replace(/^---[\s\S]*?\n---/, (m) => m.replace(/[^\n]/g, ' ')), true);
+      if (file.lang === 'svelte' || file.lang === 'astro') source = quoteValues(onlyMarkup(source.replace(/^---[\s\S]*?\n---/, (m) => m.replace(/[^\n]/g, ' ')), true));
       const page = parsePage(source, file.text);
       const isSpa = /<(div|main)\s+id=["'](root|app|__next|___gatsby|q-app|svelte)["']|<app-root|<div id="?mount/i.test(source);
       examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file), path: file.path });
@@ -109,6 +109,32 @@ function onlyMarkup(text, whole = false) {
   if (start < 0 || end < 0) return blank(out);
   const open = out.indexOf('>', start) + 1;
   return blank(out.slice(0, open)) + out.slice(open, end);
+}
+
+// onclick={() => close()} and role={isBad ? 'alert' : 'status'}, as Svelte and Astro write them: with quotation marks around the values, the page can be read as HTML.
+function quoteValues(text) {
+  let out = '';
+  let done = 0;
+  const take = (from, to, mark) => {
+    out += text.slice(done, from) + mark + text.slice(from, to).replace(/"/g, "'") + mark;
+    done = to;
+  };
+  for (const tag of text.matchAll(/<[A-Za-z][\w:.-]*/g)) {
+    let i = tag.index + tag[0].length;
+    let quote = null;
+    if (tag.index < done) continue;
+    for (; i < text.length && (quote || text[i] !== '>'); i++) {
+      if (text[i] === quote) quote = null;
+      else if (!quote && /["']/.test(text[i])) quote = text[i];
+      else if (text[i] === '{') {
+        const end = closing(text, i);
+        if (end < 0) break;
+        take(i, end + 1, !quote && text[i - 1] === '=' ? '"' : '');
+        i = end;
+      }
+    }
+  }
+  return out + text.slice(done);
 }
 
 function findRawHtml(file, project, report) {

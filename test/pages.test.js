@@ -56,6 +56,22 @@ test('template code does not hide or cause problems', async () => {
   assert.deepEqual(rulesOf(await run({ 'a.php': '<?php $a = 1; ?>\n<input name="q">\n<button><?= $label ?></button>' })), ['input-no-label']);
 });
 
+test('values in braces, as Svelte and Astro write them', async () => {
+  const fine = [
+    '<button onclick={() => close()} aria-label="Close"><svg /></button>',
+    '<button type="button" onclick={() => (count > 3 ? close("all") : next())} aria-label={label ?? "Close"}><svg /></button>',
+    "<div role={tone === 'error' ? 'alert' : 'status'}>{text}</div>",
+    "<svg aria-label={label} role={label ? 'img' : undefined} viewBox=\"0 0 9 9\" />",
+    '<img src={photo.url} onload={() => (isLoaded = true)} alt={photo.title} />',
+    '<input id="q" class="a {isOpen ? "b" : "c"}" aria-label="Search" />',
+    '<p style="--size={size}">{a > b ? "more" : "less"}</p>',
+  ];
+  for (const name of ['A.svelte', 'A.astro']) {
+    for (const code of fine) assert.deepEqual(await run({ [name]: code }), [], code);
+    assert.deepEqual((await run({ [name]: '<button onclick={() => close()}><svg /></button>\n<img\n  src={photo.url}\n  onload={() => {\n    isLoaded = true;\n  }} />\n<div role="buton">Hi</div>' })).map((h) => `${h.rule}:${h.line}`), ['control-no-name:1', 'image-no-alt:2', 'aria-misuse:7']);
+  }
+});
+
 test('Vue templates', async () => {
   assert.deepEqual((await run({ 'A.vue': '<script setup>\nconst a = "<img>";\n</script>\n<template>\n  <img :src="a" :alt="b">\n  <img :src="a">\n  <div @click="go">Go</div>\n  <p v-html="text"></p>\n</template>' })).map((h) => `${h.rule}:${h.line}`).sort(), ['click-no-keyboard:7', 'html-from-variable:8', 'image-no-alt:6']);
 });

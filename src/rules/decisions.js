@@ -3,6 +3,13 @@ const field = 'security';
 const V = (s) => `CVSS:3.1/${s}`;
 
 export default {
+  'login-without-password': {
+    field, severity: 'critical', cwe: 'CWE-306', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N'),
+    title: 'Someone can log in with only a name',
+    why: 'The login looks for the account by its name or email address and lets the visitor in. It never compares a password or a code. Anyone who knows a name can use that account.',
+    fix: 'Compare the password with the stored hash before you hand out a login. Answer the same way for a wrong name and a wrong password.',
+    example: "const user = await User.findOne({ email });\nif (!user || !(await bcrypt.compare(password, user.password))) return res.sendStatus(401);",
+  },
   'code-in-answer': {
     field, severity: 'critical', cwe: 'CWE-640', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N'),
     title: 'A secret code is sent back to whoever asks for it',
@@ -100,6 +107,41 @@ export default {
     why: 'With SAML, another server tells your app who someone is. The signature proves that the message really comes from there. With this check off, anyone can write such a message and log in as anybody.',
     fix: 'Switch on the checks for signatures, both for the message and for the part with the person in it (the assertion).',
     example: 'new SamlStrategy({ idpCert, wantAssertionsSigned: true, wantAuthnResponseSigned: true }, verify)',
+  },
+  'easy-secret': {
+    field, severity: 'high', cwe: 'CWE-1391', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N'),
+    title: 'The key that protects the logins is easy to guess',
+    why: 'Logins are signed with this key, so that nobody can change them. A short key or a common word is quickly found by trying out. Whoever has the key can make a valid login for any account.',
+    fix: 'Use a long random key, and another one for each place where the app runs. After the change, everybody has to log in again once.',
+    example: 'openssl rand -base64 48',
+  },
+  'settings-in-answer': {
+    field, severity: 'high', cwe: 'CWE-200', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N'),
+    title: 'The server sends all of its settings to visitors',
+    why: 'The settings of a server usually hold the passwords and keys for the database and other services. Here they are part of an answer that visitors can open.',
+    fix: 'Leave them out. Name only the few values that a page needs, one by one.',
+    example: 'res.json({ version: process.env.APP_VERSION })',
+  },
+  'visitor-address-from-header': {
+    field, severity: 'medium', cwe: 'CWE-290', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N'),
+    title: 'Visitors can choose the address they seem to come from',
+    why: 'The app reads the address of a visitor from a header of the request, and everybody can write what they like into it. A limit on tries then never takes effect, and a list of allowed addresses lets strangers in.',
+    fix: 'Use the address of the connection. If another server stands in front of the app, tell the framework how many there are, and take the address that it works out.',
+    example: "app.set('trust proxy', 1); // one server stands in front\nconst address = req.ip;",
+  },
+  'socket-any-site': {
+    field, severity: 'medium', cwe: 'CWE-1385', cvss: V('AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:L/A:N'),
+    title: 'Other websites can open a live connection as your visitor',
+    why: 'When a page opens a WebSocket, the browser adds the login cookie, also for the page of another website. The server does not look at where the connection comes from. So another site can read and send messages in the name of someone who is logged in.',
+    fix: 'Compare the "Origin" of each connection with the address of your own site and refuse the others. Also give the login cookie SameSite=Lax or Strict.',
+    example: "new WebSocketServer({ server, verifyClient: ({ origin }) => origin === 'https://shop.example' })",
+  },
+  'logout-does-nothing': {
+    field, severity: 'medium', cwe: 'CWE-613', cvss: V('AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N'),
+    title: 'Logging out does not end the login',
+    why: 'The address for logging out only sends people to another page. The login stays valid, so the next person at a shared computer can go on with it.',
+    fix: 'End the session on the server and remove the cookie.',
+    example: "req.session.destroy(() => {\n  res.clearCookie('connect.sid');\n  res.redirect('/');\n});",
   },
   'login-lasts-years': {
     field, severity: 'low', cwe: 'CWE-613', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N'),

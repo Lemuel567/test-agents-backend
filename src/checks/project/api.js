@@ -6,10 +6,10 @@ import { withoutComments } from '../text/reading.js';
 import { cloudAddresses } from './cloud-functions.js';
 import { createDoes } from './does.js';
 import { phpPages } from './php-pages.js';
-import { checkLogins, COOKIE_LOGIN, HARMLESS, hasLogin, loads, loginOf, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SECRET_IN_PATH, SIGN_UP, spacedPath } from './logins.js';
+import { checkLogins, COOKIE_LOGIN, HARMLESS, hasLogin, isSignUp, loads, loginOf, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SECRET_IN_PATH, SIGN_UP, spacedPath } from './logins.js';
 import { aboutUnread } from './unread-servers.js';
 
-const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?)(\/|$)/i;
+const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?|tickets?|notes?|todos?|tasks?|contacts?|prescriptions?|diagnos[ie]s|medical[\w-]*|expenses?|incomes?|budgets?|attendances?|submissions?|complaints?|payslips?|refunds?|receipts?)(\/|$)/i;
 const OPEN_BY_DESIGN = /(^|\/)(products?|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?)(\/|$)/i;
 const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notification|callback)/i;
 // GET /orders/delete/:id. A cart or a cookie banner does no harm.
@@ -83,7 +83,7 @@ export default {
       const changes = /^(PUT|PATCH|DELETE)$/.test(r.method) || ((/^(POST|ALL)$/.test(r.method) || r.isPage) && r.handler.writes) || isLink(r);
 
       if (r.crash) report({ rule: 'async-route-crash', ...where, certainty: 'confirmed', note: name, ...(staysUp ? HANGS : {}) });
-      if (!guarded && !isPublic(r) && !(/^(?:POST|PUT)$/.test(r.method) && (SIGN_UP.test(r.path) || (r.handler.signsUp && !ADMIN_PATH.test(r.path)))) && r.handler.known !== false) {
+      if (!guarded && !isPublic(r) && !(/^(?:POST|PUT)$/.test(r.method) && (SIGN_UP.test(r.path) || (isSignUp(r) && !ADMIN_PATH.test(r.path)))) && r.handler.known !== false) {
         if (changes && withLogin) for (const place of places) report({ rule: 'no-login-check', ...place, certainty: r.reached && !r.central && !r.isDoubtful ? 'likely' : 'potential', note: name, ...r.hint });
         else if (changes) for (const place of places) report({ rule: 'no-login-check', ...place, certainty: 'potential', note: `${name}. The app has no login at all, so anyone who can reach it can change this data`, ...r.hint });
         else if (withLogin && r.method === 'GET' && PRIVATE_PATH.test(words) && !OPEN_BY_DESIGN.test(words) && (r.handler.reads || r.handler.byId)) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: name, ...r.hint });

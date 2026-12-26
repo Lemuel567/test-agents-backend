@@ -376,3 +376,23 @@ u, err := url.Parse(link)
 if err != nil || !slices.Contains([]string{"https", "http", "mailto"}, u.Scheme) {
 	link = "#"
 }
+
+== login-without-password
+if bcrypt.CompareHashAndPassword(user.Hash, []byte(password)) != nil {
+	http.Error(w, "Wrong name or password", http.StatusUnauthorized)
+	return
+}
+
+== logout-does-nothing
+http.SetCookie(w, &http.Cookie{Name: "session", Path: "/", MaxAge: -1})
+
+== visitor-address-from-header
+address, _, err := net.SplitHostPort(r.RemoteAddr)
+
+== socket-any-site
+upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool {
+	return r.Header.Get("Origin") == "https://shop.example"
+}}
+
+== settings-in-answer
+json.NewEncoder(w).Encode(map[string]string{"version": os.Getenv("APP_VERSION")})

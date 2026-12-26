@@ -176,14 +176,14 @@ export const TRYOUTS = [
 function look(project, site) {
   const code = project?.codeText ?? '';
   const pages = project?.files.filter((f) => !f.isTest && !f.isExample && (/^(html|template|php|vue|svelte|astro)$/.test(f.lang) || /\.[jt]sx$/.test(f.path))) ?? [];
-  const markup = pages.filter((f) => !f.isCode).map((f) => f.text).join('\n');
+  const markup = pages.filter((f) => !f.isCode);
   const endpoints = project?.endpoints ?? [];
   const isPhone = Boolean(project && isPhoneApp(project));
   const hasPages = Boolean(site) || pages.length > 0;
   return {
     endpoints, isPhone, hasPages, isCode: Boolean(project), isServer: endpoints.length > 0,
     hasScreen: hasPages || isPhone,
-    has: (pattern) => pattern.test(code) || pattern.test(markup),
+    has: (pattern) => pattern.test(code) || markup.some((f) => pattern.test(f.text)),
     hasLogin: endpoints.some((e) => e.login === 'yes') || (/\b(?:log_?in|sign_?in|authenticate)\b/i.test(code) && /\bpassw(?:or)?d\b/i.test(code)),
     hasMoney: (/\b(?:unit_?|total_?)?price\b/i.test(code) && /\bquantity\b|\bqty\b|\bcart\b|\bcheckout\b|\bbasket\b/i.test(code)) || /\bbalance\b[\s\S]{0,2000}\b(?:transfer|withdraw|deposit)|\b(?:transfer|withdraw|deposit)[\s\S]{0,2000}\bbalance\b/i.test(code),
     byNumber: endpoints.filter((e) => e.login !== 'public' && /[:{<[]\w*(?:id|pk|slug|number|no|uuid|key|name)\b/i.test(e.path)),

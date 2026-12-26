@@ -77,9 +77,10 @@ function findSettings(project, report) {
   }
   if (!used.size) return;
   // Anything that is not program code can count as documentation: a sample .env, the README, Docker or hosting files.
-  const written = project.all.filter((f) => !f.isCode && !(f.lang === 'env' && !/example|sample|template|dist/i.test(f.name))).map((f) => f.text).join('\n');
+  const written = project.all.filter((f) => !f.isCode && !(f.lang === 'env' && !/example|sample|template|dist/i.test(f.name)));
   const checked = /\b(z\.object|envalid|cleanEnv|Joi\.object|BaseSettings|env-var|createEnv)\b/.test(project.codeText);
-  const missing = [...used].filter(([name]) => !new RegExp(`\\b${name}\\b`).test(written));
+  const isWritten = (pattern) => written.some((f) => pattern.test(f.text));
+  const missing = [...used].filter(([name]) => !isWritten(new RegExp(`\\b${name}\\b`)));
   if (!missing.length) return;
   const example = ['# .env.example', ...missing.slice(0, 8).map(([name]) => `${name}=`)].join('\n');
   for (const [name, place] of missing) report({ rule: 'settings-not-documented', ...place, certainty: checked ? 'potential' : 'confirmed', note: name, example });

@@ -2,7 +2,7 @@
 import semver from 'semver';
 import { replaceComments } from '../checks/text/reading.js';
 import { cutEndless } from './endless.js';
-import { CODE_LANGUAGES, isExamplePath, isTestPath, LANGUAGE_NAMES, languageOf, languageOfFirstLine, notHandWritten, unreadLanguage } from './files.js';
+import { CODE_LANGUAGES, isExamplePath, isTestPath, LANGUAGE_NAMES, languageOf, languageOfFirstLine, notHandWritten, TRANSLATIONS, unreadLanguage } from './files.js';
 import { createIgnore } from './gitignore.js';
 import { createResolver } from './resolve.js';
 
@@ -117,6 +117,7 @@ export class Project {
       const file = new SourceFile(path, text);
       const reason = copiedFiles.get(path) ?? notHandWritten(path, file.text, hasTools(path)) ?? (hasTwin(path) ? 'copy of a library' : null);
       this.all.push(file);
+      if (reason === TRANSLATIONS) file.text = ''; // Thousands of them would fill the memory of a small server.
       if (reason) this.skippedFiles.push({ path, reason });
       else this.files.push(file);
     }

@@ -9,7 +9,7 @@ const plainFiles = (project, pattern) => project.files.filter((f) => pattern.tes
 /** Name of a group → the names of its checks */
 export function checkGroups(project) {
   const out = new Map();
-  const add = (name, text) => out.set(name, [...(out.get(name) ?? []), ...namesIn(text)]);
+  const add = (name, text) => /^\s*remove\s*:/.test(text) || out.set(name, [...(out.get(name) ?? []), ...namesIn(text)]);
   for (const text of plainFiles(project, /(^|\/)(?:Kernel|app)\.php$/)) {
     const m = /\$middlewareGroups\s*=\s*\[/.exec(text);
     if (m) {

@@ -1,8 +1,9 @@
 // Who decides what: roles, payments, secret codes and safety checks, in every language. A professional finds these by reading how an app is meant to work.
 import { createGuard } from '../guard.js';
-import { checkAnswers } from './answers.js';
+import { checkAnswers, checkPeople } from './answers.js';
 import { checkCodeLimit, checkCodes } from './codes.js';
 import { checkDoors } from './doors.js';
+import { checkGuessable, checkLogout, checkNameOnly, checkSettingsSent, checkUnpacked } from './entrance.js';
 import { checkFailing } from './failing.js';
 import { functionsIn } from './functions.js';
 import { checkMoney } from './money.js';
@@ -10,6 +11,7 @@ import { checkPaid, checkUsedOnce } from './payments.js';
 import { checkIdentity, checkPasswordChange, checkRoles } from './powers.js';
 import { checkSettings } from './settings.js';
 import { checkComparisons } from './signatures.js';
+import { checkSockets, checkVisitorAddress } from './visitors.js';
 
 const CODE = /^(?:javascript|typescript|python|php|java|kotlin|csharp|go|ruby|sql)$/;
 // Each address looks by itself whether someone is logged in: if (!req.user) …
@@ -40,12 +42,20 @@ export default {
         checkUsedOnce(fn, context);
         checkComparisons(fn, context);
         checkAnswers(fn, context);
+        checkUnpacked(fn, context);
+        checkNameOnly(fn, context);
+        checkLogout(fn, context);
+        checkGuessable(fn, context);
+        checkSettingsSent(fn, context);
       });
       if (++n % 200 === 0) await progress(n / fns.length);
     }
     checkCodeLimit(fns, context);
     checkDoors(fns, context);
+    checkPeople(fns, context);
     checkSettings(context);
+    checkVisitorAddress(context);
+    checkSockets(context);
     guard.tell(note);
   },
 };

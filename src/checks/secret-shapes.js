@@ -17,6 +17,20 @@ export function isDefaultSecret(name, value) {
   return isSecretSetting(name) && !(isForAnother && !looksLikeSecret(value, name));
 }
 
+// Keys that an app signs or encrypts with itself. Those of other services come from them, so a short one is only a filler.
+const OWN_KEY = /^(?:[A-Z\d]+[_.-])*(?:JWT|SESSION|COOKIE|TOKEN|AUTH|NEXTAUTH|ACCESS|REFRESH|APP|APPLICATION|SIGN(?:ING)?|ENCRYPTION|CRYPT\w*|HMAC|CSRF|EXPRESS|PASSPORT|SERVER)(?:[_.-]?[A-Z\d]+){0,2}?[_.-]?(?:SECRET|KEY)(?:[_.-]?KEY)?$|^(?:[A-Z\d]+[_.-])*(?:SECRET|SECRET[_.-]?KEY|SECRET[_.-]?TOKEN|SECRET[_.-]?KEY[_.-]?BASE|JWT)$/i;
+const FROM_ANOTHER = /AWS|AZURE|AMAZON|GOOGLE|GITHUB|GITLAB|FACEBOOK|META_|TWITTER|LINKEDIN|DISCORD|SLACK|SPOTIFY|STRIPE|PAYPAL|RAZORPAY|PAYSTACK|TWILIO|SENDGRID|MAIL|SMTP|CLOUDINARY|OPENAI|ANTHROPIC|GEMINI|SUPABASE|FIREBASE|CLERK|AUTH0|OKTA|KEYCLOAK|\bS3|MINIO|CAPTCHA|TURNSTILE|CLIENT|CONSUMER|API|PUBLIC|PUSHER|ALGOLIA|MAPBOX|ACCESS[_.-]?KEY|KEY[_.-]?ID|EXPIR|TELEGRAM|WEBHOOK|SHOPIFY|ZOOM|AGORA|LIVEKIT|VAPID|PUSH|PRIVATE|RSA|PAY/i;
+const EASY_WORDS = /secrets?|jwt|json|web|tokens?|keys?|pass(?:word|phrase)?|session|cookie|app(?:lication)?|auth(?:entication)?|login|access|refresh|sign(?:ing|ature)?|string|value|text|here|please|change|replace|me|my|your|our|the|this|is|an?|some|super|top|very|really|secure|ultra|mega|random|long|strong|new|old|in|it|for|to|be|should|must|at|least|characters?|chars?|bits?|production|prod|dev(?:elopment)?|test(?:ing)?|example|sample|demo|default|hello|world|foo|bar|baz|qwerty|admin|user|node|express|react|mern|django|flask|spring|boot|laravel|shop|store|blog|todo|chat|project|server|backend|api|abc|xyz|shh+|keyboard|cat|not|so|safe|private|encryption|with|use|only|of|and|\d+/g;
+
+// Whether the key that protects the logins of an app is a common word or very short.
+export function isEasyKey(name, value) {
+  const v = value.trim();
+  if (!OWN_KEY.test(name) || FROM_ANOTHER.test(name) || !v || /^(?:true|false|null|none|undefined|\d{1,3}[smhd]?|required|optional)$/i.test(v)) return false;
+  if (/^[$%<{[(]|\$\{|\{\{|^(?:env|ref|vault|ssm|file|ENC)[:(]|^https?:|^\/|\.(?:pem|key|json|ya?ml|txt)$/i.test(v)) return false; // The value comes from another place.
+  if (v.length < 10) return true;
+  return v.length < 60 && v.toLowerCase().replace(EASY_WORDS, '').replace(/[^a-z]/g, '').length < 3;
+}
+
 // Such as password_digest
 export const COLUMN_NAME = /^[a-z]+(_[a-z]+)*_(hash|digest|salt|field|name|id|column|confirmation|hint)$/i;
 

@@ -101,6 +101,20 @@ function savesWholeForm(bare, list, i) {
   });
 }
 
+// Names of fields and forms that hold a web address, so that file_get_contents() opens another website
+const NAMED_ADDRESS = /(?:^|[^a-z])(?:\w*_)?(?:url|uri|link|href|website|web_?site|site|feed|endpoint|webhook|remote|web_?address|img_?url|image_?url)s?(?![a-z])/i;
+const TEXT_FIELD = /name|title|comment|desc|message|content|text|body|email|address|bio|subject|note|review/i;
+
+// $row[1] after $row = mysqli_fetch_array($result): whether this column holds text that people typed. The query stands a few lines above.
+function isStoredText(list, i, name, at) {
+  const near = list.slice(Math.max(0, i - 40), i + 1);
+  if (!near.some((s) => new RegExp(`\\${name}\\s*=\\s*[^;]*(?:\\b|_)fetch(?:_array|_row|Row|_num|Array)?\\s*\\(`).test(s.bare))) return false;
+  const query = near.flatMap((s) => s.strings.map((q) => q.value)).findLast((text) => /^\s*select\b[\s\S]*?\bfrom\b/i.test(text));
+  const columns = query ? /^\s*select\s+(?:distinct\s+)?([\s\S]{1,2000}?)\s+from\b/i.exec(query)[1] : '*';
+  if (columns.includes('*')) return at > 0 && !/count\s*\(/i.test(columns); // The first column is nearly always the number of the row.
+  return TEXT_FIELD.test(columns.split(',')[at] ?? '') && !/\b(?:count|sum|max|min|avg)\s*\(/i.test(columns.split(',')[at]);
+}
+
 function checkFile(info, app, project, changed) {
   const { file, list, whole } = info;
   const hits = [];
@@ -120,8 +134,14 @@ function checkFile(info, app, project, changed) {
       const from = taintOf(expression, 'html');
       if (from) hit('xss-from-input', line, IN_MAIL.test(file.path) ? 'potential' : sureOfPage(from), `${from} is written into the ${IN_MAIL.test(file.path) ? 'e-mail' : 'page'}`);
       else {
-        const field = /\$\w*(?:row|data|result|item|post|comment|user|record|product|fetch)\w*(?:\[['"](\w+)['"]\]|->(\w+))/i.exec(written.replace(new RegExp(`(?:htmlspecialchars|htmlentities|strip_tags|intval|esc_\\w+|number_format|date|e|h)\\([^)]*\\)`, 'g'), ''));
-        if (field && /name|title|comment|desc|message|content|text|body|email|address|bio|subject|note|review/i.test(field[1] ?? field[2])) hit('html-from-variable', line, 'potential', `${brief(field[0])} is shown without htmlspecialchars()`);
+        const plain = written.replace(new RegExp(`(?:htmlspecialchars|htmlentities|strip_tags|intval|esc_\\w+|number_format|date|e|h)\\([^)]*\\)`, 'g'), '');
+        const field = /\$\w*(?:row|data|result|item|post|comment|user|record|product|fetch)\w*(?:\[['"](\w+)['"]\]|->(\w+))/i.exec(plain);
+        if (field && TEXT_FIELD.test(field[1] ?? field[2])) hit('html-from-variable', line, 'potential', `${brief(field[0])} is shown without htmlspecialchars()`);
+        else {
+          // while ($row = mysqli_fetch_array($result)) echo $row[1];
+          const cell = /(\$\w+)\[(\d+)\]/.exec(plain);
+          if (cell && isStoredText(list, i, cell[1], Number(cell[2]))) hit('html-from-variable', line, 'potential', `${cell[0]} comes from the database and is shown without htmlspecialchars()`);
+        }
       }
     };
     const start = afterCondition(bare);
@@ -165,7 +185,11 @@ function checkFile(info, app, project, changed) {
       const from = taintOf(c.args[0] ?? '', 'file');
       if (!from || /realpath|str_starts_with|\.\.\//.test(whole)) continue;
       if (/^(curl_init|get_headers)$/.test(c.name)) hit('ssrf', line, 'likely', `${from} decides which address is opened`);
-      else if (!/^\$_FILES/.test(from)) hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
+      else if (!/^\$_FILES/.test(from)) {
+        hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
+        // These also open web addresses: file_get_contents($_POST['url'])
+        if (/^(?:file_get_contents|fopen|readfile|file|copy|simplexml_load_file)$/.test(c.name) && /^\s*\(?\s*(?:trim\(\s*)?\$/.test(c.args[0]) && NAMED_ADDRESS.test(`${from} ${c.args[0]}`)) hit('ssrf', line, 'likely', `${from} decides which address is opened`);
+      }
     }
     // return response()->download($path), new BinaryFileResponse($path), force_download($path, null)
     for (const c of callsIn(bare, /^(?:download|force_download)$|(?:^|\\)BinaryFileResponse$|^\$this->(?:file|response->download)$/)) {
@@ -218,6 +242,12 @@ function checkFile(info, app, project, changed) {
     if (/\$_accessible\s*=\s*(?:\[|array\()\s*['"]\*['"]\s*=>\s*true\b/.test(code)) hit('mass-assignment', line, 'potential', '\'*\' => true lets every field be filled in');
     // Twig: $twig->createTemplate($text), Laravel: Blade::render($text)
     for (const c of callsIn(bare, /->createTemplate$|(?:^|\\)Blade::(?:render|compileString)$/)) {
+      const from = taintOf(c.args[0] ?? '', 'code');
+      if (from) hit('template-injection', line, 'likely', `${from} becomes part of the template`);
+    }
+    // new Twig_Loader_String() takes every name of a template as the template itself. Smarty does so with "string:" in front.
+    for (const c of callsIn(code, /->(?:render|display|fetch)$/)) {
+      if (!(/Twig_Loader_String/.test(file.text) || /^\s*["'](?:string|eval):/.test(c.args[0] ?? ''))) continue;
       const from = taintOf(c.args[0] ?? '', 'code');
       if (from) hit('template-injection', line, 'likely', `${from} becomes part of the template`);
     }

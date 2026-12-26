@@ -34,6 +34,7 @@ export function phpRoutes(project, add) {
       });
     });
   }
+  php.forgetValues();
 }
 
 // A check at the top of the file with the addresses runs before all of them.

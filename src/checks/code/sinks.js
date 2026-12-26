@@ -68,7 +68,7 @@ const RUNS_CODE = {
   csharp: [[/^CSharpScript\.\w+\(\)$|^(?:System\.)?Activator\.CreateInstance\(\)$|^Type\.GetType\(\)$|^Assembly\.Load\w*\(\)$/, 0, 'code-from-input'], [/Razor\w*(?:\.\w+)*\.(?:Parse|RunCompile|Compile\w*)\(\)$/, 0, 'template-injection']],
   go: [[/^template\.New\(\)(?:\.\w+\(\))*\.Parse\(\)$|^template\.Must\(\)$/, 0, 'template-injection'], [/\.(?:RunString|RunScript|Eval|DoString|Run)\(\)$/, 0, 'code-from-input', /dop251\/goja|robertkrimen\/otto|gopher-lua|traefik\/yaegi|v8go/]],
   ruby: [[/^(?:eval|instance_eval|class_eval|module_eval)\(\)$|\.(?:instance_eval|class_eval|module_eval|eval)\(\)$|\.(?:send|public_send|__send__|const_get)\(\)$|^(?:send|public_send)\(\)$/, 0, 'code-from-input'], [/^ERB\.new\(\)$|^(?:Slim|Haml|Liquid)\.\w+\.(?:new|parse)\(\)$/, 0, 'template-injection']],
-  python: [[/^(?:flask\.)?render_template_string\(\)$|^(?:jinja2\.|template\.|mako\.template\.)?Template\(\)$|(?:^|\.)from_string\(\)$/, 0, 'template-injection', /^(?![\s\S]*(?:\bfrom\s+string\s+import\b[^\n]*\bTemplate\b|\b\w*Sandbox\w*Environment\b))/]],
+  python: [[/^(?:flask\.)?render_template_string\(\)$|^(?:jinja2\.|(?:tornado\.)?template\.|mako\.template\.)?Template\(\)$|(?:^|\.)from_string\(\)$/, 0, 'template-injection', /^(?![\s\S]*(?:\bfrom\s+string\s+import\b[^\n]*\bTemplate\b|\b\w*Sandbox\w*Environment\b))/]],
 };
 RUNS_CODE.kotlin = RUNS_CODE.java;
 
@@ -455,8 +455,9 @@ export function checkSinks(s, env, hit) {
     if (!fn.route || holds(fn, NOT_PAGE) || NOT_PAGE.test(noteText(fn))) return;
     const isText = back.some((x) => x.op === '+') || first?.parts?.length > 1 || FORMATS.test(first ? pathOf(first) : '');
     const sendsText = (JVM[lang] && fn.route.answersText && /^String$/.test(fn.type)) || (lang === 'ruby' && fn.route.isBlock);
+    const isItself = sendsText && back.length === 1 && first?.kind === 'name' && !first.steps.length;
     const inEntity = JVM[lang] && first && /^(?:new )?ResponseEntity(?:\.|\()/.test(pathOf(first)) && TAG.test(textOf(info, first));
-    if (!(sendsText && isText) && !inEntity) return;
+    if (!(sendsText && isText) && !isItself && !inEntity) return;
     const list = inEntity ? [first, ...first.steps].flatMap((x) => (x.args ?? []).flatMap((a) => inputsIn(a))) : inputsIn(back);
     const from = list.find((x) => !x.safeFor.has('html') && !checked(x));
     if (from) hit('xss-from-input', line(first), TAG.test(textOf(info, first)) || TAG.test(info.text.slice(back[0].s, s.end)) ? sureOfPage(from.from) : 'potential', `${env.name(from)} is written into the page`);

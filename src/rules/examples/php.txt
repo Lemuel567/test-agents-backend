@@ -773,3 +773,34 @@ $zip->extractTo($folder); // keeps every file inside the folder
 if (!in_array(strtolower((string) parse_url($link, PHP_URL_SCHEME)), ['https', 'http', 'mailto'], true)) {
     $link = '#';
 }
+
+== login-without-password
+if (!$user || !password_verify($_POST['password'], $user['password'])) {
+    http_response_code(401);
+    exit;
+}
+
+== [laravel] login-without-password
+if (!Auth::attempt($request->only('email', 'password'))) {
+    return back()->withErrors(['email' => 'The email address or password is wrong']);
+}
+
+== logout-does-nothing
+$_SESSION = [];
+session_destroy();
+setcookie(session_name(), '', time() - 3600, '/');
+
+== [laravel] logout-does-nothing
+Auth::logout();
+$request->session()->invalidate();
+$request->session()->regenerateToken();
+
+== visitor-address-from-header
+$address = $_SERVER['REMOTE_ADDR'];
+
+== [laravel] visitor-address-from-header
+$middleware->trustProxies(at: '10.0.0.1'); // in bootstrap/app.php: the server in front
+$address = $request->ip();
+
+== settings-in-answer
+echo json_encode(['version' => getenv('APP_VERSION')]);

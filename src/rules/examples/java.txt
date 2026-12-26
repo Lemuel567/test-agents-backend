@@ -561,3 +561,22 @@ text = text.replace("<", "&lt;"); // replace() changes every match, replaceFirst
 
 == link-blocklist
 if (!link.matches("(?i)(https?://|mailto:).*")) link = "#";
+
+== login-without-password
+User user = users.findByName(name);
+if (user == null || !encoder.matches(password, user.getPassword())) {
+    return ResponseEntity.status(401).build();
+}
+
+== logout-does-nothing
+request.getSession().invalidate();
+
+== visitor-address-from-header
+// server.forward-headers-strategy=native in application.properties
+String address = request.getRemoteAddr();
+
+== [jax-rs, servlet] visitor-address-from-header
+String address = request.getRemoteAddr();
+
+== settings-in-answer
+return Map.of("version", System.getenv("APP_VERSION"));

@@ -1,4 +1,5 @@
 // What each file in an app is: its language, whether it is a test, and which folders hold code nobody here wrote.
+import { withoutComments } from '../checks/text/reading.js';
 import { beginsAsLibrary } from './libraries.js';
 
 const LANGUAGES = {
@@ -205,6 +206,12 @@ export function saysItIsLibrary(path, text, hasTools = false) {
 
 const PUT_TOGETHER = /\(function(?:\s+\w+)?\(\w,\s*\w,\s*\w\)\s*\{\s*function\s+\w\(\w,\s*\w\)|\{\s*(?:\d+|"[^"\n]{1,80}")\s*:\s*\[function\s*\(require,\s*module,\s*exports\)/;
 
+export const TRANSLATIONS = 'translated texts';
+// resources/lang/de/orders.php: a list of texts and nothing else. An app in fifty languages has thousands of them.
+const TRANSLATED = /(?:^|\/)(?:lang|languages?|locales?|translations?|i18n)\/(?:[\w.@-]+\/)*[\w.@-]+\.php$/i;
+const ONLY_TEXTS = /^\s*<\?php\s+(?:declare\([\w=\s]*\);\s*)?return\s*(?:\[|array\s*\()[\w\s'=>,.()[\]-]*;?\s*(?:\?>\s*)?$/;
+const isTranslated = (path, text) => TRANSLATED.test(path) && ONLY_TEXTS.test(withoutComments(text, 'php').replace(/'(?:[^'\\]|\\[^])*'|"(?:[^"\\$]|\\[^]|\$(?![\w{]))*"/g, "''"));
+
 export function notHandWritten(path, text, hasTools = false) {
   if (/[.-]min\.(js|css|mjs)$/i.test(path) || /\.(bundle|chunk)\.(js|css)$/i.test(path) || /\.map$/i.test(path)) return 'compressed file';
   if (/\.html?$/i.test(path) && text.length < 1000 && /<title>\s*403 Forbidden\s*<\/title>|Directory access is forbidden/i.test(text)) return 'only hides the list of files';
@@ -214,6 +221,7 @@ export function notHandWritten(path, text, hasTools = false) {
   if (MADE_BY_TOOL.some((pattern) => pattern.test(head)) && !/create[- ]react[- ]app|bootstrapped/i.test(head)) return 'generated file';
   if (/\bmoduleOverrides\b/.test(text) && /\bHEAPU8\b/.test(text)) return 'generated file'; // C++ that Emscripten turned into JavaScript
   if (/\.(js|mjs|cjs)$/i.test(path) && PUT_TOGETHER.test(text.slice(0, 4000))) return 'generated file'; // Browserify
+  if (isTranslated(path, text)) return TRANSLATIONS;
   if (LIBRARY_NAME.test(path) && (text.length > 30000 || /@license|\(c\)|copyright|licensed under|^\s*\/\*!/i.test(head))) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && (beginsAsLibrary(text) || saysItIsLibrary(path, text, hasTools))) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && text.length > 4000) {

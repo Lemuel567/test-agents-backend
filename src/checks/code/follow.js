@@ -19,6 +19,7 @@ const NONE = new Set();
 const DECODES = /(?:(?:url|uri|html|xml|percent)\w*[._]?decode|unescape|unquote)[^()]*\(\)$/i;
 const undone = (safeFor) => new Set([...safeFor].filter((use) => !UNDONE.has(use)));
 const REPLACES = /^(?:replace|replaceAll|Replace|ReplaceAll|ReplaceAllString|ReplaceAllLiteralString|gsub!?|sub|tr|delete)$/;
+const PUTS_IN = /^(?:replace|replaceAll|Replace|gsub|sub)$/;
 const UNDONE = new Set(['sql', 'shell', 'file', 'html', 'code', 'search', 'quoted', 'doubled']); // What decoding a value undoes: %27 becomes a quote
 const JVM_LANG = /^(java|kotlin)$/;
 const TEXT_CLASS = /^(?:java\.lang\.)?(?:String|StringBuilder|StringBuffer)$/; // new String(x) is still x.
@@ -394,6 +395,8 @@ export function follow(app, fn, visit, start = null) {
     }
     const isFormat = FORMATS.test(path);
     const passes = on.length || PASS[lang].test(path) || (lang === 'kotlin' && PASS.java.test(path)) || handsOn(path, lang) || (isPython && isFormat && v.kind === 'text');
+    // PAGE.replace("NAME", name): the new text stands somewhere in the result.
+    if (!on.length && n && step.args.length === 2 && PUTS_IN.test(step.name)) return add(inputsIn(step.args[1]), ['url', 'link']);
     if (!passes) return [];
     if (isPython && isFormat && v.kind === 'text' && n === 1) return filled(v, '{', step.args);
     let list = isFormat ? [...on, ...formatted(v, step)] : [...on, ...(step.args ?? []).flatMap(inputsIn)];

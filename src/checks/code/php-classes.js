@@ -32,6 +32,11 @@ function create(project) {
   const places = listed(DECLARES);
   const helpers = listed(FUNCTIONS);
 
+  // The values of all statements need a lot of memory. Whoever needs them later reads them again.
+  const forgetValues = () => {
+    for (const info of infos.values()) for (const s of info.statements) s.seq = s.parts = undefined;
+  };
+
   const read = (file) => {
     if (!infos.has(file.path)) infos.set(file.path, guard.run(file.path, () => readCode(file, 'php', file.text.replace(/<\?php|\?>/g, blank))) ?? NOTHING);
     return infos.get(file.path);
@@ -130,5 +135,5 @@ function create(project) {
     return [...seen].slice(1);
   }
 
-  return { files, read, find, functionOf, methodOf, classOf, calledBy };
+  return { files, read, find, functionOf, methodOf, classOf, calledBy, forgetValues };
 }

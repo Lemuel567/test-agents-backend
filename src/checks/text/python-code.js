@@ -1,5 +1,5 @@
 // Reads Python source as text: lines that belong together, the functions and classes in a file, and what it imports.
-import { DEEPEST, LONGEST, splitArguments } from './reading.js';
+import { DEEPEST, pieces, splitArguments } from './reading.js';
 
 // A name for use inside a pattern.
 export const plain = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -11,25 +11,32 @@ export function logicalLines(text) {
   let line = 1;
   let current = null;
   let depth = 0;
-  const strings = [];
-  const begin = () => (current ??= { line, indent: 0, code: '', bare: '' });
+  const begin = () => (current ??= { line, ...pieces() });
   const add = (c, bare = c) => {
     begin();
-    if (current.code.length > LONGEST || depth > DEEPEST) return;
-    current.code += c;
-    current.bare += bare;
+    if (depth <= DEEPEST) current.add(c, bare);
+  };
+  // Letters that mean nothing here are taken together, up to the next sign that does.
+  const run = (pattern, blank) => {
+    pattern.lastIndex = i;
+    if (!pattern.test(text)) return false;
+    const letters = text.slice(i, pattern.lastIndex);
+    i = pattern.lastIndex;
+    begin();
+    if (depth <= DEEPEST) current.addLetters(letters, blank ? ' '.repeat(letters.length) : letters);
+    return true;
   };
   const finish = () => {
-    if (current?.code.trim()) {
-      current.indent = current.code.length - current.code.trimStart().length;
-      out.push(current);
-    }
+    const { code = '', bare = '' } = current?.ready() ?? {};
+    if (code.trim()) out.push({ line: current.line, indent: code.length - code.trimStart().length, code, bare, ...(current.strings && { strings: current.strings }) });
     current = null;
   };
   while (i < text.length) {
+    if (run(PLAIN)) continue;
     const c = text[i];
     if (c === '#') {
-      while (i < text.length && text[i] !== '\n') i++;
+      const lineEnd = text.indexOf('\n', i);
+      i = lineEnd < 0 ? text.length : lineEnd;
       continue;
     }
     if (c === '\\' && /\r?\n/.test(text.slice(i + 1, i + 3).match(/^\r?\n/)?.[0] ?? '')) {
@@ -46,14 +53,16 @@ export function logicalLines(text) {
       continue;
     }
     if (c === '"' || c === "'") {
-      const prefix = /([rbfuRBFU]{0,2})$/.exec(current?.code ?? '')?.[1] ?? '';
+      const prefix = /([rbfuRBFU]{0,2})$/.exec(current?.lastOf(2) ?? '')?.[1] ?? '';
       const isF = /f/i.test(prefix);
       const quote = text.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
       begin();
-      const start = current.code.length;
+      const start = current.size;
+      const opens = i + quote.length;
       add(quote);
       i += quote.length;
       while (i < text.length && !text.startsWith(quote, i)) {
+        if (run(IN_QUOTES[c], true)) continue;
         if (text[i] === '\\') { // Also in r"…", where \" does not end the text either.
           add(text.slice(i, i + 2), '  ');
           if (text[i + 1] === '\n') line++;
@@ -84,8 +93,7 @@ export function logicalLines(text) {
       }
       add(quote);
       i += quote.length;
-      strings.push({ owner: current, start, end: current.code.length, isF });
-      (current.strings ??= []).push({ start, end: current.code.length, isF, value: current.code.slice(start + quote.length, -quote.length) });
+      (current.strings ??= []).push({ start, end: current.size, isF, value: text.slice(opens, Math.max(opens, opens + current.size - start - 2 * quote.length)) });
       continue;
     }
     if ('([{'.includes(c)) depth++;
@@ -97,6 +105,9 @@ export function logicalLines(text) {
   finish();
   return { lines: out, unclosed };
 }
+
+const PLAIN = /[^#\\\n"'()[\]{}]+/y;
+const IN_QUOTES = { '"': /[^"\\\n{]+/y, "'": /[^'\\\n{]+/y };
 
 // Functions and classes, each with the lines that belong to it. A method knows its class as `owner`.
 export function functionsIn(lines) {

@@ -417,3 +417,24 @@ ZipFile.ExtractToDirectory(upload, folder); // stops when a file would land outs
 == link-blocklist
 var isFine = Uri.TryCreate(link, UriKind.Absolute, out var uri) && new[] { "https", "http", "mailto" }.Contains(uri.Scheme);
 if (!isFine) link = "#";
+
+== login-without-password
+var result = await signInManager.PasswordSignInAsync(name, password, isPersistent: false, lockoutOnFailure: true);
+if (!result.Succeeded) return Unauthorized();
+
+== logout-does-nothing
+await HttpContext.SignOutAsync();
+
+== [old asp.net] logout-does-nothing
+FormsAuthentication.SignOut();
+Session.Abandon();
+
+== visitor-address-from-header
+app.UseForwardedHeaders(); // KnownProxies names the server in front
+var address = HttpContext.Connection.RemoteIpAddress;
+
+== [old asp.net] visitor-address-from-header
+var address = Request.UserHostAddress;
+
+== settings-in-answer
+return Ok(new { version = Environment.GetEnvironmentVariable("APP_VERSION") });

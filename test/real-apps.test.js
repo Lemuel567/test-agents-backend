@@ -14,6 +14,18 @@ const ORDERS = (inside = '', body = 'Order::findOrFail($id)->delete(); return re
   'app/Http/Controllers/OrderController.php': line('<?php', 'namespace App\\Http\\Controllers;', 'class OrderController extends Controller {', inside, `    public function destroy($id) { ${body} }`, '}'),
 });
 const API = (first = '') => ({ 'routes/api.php': line('<?php', 'use App\\Http\\Controllers\\OrderController;', `${first}Route::delete('orders/{id}', [OrderController::class, 'destroy']);`) });
+const WEB = (first = '') => ({ 'routes/web.php': line('<?php', 'use App\\Http\\Controllers\\OrderController;', `${first}Route::delete('orders/{id}', [OrderController::class, 'destroy']);`.replace('->Route::', '->')) });
+const PAGES = (name, more = 'remove: []') => ({ 'bootstrap/app.php': line('<?php', 'return Application::configure()', '    ->withMiddleware(function (Middleware $middleware) {', `        $middleware->web(${more});`, `        $middleware->web(append: [${name}]);`, '    })->create();') });
+const GO_START = (handler, path = 'start') => ({ 'go.mod': 'module shop\n\ngo 1.24\n', 'main.go': line('package main', '', 'import (', '\t"database/sql"', '\t"net/http"', ')', '', 'var db *sql.DB', '', 'func main() {', '\thttp.HandleFunc("POST /login", login)', `\thttp.HandleFunc("POST /${path}", ${handler})`, '\thttp.ListenAndServe(":8080", nil)', '}', '',
+  'func adminOnly(next http.HandlerFunc) http.HandlerFunc {', '\treturn func(w http.ResponseWriter, r *http.Request) {', '\t\tif userOf(r) == nil {', '\t\t\thttp.Error(w, "Log in first", http.StatusUnauthorized)', '\t\t\treturn', '\t\t}', '\t\tnext(w, r)', '\t}', '}', '',
+  'func setup(w http.ResponseWriter, r *http.Request) {', '\tmakeTables()', '\tw.Write([]byte("Done"))', '}', '', 'func makeTables() {', '\tdb.Exec(`DROP TABLE users`)', '\tdb.Exec(`CREATE TABLE users (id INT, name TEXT, password TEXT)`)', '\tdb.Exec(`INSERT INTO users VALUES (1, \'admin\', $1)`, firstPassword())', '}', '',
+  'func signUp(w http.ResponseWriter, r *http.Request) {', '\tpassword := hash(r.FormValue("password"))', '\tdb.Exec(`INSERT INTO users (name, password) VALUES ($1, $2)`, r.FormValue("name"), password)', '\tw.WriteHeader(http.StatusCreated)', '}') });
+const DJANGO_PERSON = (path, params, user) => ({
+  'requirements.txt': 'django==5.2.1\n', 'manage.py': 'import django\n',
+  'shop/urls.py': line('from django.urls import path', 'from shop import views', '', 'urlpatterns = [', "    path('login/', views.log_in),", `    path('${path}/', views.person),`, ']'),
+  'shop/views.py': line('from django.contrib.auth import authenticate, login', 'from django.contrib.auth.models import User', 'from django.shortcuts import redirect, render', '', '', 'def log_in(request):', "    user = authenticate(username=request.POST['name'], password=request.POST['password'])", '    login(request, user)', "    return redirect('/')", '', '',
+    `def person(${params}):`, `    user = ${user}`, "    if request.method == 'POST':", "        user.email = request.POST.get('email')", "        user.set_password(request.POST.get('password'))", '        user.save()', "    return render(request, 'person.html')"),
+});
 const provider = (middleware) => ({
   'app/Providers/RouteServiceProvider.php': line('<?php', 'class RouteServiceProvider extends ServiceProvider {', '    protected function mapApiRoutes() {', '        Route::group([', '            // The key is looked at first.', `            'middleware' => ${middleware},`, "            'prefix' => 'api',", '        ], function ($router) {', "            require base_path('routes/api.php');", '        });', '    }', '}'),
 });
@@ -39,6 +51,14 @@ cases([
       { ...LARAVEL, ...USERS, ...ORDERS(), ...API(), ...provider("'api'"), ...kernel("'throttle:api'") },
       { ...LARAVEL, ...USERS, ...ORDERS(), ...API(), ...ACTIVE, ...kernel('\\App\\Http\\Middleware\\ActiveOnly::class') },
     ] },
+  { rule: 'no-login-check', about: 'Laravel, the group for pages only ends the logins on other devices',
+    fine: { ...LARAVEL, ...USERS, ...ORDERS(), ...WEB("Route::middleware('auth')->"), ...PAGES('AuthenticateSession::class') },
+    flawed: [{ ...LARAVEL, ...USERS, ...ORDERS(), ...WEB(), ...PAGES('AuthenticateSession::class') }, { ...LARAVEL, ...USERS, ...ORDERS(), ...WEB(), ...PAGES('SetLocale::class', "remove: ['auth']") }] },
+  { rule: 'no-login-check', about: 'Django, a page that changes the person with this ID is no sign-up', sure: true,
+    fine: DJANGO_PERSON('people/new', 'request', 'User()'), flawed: DJANGO_PERSON('people/<int:user_id>', 'request, user_id', 'User.objects.get(pk=user_id)') },
+  { rule: 'no-login-check', about: 'Go, an address that sets up all tables again is no sign-up',
+    fine: [GO_START('adminOnly(setup)'), GO_START('signUp', 'person')],
+    flawed: [GO_START('setup'), { ...GO_START('setup'), 'main.go': GO_START('setup')['main.go'].replace(/`DROP TABLE [^`]*`/, 'dropUsersTable').replace(/`CREATE TABLE [^`]*`/, 'createUsersTable') }] },
   { rule: 'no-owner-check', about: 'Laravel, every page of the controller asks for a permission',
     fine: [
       { ...LARAVEL, ...USERS, ...API("Route::middleware('auth')->"), ...ORDERS('    public function __construct() {\n        $this->middleware(function ($request, $next) {\n            $this->checkPermission(Permission::SettingsManage);\n            return $next($request);\n        });\n    }') },
@@ -59,10 +79,13 @@ cases([
     flawed: [goApp('\tf.Group("/user", func() {\n\t\tf.Delete("/keys/{id}", deleteKey)\n\t})'), goApp('\tf.Group("/user", func() {\n\t\tf.Combo("/keys/{id}").Get(listKeys).Delete(deleteKey)\n\t})'), goApp('\tf.Group("/me", func() {\n\t\tf.Get("/keys", listKeys)\n\t}, reqToken())\n\tf.Delete("/keys/{id}", deleteKey)')] },
 ]);
 
+const GO_TASK = (check) => ({ 'main.go': `${GO_MAIN}func main() {\n\tf := flamego.Classic()\n\tf.Post("/sign-in", signIn)\n\tf.Get("/{owner}/tasks/{id}", runTask)\n\tf.Run()\n}\n\nfunc runTask(c flamego.Context, r *http.Request) {\n\towner := store.UserByName(c.Param("owner"))\n\t${check}\n\t\tc.ResponseWriter().WriteHeader(403)\n\t\treturn\n\t}\n\ttask := store.GetTask(owner.ID, c.Param("id"))\n\tstore.Delete(task)\n}\n` });
 const GO_OWNER = 'func withKey(c flamego.Context, db *sql.DB, viewer *User) { k := load(db, c.Param("id")); if k.UserID != viewer.ID { c.ResponseWriter().WriteHeader(403) } }\n';
 const owned = (check) => goApp(`\tf.Group("/user", func() {\n\t\tf.Group("/keys/{id: /[0-9]+/}", func() {\n\t\t\tf.Delete("", deleteKey)\n\t\t}${check})\n\t}, reqToken())`);
 
 cases([
+  { rule: 'no-owner-check', about: 'Go, another server proves with the secret of the owner that it may do this',
+    fine: GO_TASK('if r.URL.Query().Get("secret") != hashOf(owner.Salt) {'), flawed: GO_TASK('if !isLoggedIn(r) {') },
   { rule: 'no-owner-check', about: 'Go, a function in front of the group looks at the owner',
     fine: { 'main.go': owned(', withKey')['main.go'] + GO_OWNER }, flawed: { 'main.go': owned('')['main.go'] + GO_OWNER } },
   { rule: 'no-login-check', about: 'Go, the check is written on the spot',
@@ -140,6 +163,7 @@ cases([
 const EXPRESS = { express: '^5.1.0', jsonwebtoken: '^9.0.0' };
 // The library calls the function with an error when the token is wrong.
 const tokenCheck = (fn) => ({ 'src/auth.js': line("const jwt = require('jsonwebtoken');", 'module.exports = (req, res, next) => {', '  const token = req.headers.authorization;', `  jwt.verify(token, process.env.JWT_SECRET, ${fn}`, '};') });
+const HASHES = (...rows) => ({ 'requirements.txt': 'flask==3.1.0\n', 'hashes.py': line('import hashlib', 'from datetime import datetime', '', 'from shop import app, count', '', '', ...rows) });
 const PY_APP = (save, more = '') => ({
   'app/routes.py': line('from flask import Flask, request', 'from app.db import save_user', 'from app.password import Password', 'app = Flask(__name__)', '@app.route("/register", methods=["POST"])', 'def register():', '    password = request.form["password"]', `    save_user(request.form["name"], ${save})`, '    return "ok"'),
   'app/db.py': line('import sqlite3', 'db = sqlite3.connect("app.db")', 'def save_user(name, password):', '    db.execute("INSERT INTO users (name, password) VALUES (?, ?)", (name, password))'),
@@ -158,6 +182,9 @@ cases([
       tokenCheck('(err, decoded) => {\n    req.user = decoded;\n    next();\n  });'),
     ] },
   { rule: 'plain-text-password', about: 'Python, the password is hashed by a class of the app', fine: PY_APP('Password(password).get_hashed_password()'), flawed: PY_APP('password') },
+  { rule: 'fast-password-hash', about: 'Python, the function is about passwords, but it hashes something else',
+    fine: [HASHES('def authorize_login_password(email):', "    name = hashlib.sha1((email + app.config['SECRET_KEY']).encode()).hexdigest()", "    return count(f'pw-{name}')"), HASHES('def reset_password(email):', '    return hashlib.md5(f"{email}:{datetime.now()}".encode()).hexdigest()')],
+    flawed: [HASHES('def hash_password(text):', '    return hashlib.sha1(text.encode()).hexdigest()'), HASHES('def check_user_password(text, kept):', '    return hashlib.sha256(text.encode()).hexdigest() == kept')] },
   { rule: 'fast-password-hash', about: 'Python, a class of the app hashes passwords too fast', fine: PY_APP('Password(password).get_hashed_password()', 'hashlib.pbkdf2_hmac("sha256", text.encode(), os.urandom(16), 600000).hex()'), flawed: PY_APP('Password(password).get_hashed_password()') },
   { rule: 'broken-import', about: 'a page that a build tool made without its files',
     fine: [{ 'public/index.html': '<!doctype html><html lang="en"><head><title>A</title><link href="/_app/immutable/entry/start.DIUjEK4v.js" rel="modulepreload"></head><body></body></html>\n' }, { 'web/index.html': '<!doctype html><html lang="en"><head><title>A</title><script type="module" src="/assets/index-Bs_O-8AT.js"></script></head><body></body></html>\n' }],

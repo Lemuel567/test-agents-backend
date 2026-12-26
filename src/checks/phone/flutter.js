@@ -24,7 +24,10 @@ export function checkFlutter(project, packages, hit) {
   for (const file of project.files) {
     if (file.isTest) continue;
     if (file.name === 'pubspec.yaml') readPubspec(file, project, packages.filter((p) => p.file === file), hit);
-    else if (file.lang === 'dart') readScreens(file, hit);
+    else if (file.lang === 'dart') {
+      readScreens(file, hit);
+      readLog(file, hit);
+    }
   }
 }
 
@@ -36,6 +39,26 @@ function readPubspec(file, project, own, hit) {
     const packed = /^\s+-\s+["']?((?:[\w-]+\/)*[\w-]*\.env[\w.-]*)["']?\s*$/.exec(text)?.[1];
     if (packed && !/example|sample/i.test(packed)) hit('phone-env-inside', file, i + 1, 'likely', `${packed} is on the list of files that are packed into the app`);
   });
+}
+
+// print('login with $password'), debugPrint('pin: ' + pin). Every app with a log reader can show it, and so can crash reports.
+const WRITES_LOG = /(?<![\w.])(?:print|debugPrint|log|developer\.log|(?:_?logger|_?log|Logger\(\))\.\w+)\s*\(/g;
+const PRIVATE_NAME = /(?:^|[a-z_.])(?:password|passwd|pwd|passcode|pin|otp|cvv|secret|accesstoken|refreshtoken|authtoken|privatekey)$|^token$/i;
+
+function readLog(file, hit) {
+  if (file.isExample) return;
+  const code = withoutComments(file.text, 'dart');
+  for (const m of code.matchAll(WRITES_LOG)) {
+    const open = m.index + m[0].length - 1;
+    const end = closing(code, open);
+    if (end < 0 || end - open > 1000 || /\bkDebugMode\b[^;}]{0,120}$/.test(code.slice(Math.max(0, m.index - 200), m.index))) continue;
+    const inside = code.slice(open + 1, end - (code[end - 1] === ')' ? 1 : 0));
+    const values = [...inside.matchAll(/\$\{([^{}]{1,200})\}|\$(\w+)/g)].map((x) => x[1] ?? x[2]);
+    // Outside of the quotes: 'pin: ' + pin, or the value alone
+    values.push(...inside.replace(/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"/g, "''").split(/[+,]/));
+    const named = values.map((v) => v.trim().replace(/\.text(?:\.trim\(\))?$|\.toString\(\)$|[!?]+$/g, '').replace(/controller$/i, '')).find((v) => /^[\w.!?]+$/.test(v) && PRIVATE_NAME.test(v));
+    if (named) hit('personal-data-in-logs', file, file.lineAt(m.index), 'likely', `"${named}" is written to the log of the phone`);
+  }
 }
 
 const GONE = /\bsetState\s*\(|\bNavigator\s*\.\s*(?:of\s*\(\s*context\b|(?:push|pop)\w*\s*(?:<[^>()]*>)?\s*\(\s*context\b)|\bScaffoldMessenger\s*\.\s*of\s*\(\s*context\b/g;

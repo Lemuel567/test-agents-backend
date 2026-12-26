@@ -158,7 +158,6 @@ function shortestCircle(group, edges) {
 }
 
 function findUnused(project, facts, loaded, report) {
-  const all = project.all.map((f) => f.text).join('\n');
   // Files that are found by name while the app runs cannot be followed.
   if (/require\.context\(|import\.meta\.glob|fs\.readdirSync\([\s\S]{0,300}require\(|glob(?:Sync)?\([\s\S]{0,200}(?:require|import)\(/.test(project.codeText)) return;
   if (![...facts.values()].some((f) => f.imports.some((i) => i.source.startsWith('.') || i.source.startsWith('@/')))) return;
@@ -169,8 +168,7 @@ function findUnused(project, facts, loaded, report) {
     const base = file.name.replace(/\.\w+$/, '');
     if (ENTRY_NAME.test(base) || CONFIG_NAME.test(file.name) || ENTRY_PATH.test(path) || mains.has(file.name) || !file.dir) continue;
     // Pages, commands and models are often loaded by name.
-    const mentions = all.split(base).length - 1 - (file.text.split(base).length - 1);
-    if (mentions > 0 || f.routes.some((r) => r.next || r.nest)) continue;
+    if (f.routes.some((r) => r.next || r.nest) || project.all.some((other) => other !== file && other.text.includes(base))) continue;
     report({ rule: 'unused-file', file: path, line: 1, certainty: 'potential' });
   }
 }
@@ -186,7 +184,7 @@ function comesAlong(project, pkg, name) {
 
 function findMissingPackages(project, used, report) {
   const workspaceRoot = project.packages.find((p) => p.json.workspaces || project.byPath.has(p.dir ? `${p.dir}/pnpm-workspace.yaml` : 'pnpm-workspace.yaml'));
-  const text = project.all.filter((f) => f.name !== 'package.json' && f.lang !== 'lock' && !/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(f.path)).map((f) => f.text).join('\n');
+  const others = project.all.filter((f) => f.name !== 'package.json' && f.lang !== 'lock' && !/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(f.path));
   for (const pkg of project.packages) {
     const own = project.dependenciesOf(pkg);
     const above = project.packages.filter((p) => p !== pkg && (p.dir === '' || pkg.dir.startsWith(`${p.dir}/`))).map((p) => project.dependenciesOf(p));
@@ -205,7 +203,7 @@ function findMissingPackages(project, used, report) {
     for (const name of Object.keys(pkg.json.dependencies ?? {})) {
       if (everywhere.has(name) || SILENT_PACKAGE.test(name)) continue;
       const scripts = JSON.stringify({ ...pkg.json, dependencies: null, devDependencies: null, optionalDependencies: null, peerDependencies: null });
-      if (text.includes(name) || scripts.includes(name)) continue;
+      if (scripts.includes(name) || others.some((f) => f.text.includes(name))) continue;
       const line = pkg.file.lines.findIndex((l) => l.includes(`"${name}"`)) + 1;
       report({ rule: 'unused-dependency', file: pkg.file.path, line, certainty: 'potential', note: name });
     }

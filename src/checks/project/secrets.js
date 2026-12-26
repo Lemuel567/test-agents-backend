@@ -1,6 +1,6 @@
 // Looks for passwords and keys in every text file, including settings files and finished bundles.
 import { KEY_PATTERNS } from '../../engine/mask.js';
-import { HARMLESS_NAME, isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { HARMLESS_NAME, isEasyKey, isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { replaceComments } from '../text/reading.js';
 import { reportFirstAccounts } from '../first-accounts/index.js';
 
@@ -11,7 +11,7 @@ const PUBLIC_PREFIX = /^(VITE_|NEXT_PUBLIC_|REACT_APP_|EXPO_PUBLIC_|NUXT_PUBLIC_
 const USES_PUBLIC = ['astro', '@sveltejs/kit', '@rsbuild/core', '@builder.io/qwik', '@builder.io/qwik-city', '@qwik.dev/core', '@qwik.dev/router'];
 const isPublicSetting = (name, project) => PUBLIC_PREFIX.test(name) && (!name.startsWith('PUBLIC_') || project.hasPackage(...USES_PUBLIC));
 const PRIVATE_NAME = /SECRET|PRIVATE|PASSWORD|SERVICE_ROLE|SERVICE_KEY|DB_|DATABASE|MONGO|JWT_S|OPENAI|ANTHROPIC|SENDGRID|TWILIO_AUTH|SMTP/;
-const SAMPLE_ENV = /\.(example|sample|template|dist)(\.|$)|\.(defaults?|test|ci|schema)$|(example|sample|template)\.env$|^env\.(example|sample)/i;
+const SAMPLE_ENV = /\.(example|sample|template|dist)(\.|$)|\.(defaults?|test(?:ing)?|ci|travis|github|e2e|dusk[\w.]*|schema)$|(example|sample|template)\.env$|^env\.(example|sample)/i;
 const CONFIG_LANGS = new Set(['json', 'yaml', 'config', 'xml', 'env', 'terraform']);
 const NOT_CONFIG = /(^|\/)(package(-lock)?|composer|tsconfig[\w.]*|jsconfig|manifest|openapi|swagger|[\w.-]*schema[\w.-]*|angular|nx|turbo|lerna|renovate)\.(json|ya?ml)$|(^|\/)(locales?|i18n|lang|langs|translations?|messages)\/|(^|\/)(docker-)?compose[\w.-]*\.ya?ml$|(^|\/)\.github\//i;
 // Settings for tests, the list of places where Linux looks up names, and requests that show how an API is used
@@ -48,7 +48,7 @@ export default {
       if (/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(file.path) || file.lang === 'lock') continue;
       findKeys(file, project, report);
       if (file.lang === 'env') readEnv(file, project, report);
-      else if (CONFIG_LANGS.has(file.lang) && !NOT_CONFIG.test(file.path) && !NO_SECRETS.test(file.path) && !file.isTest) readConfig(file, report);
+      else if (CONFIG_LANGS.has(file.lang) && !NOT_CONFIG.test(file.path) && !NO_SECRETS.test(file.path) && !file.isTest) readConfig(file, project, report);
       if (/(^|\/)(firestore|storage|database)\.rules(\.json)?$/.test(file.path)) readFirebaseRules(file, report);
     }
     reportFirstAccounts(project, report);
@@ -100,6 +100,7 @@ function readEnv(file, project, report) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][\w.]*)\s*=\s*(["']?)(.*?)\2\s*(?:#.*)?$/.exec(text);
     if (!m || !m[3]) return;
     const [, name, , value] = m;
+    if (!isSample && !file.isExample && !file.isTest && isEasyKey(name, value) && !isRefused(value, project)) reportEasyKey(file, i + 1, name, value, report);
     if (isPublicSetting(name, project) && PRIVATE_NAME.test(name) && !/ANON|PUBLISHABLE|PUBLIC_KEY/.test(name) && !HARMLESS_NAME.test(name)) report({ rule: 'secret-in-public-setting', file: file.path, line: i + 1, certainty: isSample ? 'likely' : 'confirmed', note: name, secrets: [value] });
     const hasPassword = /:\/\/[^\s:/@]{1,200}:([^\s@]{1,200})@([^\s/]+)/.exec(value);
     const isSecret = (SECRET_FIELD.test(name.toLowerCase()) && looksLikeSecret(value, name)) || (hasPassword && !isSamplePassword(hasPassword[1], hasPassword[2])) || KEY_PATTERNS.some((k) => k.level !== 'public' && new RegExp(k.re.source).test(value) && !isMadeUp(value));
@@ -115,11 +116,29 @@ function readEnv(file, project, report) {
   else report({ rule: 'env-file-included', file: file.path, line: 1, certainty: 'likely', note });
 }
 
+// Settings for a developer's own computer or for tests may have an easy key.
+const AT_HOME = /(?:^|[/._-])(?:dev|development|local|test|tests|testing|e2e|ci|sample|example|demo)(?:[/._-]|$)|(?:^|\/)\.(?:github|gitlab|circleci|travis)/i;
+
+// Settings of tools that run the tests
+const FOR_TESTS = /(?:^|\/)(?:pyproject\.toml|setup\.cfg|tox\.ini|pytest\.ini|phpunit[\w.]*|jest[\w.-]*|vitest[\w.-]*|\.pre-commit[\w.-]*)$/i;
+
+// if key == "changethis": raise …, so the app does not start with it
+function isRefused(value, project) {
+  const text = value.trim();
+  if (!project.codeText.includes(text)) return false;
+  const quoted = `["'\`]${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'\`]`;
+  return new RegExp(`(?:[!=]=|\\bin|\\bis|\\bequals\\(|includes\\(|StartsWith\\(|startswith\\()[ \\t]{0,4}[[({]?[ \\t]{0,4}${quoted}|${quoted}[ \\t]{0,4}(?:[!=]=|\\bin\\b)`).test(project.codeText);
+}
+
+function reportEasyKey(file, line, name, value, report) {
+  report({ rule: 'easy-secret', file: file.path, line, certainty: AT_HOME.test(file.path) ? 'potential' : 'likely', note: `${name} is ${value.trim().length < 10 ? `only ${value.trim().length} characters long` : 'made of common words'}`, secrets: [value] });
+}
+
 // One of many short names in a list: "PASS": "Blockpass"
 const SHORT_NAME = /^\s*"[A-Z\d]{2,10}"\s*:\s*"[A-Z][\w .&'-]*",?\s*$/;
 const NEEDS_QUOTES = /\.(tf|tfvars|hcl|toml)$/;
 
-function readConfig(file, report) {
+function readConfig(file, project, report) {
   file.lines.forEach((text, i) => {
     const m = file.lang === 'xml'
       ? /<([\w.-]+)>([^<]{4,})<\/\1>|(?:name|key)="([\w.:-]+)"\s+(?:value|connectionString)="([^"]{4,})"/i.exec(text)
@@ -129,6 +148,7 @@ function readConfig(file, report) {
     const value = file.lang === 'xml' ? m[2] ?? m[4] : m[3];
     if (NEEDS_QUOTES.test(file.name) && !m[2]) return; // random_string.password.result points to another place.
     if (file.lang === 'json' && SHORT_NAME.test(text) && SHORT_NAME.test(file.lines[i - 1] ?? '') && SHORT_NAME.test(file.lines[i + 1] ?? '')) return;
+    if (/^(?:yaml|config|xml)$/.test(file.lang) || /(?:^|\/)(?:appsettings[\w.]*|config|settings|default|production)\.json$/i.test(file.path)) if (!file.isExample && !FOR_TESTS.test(file.path) && !/^test|testing|not[-_ ]?for[-_ ]?prod/i.test(value) && isEasyKey(name, value)) return isRefused(value, project) ? null : reportEasyKey(file, i + 1, name, value, report);
     if (SECRET_FIELD.test(name) && looksLikeSecret(value, name) && !(/(^|\/)(\.travis|\.gitlab-ci|\.circleci|\.github|test|ci)/.test(file.path) && SAYS_SAMPLE.test(value)) && !/^[\w-]*\.(json|ya?ml|pem|key|crt)$/.test(value)) report({ rule: 'hardcoded-secret', file: file.path, line: i + 1, certainty: file.isExample ? 'potential' : 'likely', note: `The value of "${name}" is written out`, secrets: [value] });
     const connection = /\b(?:password|pwd)\s*=\s*([^;"']{4,})/i.exec(text);
     if (connection && /(server|data source|host)\s*=/i.test(text) && looksLikeSecret(connection[1], 'password')) report({ rule: 'database-password-in-url', file: file.path, line: i + 1, certainty: 'confirmed', note: 'Connection text with a password', secrets: [connection[1]] });

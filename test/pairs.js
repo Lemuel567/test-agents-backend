@@ -19,8 +19,11 @@ export function cases(list) {
   for (const { rule, about, fine, flawed, pkg, sure } of list) {
     test(`${rule}: ${about}`, async () => {
       const shown = ({ hits }) => hits.filter((h) => h.rule === rule && !(sure && h.certainty === 'potential')).map((h) => `${h.rule} ${h.file}:${h.line} ${h.note ?? ''}`);
-      for (const files of [fine].flat()) assert.deepEqual(shown(await look(files, pkg)), [], 'the harmless code is reported');
-      for (const files of [flawed].flat()) assert.notDeepEqual(shown(await look(files, pkg)), [], 'the flaw is missed');
+      // All of them are tried, so that one run names every sample that goes wrong.
+      const wrong = [];
+      for (const [i, files] of [fine].flat().entries()) for (const hit of shown(await look(files, pkg))) wrong.push(`harmless code ${i + 1} is reported: ${hit}`);
+      for (const [i, files] of [flawed].flat().entries()) if (!shown(await look(files, pkg)).length) wrong.push(`flaw ${i + 1} is missed`);
+      assert.deepEqual(wrong, []);
     });
   }
 }

@@ -444,3 +444,31 @@ text = text.replace("<", "&lt;") // replace() changes every match, replaceFirst(
 
 == link-blocklist
 if (!Regex("(?i)(https?://|mailto:).*").matches(link)) link = "#"
+
+== login-without-password
+val user = users.findByName(name)
+if (user == null || !encoder.matches(password, user.password)) return ResponseEntity.status(401).build()
+
+== [ktor] login-without-password
+val user = users.findByName(name)
+if (user == null || !BCrypt.checkpw(password, user.password)) return@post call.respond(HttpStatusCode.Unauthorized)
+
+== logout-does-nothing
+request.getSession(false)?.invalidate()
+
+== [ktor] logout-does-nothing
+call.sessions.clear<UserSession>()
+
+== visitor-address-from-header
+// server.forward-headers-strategy=native in application.properties
+val address = request.remoteAddr
+
+== [ktor] visitor-address-from-header
+install(XForwardedHeaders) { useLastProxy() } // one server stands in front
+val address = call.request.origin.remoteHost
+
+== settings-in-answer
+return mapOf("version" to System.getenv("APP_VERSION"))
+
+== [ktor] settings-in-answer
+call.respond(mapOf("version" to System.getenv("APP_VERSION")))

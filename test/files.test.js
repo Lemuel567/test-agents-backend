@@ -81,6 +81,22 @@ test('a script that lies next to its smaller twin is a copy, unless the twin is 
   assert.deepEqual(read({ 'public/plugins/editor/package.json': '{ "name": "editor" }' }), ['js/shop.js']);
 });
 
+test('lists of translated texts are no program code', () => {
+  const list = "<?php\n\n/* Orders */\n\nreturn [\n    'title' => 'Bestellungen', // costs $5\n    'one' => ':count Bestellung',\n];\n";
+  assert.equal(notHandWritten('resources/lang/de/orders.php', list), 'translated texts');
+  assert.equal(notHandWritten('lang/pt-BR/admin/orders.php', list.replace('return [', 'declare(strict_types=1);\nreturn array(').replace('];', ');')), 'translated texts');
+  assert.equal(notHandWritten('config/orders.php', list), null);
+  assert.equal(notHandWritten('app/lang/choose.php', "<?php\n$_SESSION['lang'] = $_GET['lang'];\nreturn ['ok' => true];\n"), null);
+  assert.equal(notHandWritten('lang/de/orders.php', "<?php\nreturn ['title' => $_GET['title']];\n"), null);
+});
+
+test('the texts of translations are not kept in memory', () => {
+  const project = makeProject({ 'resources/lang/de/orders.php': "<?php\nreturn ['title' => 'Bestellungen'];\n", 'app/Order.php': '<?php\nclass Order {}\n' }, { pkg: null });
+  assert.deepEqual(project.files.map((f) => f.path), ['app/Order.php']);
+  assert.deepEqual(project.skippedFiles, [{ path: 'resources/lang/de/orders.php', reason: 'translated texts' }]);
+  assert.equal(project.byPath.get('resources/lang/de/orders.php').text, '');
+});
+
 test('pages that only hide the list of files are no pages of the app', () => {
   const text = '<!DOCTYPE html>\n<html>\n<head>\n<title>403 Forbidden</title>\n</head>\n<body><p>Directory access is forbidden.</p></body>\n</html>\n';
   assert.equal(notHandWritten('uploads/index.html', text), 'only hides the list of files');

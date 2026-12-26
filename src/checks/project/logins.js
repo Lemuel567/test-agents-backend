@@ -15,7 +15,9 @@ export const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
 export const SIGN_UP_NAME = /(^|[/_-])(register|registrations?|sign-?up)([/_-]|$)/i;
 // POST /create, whose code stores a new person together with a password
 const NEW_PERSON = /\b(?:create|add|insert|save|store|register|new)_?(?:new_?)?(?:users?|accounts?|customers?|members?|persons?)\b|\b(?:users?|accounts?|customers?|members?)\w{0,12}(?:\.|->|::)(?:create|insert\w*|add|save|store|register)\b|\bnew\s+(?:\w+\.)*(?:User|Account|Customer|Member)\w{0,8}\s*[({;]|\binsert\s+into\s+[\w.`"\[]*(?:users?|accounts?|customers?|members?)\b/i;
-export const signsUp = (code) => /pass(?:word|wd)?\b|pwd\b/i.test(code) && NEW_PERSON.test(code) && !/(?:old|current|existing)_?pass|\bdelete|\bremove/i.test(code);
+// POST /people/{id} changes somebody who is there already.
+export const isSignUp = (r) => Boolean(r.handler.signsUp) && !/[:<{[](?:\w+:)?\w*(?:id|pk)\b/i.test(r.path);
+export const signsUp = (code) => /pass(?:word|wd)?\b|pwd\b/i.test(code) && NEW_PERSON.test(code) && !/(?:old|current|existing)_?pass|\bdelete|\bremove|\b(?:create|drop)(?:\s+table|\w*tables?|_all)\b/i.test(code); // Setting up all tables is no sign-up.
 const LOGIN_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|auth|authenticate|token|session)s?\/?$/i;
 
 // "/mobileRegister" → "/mobile-Register", "/login.php" → "/login"
@@ -81,7 +83,7 @@ function asksForPassword(project, signUp) {
 }
 
 function checkPasswordRule(project, routes, report) {
-  const signUp = routes.find((r) => r.method === 'POST' && SIGN_UP_NAME.test(spacedPath(r.path))) ?? routes.find((r) => r.method === 'POST' && (SIGN_UP.test(r.path) || (r.handler.signsUp && !r.guards.length)));
+  const signUp = routes.find((r) => r.method === 'POST' && SIGN_UP_NAME.test(spacedPath(r.path))) ?? routes.find((r) => r.method === 'POST' && (SIGN_UP.test(r.path) || (isSignUp(r) && !r.guards.length)));
   if (!signUp || !project.hashesPasswords || PASSWORD_RULE.some((p) => p.test(project.codeText)) || !asksForPassword(project, signUp)) return;
   report({ rule: 'no-password-rule', file: signUp.file, line: signUp.line, certainty: 'likely', note: `${signUp.method} ${signUp.path}` });
 }

@@ -13,6 +13,46 @@ export function checkAnswers(fn, { project, report }) {
   checkCsv(fn, report);
 }
 
+// --- All fields of people, read by a function further on ---
+// export const all = () => User.find();  …  res.json(await all())
+const PEOPLE = /^(?:users?|accounts?|members?|customers?|admins?|students?|employees?|patients?|clients?|staff)(?:_?(?:model|repository|repo))?$/i;
+const READS_PEOPLE = /(?<![\w$])(?:this\.)?(?:(?:prisma|db|models?)\.)?(\w+)\.(?:find|findAll|findMany)\s*\(/g;
+const PICKS_FIELDS = /\.select\(|select\s*:|attributes\s*:|projection|exclude|omit|\.map\(|toObject|toPublic|\bdto\b/i;
+
+// The name of the table when a function gives back everything that it holds about people.
+function givesPeople(fn) {
+  for (const m of fn.text.matchAll(READS_PEOPLE)) {
+    if (!PEOPLE.test(m[1])) continue;
+    const open = m.index + m[0].length - 1;
+    const end = closing(fn.text, open);
+    if (end < 0 || PICKS_FIELDS.test(fn.text) || splitArguments(fn.text.slice(open + 1, end)).length > 1) return null;
+    const before = fn.text.slice(Math.max(0, m.index - 60), m.index);
+    const name = /\b(?:const|let|var)\s+(\w+)\s*=\s*(?:await\s+)?$/.exec(before)?.[1];
+    if (/(?:\breturn|=>)\s*(?:await\s+)?\(?$/.test(before) || (name && new RegExp(`\\breturn\\s+${name}\\s*(?:;|\\n|\\})`).test(fn.text))) return m[1];
+  }
+  return null;
+}
+
+export function checkPeople(fns, { project, report }) {
+  const isScript = (fn) => /^(?:javascript|typescript)$/.test(fn.lang);
+  if (project.hidesPasswords || !project.ask('people have passwords', (text) => /passw/i.test(text)) || project.ask('fields left out', (text) => /@Exclude\(/.test(text))) return;
+  const givers = new Map();
+  for (const fn of fns) if (isScript(fn) && !fn.routes.length && fn.name && /^\w{2,60}$/.test(fn.name)) givers.set(fn.name, givers.has(fn.name) ? null : givesPeople(fn)); // Two functions with one name: nobody knows which one is meant.
+  const names = [...givers].filter(([, table]) => table).map(([name]) => name);
+  if (!names.length) return;
+  const call = `(?:await\\s+)?(?:this\\.)?(?:\\w+\\.)?(${names.slice(0, 50).join('|')})\\(`;
+  for (const fn of fns) {
+    if (!isScript(fn) || !fn.routes.length || fn.isPage) continue;
+    const held = new RegExp(`\\b(?:const|let|var)\\s+(\\w+)\\s*=\\s*${call}`).exec(fn.text);
+    const direct = new RegExp(`\\.(?:json|send)\\(\\s*(?:\\{\\s*\\w+\\s*:\\s*)?${call}|\\breturn\\s+${call}`).exec(fn.text);
+    const later = held && !PICKS_FIELDS.test(fn.text) ? new RegExp(`\\.(?:json|send)\\(\\s*(?:\\{\\s*(?:\\w+\\s*:\\s*)?)?${held[1]}\\s*[,})]`).exec(fn.text) : null;
+    const m = direct ?? later;
+    if (!m) continue;
+    const name = direct ? direct[1] ?? direct[2] : held[2];
+    report({ rule: 'whole-user-sent', file: fn.file.path, line: fn.lineAt(m.index), certainty: 'likely', note: `${name}() gives back everything from ${givers.get(name)}, with every field` });
+  }
+}
+
 // res.set('Cache-Control', 'public, max-age=3600') on something that belongs to one person
 function checkCache(fn, report) {
   const m = /["'`](?:Cache-Control["'`]\s*\]?\s*[,:=]\s*(?:=\s*)?["'`])?[^"'`\n]*\bpublic\b[^"'`\n]*\b(?:s-)?max-?age\s*=\s*[1-9][^"'`\n]*["'`]|CacheControl\.maxAge\([^;]*?\.cachePublic\(\)|@cache_control\(\s*public\s*=\s*True/i.exec(fn.text);

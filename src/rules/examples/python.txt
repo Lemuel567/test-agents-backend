@@ -643,3 +643,52 @@ text = text.replace('<', '&lt;')  # without a number at the end, every match is 
 == link-blocklist
 if urlparse(link).scheme not in ('https', 'http', 'mailto'):
     link = '#'
+
+== login-without-password
+user = User.query.filter_by(email=email).first()
+if not user or not check_password_hash(user.password, password):
+    abort(401)
+
+== [django] login-without-password
+user = authenticate(request, username=name, password=password)
+if user is None:
+    return HttpResponse(status=401)
+
+== [fastapi] login-without-password
+user = db.query(User).filter(User.email == form.username).first()
+if not user or not password_hash.verify(form.password, user.password):
+    raise HTTPException(status_code=401)
+
+== logout-does-nothing
+session.clear()
+return redirect('/')
+
+== [django] logout-does-nothing
+logout(request)
+return redirect('/')
+
+== [fastapi] logout-does-nothing
+response.delete_cookie('session')
+
+== visitor-address-from-header
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)  # one server stands in front
+address = request.remote_addr
+
+== [django] visitor-address-from-header
+address = request.META['REMOTE_ADDR']
+
+== [fastapi] visitor-address-from-header
+# uvicorn main:app --proxy-headers --forwarded-allow-ips=10.0.0.1
+address = request.client.host
+
+== socket-any-site
+socketio = SocketIO(app, cors_allowed_origins=['https://shop.example'])
+
+== settings-in-answer
+return jsonify(version=os.environ['APP_VERSION'])
+
+== [django] settings-in-answer
+return JsonResponse({'version': os.environ['APP_VERSION']})
+
+== [fastapi] settings-in-answer
+return {'version': os.environ['APP_VERSION']}

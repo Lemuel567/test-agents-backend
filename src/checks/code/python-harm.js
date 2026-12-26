@@ -195,7 +195,8 @@ export function createPythonHarm({ env, hit, line, bad, upTo, changes, command, 
     const way = isNew ? String(env.fixedOf(args[0] ?? [])?.value ?? '') : path.slice(8, -2);
     const rest = isNew ? args.slice(1) : args;
     const isPassword = rest.some((a) => /passw|passwd|\bpwd\b/i.test(info.text.slice(a.s, a.e)) || inputsIn(a).some((x) => /passw|\bpwd\b/i.test(x.from)));
-    const isMadeForThem = /pass(?:word|wd)/i.test(`${fn.cls?.name ?? ''} ${fn.name}`); // class Password: def _make_hash(self, text)
+    // def hash_password(text), class Password: def _make_hash(self, text). Not def reset_password(email), which makes a code.
+    const isMadeForThem = /(?:^|_)(?:hash|encrypt|encod|digest|crypt|make|check|verif|valid|compare|set|store|save|salt)\w*pass(?:word|wd)|pass(?:word|wd)_?(?:hash|encrypt|encod|digest|crypt|check|verif|valid|compar|salt)/i.test(fn.name) || (/pass(?:word|wd)/i.test(fn.cls?.name ?? '') && /hash|encrypt|encod|digest|crypt|check|verif/i.test(fn.name));
     if ((isPassword || isMadeForThem) && way) hit('fast-password-hash', line(v), 'likely', `Uses ${way}`);
     else if (/^(?:md5|sha-?1)$/i.test(way) && !WRITTEN_FOR_CACHE.test(`${textOf(info, v)} ${env.text.slice(0, 600)}`)) hit('weak-hash', line(v), 'potential', `Uses ${way}`);
   }

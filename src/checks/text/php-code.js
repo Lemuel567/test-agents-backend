@@ -1,5 +1,5 @@
 // Splits PHP files into statements, and finds the functions and methods in them.
-import { closing, DEEPEST, LONGEST, splitArguments } from './reading.js';
+import { closing, DEEPEST, pieces, splitArguments } from './reading.js';
 
 // Keeps only the PHP parts of a file. Everything else becomes spaces, so positions stay the same.
 function phpOnly(text) {
@@ -30,23 +30,35 @@ function statements(text) {
   let depth = 0;
   let level = 0;
   let names = 0; // Inside $order->{…}
-  const start = () => (current ??= { line, code: '', bare: '', strings: [], level });
+  const start = () => (current ??= { line, level, strings: NO_TEXTS, ...pieces() });
   const push = (c, bare = c) => {
-    if (!current && /\s/.test(c)) return;
-    start();
-    if (current.code.length > LONGEST || depth > DEEPEST) return;
-    current.code += c;
-    current.bare += bare;
+    if (!current && !c.trim()) return;
+    if (depth <= DEEPEST) start().add(c, bare);
+    else start();
+  };
+  // Letters that mean nothing here are taken together, up to the next sign that does.
+  const run = (pattern, blank) => {
+    pattern.lastIndex = i;
+    if (!pattern.test(text)) return false;
+    const whole = text.slice(i, pattern.lastIndex);
+    i = pattern.lastIndex;
+    const plain = current ? whole : whole.trimStart();
+    if (plain && depth <= DEEPEST) start().addLetters(plain, blank ? ' '.repeat(plain.length) : plain);
+    else if (plain) start();
+    return true;
   };
   const finish = (end) => {
-    if (current?.code.trim()) out.push({ ...current, end });
+    const { code = '', bare = '' } = current?.ready() ?? {};
+    if (code.trim()) out.push({ line: current.line, code, bare, strings: current.strings, level: current.level, end });
     current = null;
   };
   while (i < text.length) {
+    if (run(PLAIN)) continue;
     const c = text[i];
     const two = text.slice(i, i + 2);
     if (two === '//' || (c === '#' && text[i + 1] !== '[')) {
-      while (i < text.length && text[i] !== '\n') i++;
+      const lineEnd = text.indexOf('\n', i);
+      i = lineEnd < 0 ? text.length : lineEnd;
       continue;
     }
     if (two === '/*') {
@@ -57,11 +69,12 @@ function statements(text) {
       continue;
     }
     if (c === '"' || c === "'" || c === '`') {
-      start();
-      const from = current.code.length;
+      const from = start().size;
+      const opens = i;
       push(c);
       i++;
       while (i < text.length && text[i] !== c) {
+        if (run(IN_QUOTES[c], true)) continue;
         if (text[i] === '\\') {
           push(text.slice(i, i + 2), '  ');
           i += 2;
@@ -79,7 +92,8 @@ function statements(text) {
       }
       push(c);
       i++;
-      current.strings.push({ start: from, end: current.code.length, quote: c, value: current.code.slice(from + 1, -1) });
+      if (current.strings === NO_TEXTS) current.strings = [];
+      current.strings.push({ start: from, end: current.size, quote: c, value: text.slice(opens + 1, Math.max(opens + 1, opens + current.size - from - 1)) });
       continue;
     }
     if (c === '\n') line++;
@@ -88,7 +102,7 @@ function statements(text) {
     if (c === ';' && depth === 0) {
       push(c);
       finish(';');
-    } else if (c === '{' && /(?:->|::|(?<![\w$])\$)\s*$/.test(current?.bare.slice(-8) ?? '')) {
+    } else if (c === '{' && /(?:->|::|(?<![\w$])\$)\s*$/.test(current?.lastOf(8) ?? '')) {
       push(c); // $order->{$name} = 1
       names++;
     } else if (c === '}' && names) {
@@ -102,13 +116,16 @@ function statements(text) {
     } else if (c === '}') {
       finish('}');
       level = Math.max(0, level - 1);
-      out.push({ line, code: '}', bare: '}', strings: [], level, end: '}' });
+      out.push({ line, code: '}', bare: '}', strings: NO_TEXTS, level, end: '}' });
     } else push(c);
     i++;
   }
   finish('');
   return out;
 }
+const NO_TEXTS = Object.freeze([]);
+const PLAIN = /[^/#"'`\n()[\]{};]+/y;
+const IN_QUOTES = { '"': /[^"\\\n${]+/y, "'": /[^'\\\n]+/y, '`': /[^`\\\n${]+/y };
 
 /** Whether this place of a statement stands between quotes inside the text that the statement puts together: "WHERE day = '$year-$month'" */
 export function isQuoted(s, at) {
@@ -137,7 +154,16 @@ const namesIn = (params) => splitArguments(params).map((p) => /\$(\w+)/.exec(p)?
 // One file: its statements, its code as one text, and its functions with their class, values and range.
 export function readPhp(file) {
   const list = statements(phpOnly(file.text));
-  const info = { file, list, whole: list.map((s) => s.code).join('\n'), functions: new Map(), closures: new Map() };
+  const whole = list.map((s) => s.code).join('\n');
+  // Each statement as a part of the whole text takes far less memory than a text of its own.
+  let at = 0;
+  for (const s of list) {
+    const isBare = s.bare === s.code;
+    s.code = whole.slice(at, at + s.code.length);
+    if (isBare) s.bare = s.code;
+    at += s.code.length + 1;
+  }
+  const info = { file, list, whole, functions: new Map(), closures: new Map() };
   const endOf = (i) => {
     const k = list.findIndex((s, at) => at > i && s.code === '}' && s.level === list[i].level);
     return k < 0 ? list.length : k;
