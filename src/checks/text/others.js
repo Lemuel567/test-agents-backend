@@ -14,7 +14,7 @@ const JVM = ['java', 'kotlin', 'scala'];
 const PATTERNS = [
   [JVM, /new\s+ObjectInputStream\s*\(|ObjectInputStream\(/, 'unsafe-deserialization', 'potential', 'ObjectInputStream can run code hidden in the data'],
   [JVM, /MessageDigest\.getInstance\(\s*"(?:MD5|SHA-?1)"/, 'weak-hash', 'potential', 'Uses MD5 or SHA-1'],
-  [JVM, /Cipher\.getInstance\(\s*"(?:(?:DES|DESede|RC2|RC4|ARCFOUR|Blowfish)\b[^"]*|AES|(?!RSA\b)\w+\/ECB\/\w+)"/i, 'weak-encryption', 'confirmed', 'Uses DES, RC4 or ECB mode. "AES" alone also means ECB'],
+  [JVM, /Cipher\.getInstance\(\s*"(?:(?:DES|DESede|RC2|RC4|ARCFOUR|Blowfish)\b[^"]*|AES|(?!RSA\b)\w+\/ECB\/\w+)"|\b(?:KeyGenerator|SecretKeyFactory)\.getInstance\(\s*"(?:DES|DESede|RC2|RC4|ARCFOUR|Blowfish)"/i, 'weak-encryption', 'confirmed', 'Uses DES, RC4 or ECB mode. "AES" alone also means ECB'],
   [['csharp'], /\b(?:DES|TripleDES|RC2)\w*\.Create\(|new\s+(?:DES|TripleDES|RC2)\w*\(|CipherMode\.ECB\b/, 'weak-encryption', 'confirmed', 'Uses DES, RC2 or ECB mode'],
   [['go'], /\bdes\.New(?:TripleDES)?Cipher\(|\brc4\.NewCipher\(/, 'weak-encryption', 'confirmed', 'Uses DES or RC4'],
   [['ruby'], /OpenSSL::Cipher(?:::\w+)?\.new\(\s*['"](?:(?:des|rc2|rc4|bf|cast)\b[^'"]*|[^'"]*-ecb)['"]/i, 'weak-encryption', 'confirmed', 'Uses an old cipher or ECB mode'],
@@ -191,10 +191,10 @@ function checkFile(file, seen, report, project) {
   // Secrets and codes in assignments.
   const assign = /\b(\w+)\s*(?::\s*[\w?<>]+\s*)?(?:=|:=|:)\s*@?(["'])([^"'\n]{4,200})\2/g;
   for (const m of code.matchAll(assign)) if (SECRET_FIELD.test(m[1]) && !SECRET_WORD.test(m[3]) && looksLikeSecret(m[3], m[1])) hit('hardcoded-secret', m.index, 'likely', `The value of "${m[1]}" is written out`, [m[3]]);
-  const random = { java: /new\s+Random\(|Math\.random\(/, kotlin: /\bRandom\.next|Math\.random\(/, csharp: /new\s+Random\(|\bRandom\.Shared\b/, go: /\brand\.(?:Int|Read|Seed|Intn)/, ruby: /(?<!SecureRandom\.)\brand\(|\bRandom\.rand/, c: /\brand\(\)/, dart: /\bRandom\(\)/ }[file.lang];
-  if (random && !(file.lang === 'go' && /"crypto\/rand"/.test(code))) {
+  const random = { c: /\brand\(\)/, dart: /\bRandom\(\)/ }[file.lang]; // The other languages: see code/random.js
+  if (random) {
     // Random random = new Random();  …  int otp = random.nextInt(900000)
-    const made = /^(?:java|kotlin|csharp|dart)$/.test(file.lang) ? [...code.matchAll(/(?<![\w.])(\w+)\s*(?::\s*Random\s*)?=\s*(?:new\s+)?Random\(\s*\)/g)].map((m) => m[1]) : [];
+    const made = file.lang === 'dart' ? [...code.matchAll(/(?<![\w.])(\w+)\s*(?::\s*Random\s*)?=\s*(?:new\s+)?Random\(\s*\)/g)].map((m) => m[1]) : [];
     const isRandom = (value) => random.test(value) || made.some((name) => new RegExp(`(?<![\\w.])${name}\\.[nN]ext`).test(value));
     for (const m of code.matchAll(/\b(\w*(?:[tT]oken|[oO]tp|OTP|[sS]ecret|[pP]assword|[rR]esetCode|[vV]erificationCode|[sS]essionId))\b[^=\n]{0,20}=\s*([^;\n]+)/g)) if (isRandom(m[2])) hit('predictable-token', m.index, 'likely', `"${m[1]}" comes from an ordinary random generator`);
   }

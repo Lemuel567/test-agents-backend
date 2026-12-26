@@ -1,25 +1,26 @@
 // Questions to a directory of users (LDAP), to XML files (XPath) and to MongoDB that are put together from text, in every language.
+import { FLOW_LANGS } from '../code/read.js';
 import { brief, withoutComments } from './reading.js';
 
 const CODE = /^(javascript|typescript|python|php|java|kotlin|scala|csharp|go|ruby)$/;
-const LDAP = /ldap|DirectorySearcher|javax\.naming\.directory|InitialDirContext|\bSearchControls\b/i;
-const XPATH = /xpath|SelectSingleNode|SelectNodes|selectNodes|\b(?:xml|html)query\b/i;
+export const LDAP = /ldap|DirectorySearcher|javax\.naming\.directory|InitialDirContext|\bSearchControls\b/i;
+export const XPATH = /xpath|SelectSingleNode|SelectNodes|selectNodes|\b(?:xml|html)query\b/i;
 // MongoDB runs the text behind $where as code.
 const WHERE = /["'`]?\$where["'`]?\s*(?:=>|:|,)\s*[@$fr]{0,2}$/;
 // Scripts that click through pages or collect them also use XPath, but nobody's input is at stake there.
-const ROBOT = /selenium|webdriver|playwright|puppeteer|cypress|scrapy|appium|document\.evaluate/i;
+export const ROBOT = /selenium|webdriver|playwright|puppeteer|cypress|scrapy|appium|document\.evaluate/i;
 const CLEANS_LDAP = /escape_?filter|ldap_escape|EscapeFilter|filterEncode|encodeForLDAP|escape_?ldap|ldap-escape|LdapFilterEncode|ldapEscape|Filter\.escape\(/i;
 const CLEANS_XPATH = /escape_?xpath|xpath_?escape|encodeForXPath|XPathVariable|setXPathVariableResolver|quote_?xpath|XsltArgumentList/i;
 
 const FROM_REQUEST = /\breq(?:uest)?\.(?:body|query|params|args|form|json|values|GET|POST)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b|\bparams\[|getParameter\(|Request\.(?:Query|Form)|\br\.(?:FormValue|URL)/;
-const TYPED = /user|name|login|mail|uid|account|query|search|input|filter|term|pass|group|\bq\b/i;
+export const TYPED = /user|name|login|mail|uid|account|query|search|input|filter|term|pass|group|\bq\b/i;
 const FIXED = /^(?:"[^"]*"|'[^']*')$|^[A-Z][A-Z0-9_.]+$|^\d+$|config|settings|environ|process\.env|base_?dn|_dn\b|domain/;
 
 // "(uid=" and "(&(objectClass=user)(sAMAccountName=": text that ends just where a value belongs.
-const LDAP_SPOT = /\(\s*[\w;.-]+\s*[~<>]?=\s*\*?$/;
-const LDAP_TEXT = /^\s*\(\s*(?:[&|!]\s*\(\s*)*[\w;.-]+\s*[~<>]?=/;
-const XPATH_SPOT = /(?:=|,)\s*(?:\\?["'])?$/;
-const XPATH_TEXT = /\/{1,2}[\w*:@.-]+(?:\/[\w*:@.-]+)*\s*\[/;
+export const LDAP_SPOT = /\(\s*[\w;.-]+\s*[~<>]?=\s*\*?$/;
+export const LDAP_TEXT = /^\s*\(\s*(?:[&|!]\s*\(\s*)*[\w;.-]+\s*[~<>]?=/;
+export const XPATH_SPOT = /(?:=|,)\s*(?:\\?["'])?$/;
+export const XPATH_TEXT = /\/{1,2}[\w*:@.-]+(?:\/[\w*:@.-]+)*\s*\[/;
 
 export default {
   id: 'lookups',
@@ -31,11 +32,11 @@ export default {
   async run({ project, report }) {
     for (const file of project.files) {
       if (!usable(file)) continue;
-      const look = [
+      const look = FLOW_LANGS.includes(file.lang) ? [] : [ // For those see code/sinks.js
         [LDAP.test(file.text) && !CLEANS_LDAP.test(file.text), LDAP_TEXT, LDAP_SPOT, 'ldap-injection'],
         [XPATH.test(file.text) && !CLEANS_XPATH.test(file.text) && !ROBOT.test(file.text), XPATH_TEXT, XPATH_SPOT, 'xpath-injection'],
       ].filter(([isUsed]) => isUsed);
-      if (file.lang === 'ruby' && look.length) findRubyFilters(file, report);
+      if (file.lang === 'ruby' && LDAP.test(file.text)) findRubyFilters(file, report);
       const runsScripts = !/script$/.test(file.lang) && file.text.includes('$where'); // JavaScript has its own check for this.
       if (!look.length && !runsScripts) continue;
       for (const { text, holes, index } of textsWithHoles(file)) {

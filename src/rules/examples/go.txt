@@ -84,6 +84,14 @@ w.Header().Set("Access-Control-Allow-Origin", "https://your-app.com")
 == weak-login-cookie
 http.SetCookie(w, &http.Cookie{Name: "login", Value: id, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 
+== cookie-not-secure
+http.SetCookie(w, &http.Cookie{Name: "language", Value: value, Secure: true})
+
+== session-entry-from-input
+if name == "theme" || name == "language" {
+	session.Values[name] = value
+}
+
 == login-cookie-not-signed
 session.Values["userId"] = user.ID
 err := session.Save(r, w)

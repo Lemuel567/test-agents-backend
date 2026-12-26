@@ -93,6 +93,12 @@ cookie<UserSession>("login") {
     cookie.extensions["SameSite"] = "lax"
 }
 
+== cookie-not-secure
+cookie.secure = true
+
+== session-entry-from-input
+if (name in setOf("theme", "language")) request.session.setAttribute(name, value)
+
 == login-cookie-not-signed
 request.session.setAttribute("userId", user.id)
 

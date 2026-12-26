@@ -129,6 +129,14 @@ session_set_cookie_params(['httponly' => true, 'secure' => true, 'samesite' => '
 == [laravel] weak-login-cookie
 return response($page)->cookie('login', $id, 60, secure: true, httpOnly: true, sameSite: 'lax');
 
+== cookie-not-secure
+setcookie('language', $value, ['secure' => true, 'httponly' => true, 'samesite' => 'Lax']);
+
+== session-entry-from-input
+if (in_array($name, ['theme', 'language'], true)) {
+    $_SESSION[$name] = $value;
+}
+
 == login-cookie-not-signed
 $_SESSION['user_id'] = $user['id'];
 

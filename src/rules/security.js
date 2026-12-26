@@ -329,6 +329,20 @@ export default {
     fix: 'Set httpOnly, secure and sameSite on every login cookie.',
     example: "res.cookie('session', id, { httpOnly: true, secure: true, sameSite: 'lax' })",
   },
+  'cookie-not-secure': {
+    field, severity: 'low', cwe: 'CWE-614', cvss: V('AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N'),
+    title: 'A cookie also travels over unprotected connections',
+    why: 'With "secure" switched off, the browser also sends this cookie over plain HTTP, for example in an open Wi-Fi. Others there can read it.',
+    fix: 'Switch "secure" on. Chrome and Firefox also accept such cookies on localhost while you build the app.',
+    example: "res.cookie('lang', 'en', { secure: true, sameSite: 'lax' })",
+  },
+  'session-entry-from-input': {
+    field, severity: 'medium', cwe: 'CWE-501', cvss: V('AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:H/A:N'),
+    title: 'Visitors choose which entry of the session is written',
+    why: 'The app trusts what is in the session. Whoever can choose the name of the entry can overwrite another one, such as their user number or their role.',
+    fix: 'Use fixed names, or accept only names from a list of your own.',
+    example: "if (!['lang', 'theme'].includes(req.body.name)) return res.sendStatus(400)\nreq.session[req.body.name] = req.body.value",
+  },
   'cookie-for-subdomains': {
     field, severity: 'low', cwe: 'CWE-668', cvss: V('AV:N/AC:H/PR:L/UI:R/S:U/C:L/I:L/A:N'),
     title: 'The login cookie goes to every subdomain',

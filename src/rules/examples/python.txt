@@ -117,6 +117,13 @@ SESSION_COOKIE_SECURE = True  # in settings.py
 == [fastapi] weak-login-cookie
 response.set_cookie('login', value, httponly=True, secure=True, samesite='lax')
 
+== cookie-not-secure
+response.set_cookie("language", value, secure=True)
+
+== session-entry-from-input
+if name in ("theme", "language"):
+    session[name] = value
+
 == login-cookie-not-signed
 session['user_id'] = user.id
 

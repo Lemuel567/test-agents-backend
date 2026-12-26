@@ -9,7 +9,12 @@ const FRAMEWORKS = ['react-native', 'expo', '@capacitor/core', 'cordova-android'
 // What only code for a phone brings in.
 const PHONE_CODE = { dart: /package:flutter\//, swift: /^[ \t]*import\s+UIKit\b/m, kotlin: /^[ \t]*import\s+androidx?\./m, java: /^[ \t]*import\s+androidx?\./m };
 
-export const isPhoneApp = (project) => project.hasPackage(...FRAMEWORKS)
+const answers = new WeakMap(); // Many checks ask, some of them for every file.
+export function isPhoneApp(project) {
+  if (!answers.has(project)) answers.set(project, looksLikePhoneApp(project));
+  return answers.get(project);
+}
+const looksLikePhoneApp = (project) => project.hasPackage(...FRAMEWORKS)
   || project.files.some((f) => !f.isTest && PHONE_CODE[f.lang]?.test(f.text))
   || project.files.some((f) => !f.isTest && (f.name === 'AndroidManifest.xml' || (/(^|[/-])Info\.plist$/.test(f.path) && /LSRequiresIPhoneOS|UILaunch|UIApplicationSceneManifest/.test(f.text)) || (f.name === 'pubspec.yaml' && /^[ \t]+sdk:\s*flutter/m.test(f.text))))
   || project.all.some((f) => f.name === 'project.pbxproj' && /SDKROOT = iphoneos/.test(f.text));

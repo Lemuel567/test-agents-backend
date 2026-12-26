@@ -1,7 +1,8 @@
 // Where input does harm in Java, Kotlin, C#, Go and Ruby: queries, commands, files, pages, addresses and code.
+import { LDAP, LDAP_SPOT, LDAP_TEXT, ROBOT, TYPED, XPATH, XPATH_SPOT, XPATH_TEXT } from '../text/lookups.js';
 import { brief, sureOfPage, VALUE_SPOT } from '../text/reading.js';
-import { shortPath } from './follow.js';
-import { FORMATS, looksLikeQuery } from './names.js';
+import { checkAlgorithm } from './algorithms.js';
+import { FORMATS, looksLikeQuery, shortPath } from './names.js';
 import { holds } from './text.js';
 import { each, isNumberType, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
@@ -84,6 +85,14 @@ const READS_OBJECTS = {
 };
 READS_OBJECTS.kotlin = READS_OBJECTS.java;
 
+const SESSION_ENTRY = /(?:^|\.)(?:\w*[sS]ession|getSession\(\))\.(?:setAttribute|putValue|SetString|SetInt32|Set)\(\)$/;
+
+const SEARCHES_IN_TEXT = [
+  { needs: LDAP, shape: LDAP_TEXT, spot: LDAP_SPOT, rule: 'ldap-injection' },
+  { needs: XPATH, shape: XPATH_TEXT, spot: XPATH_SPOT, rule: 'xpath-injection' },
+];
+const searchesIn = (info) => (info.searches ??= SEARCHES_IN_TEXT.filter((x) => x.needs.test(info.text) && (x.needs === LDAP || !ROBOT.test(info.text))));
+
 const isLooseText = (v) => v.kind === 'text' || v.kind === 'num' || v.kind === 'sym' || v.kind === 'block';
 const isFixed = (v) => isLooseText(v) ? !v.parts?.some((p) => typeof p !== 'string') : v.kind === 'name' && /^[A-Z][A-Z0-9_]+$/.test(v.steps.at(-1)?.name ?? v.name);
 
@@ -108,12 +117,16 @@ export function checkSinks(s, env, hit) {
   assigned(seq);
   answered();
 
-  // --- Queries built from text ---
+  // --- Queries, and searches in directories (LDAP) and XML files (XPath), that are built from text ---
   function queries(list, outer, step = null, v = null) {
     for (let k = 0; k < list.length; k++) {
       const t = list[k];
       if (t.op !== undefined) continue;
-      if (t.kind === 'text' && looksLikeQuery(plainOf(t.word, '1'))) built(t, list, k, outer, step, v);
+      if (t.kind === 'text') {
+        const plain = plainOf(t.word, '1');
+        if (looksLikeQuery(plain)) built(t, list, k, step, v);
+        else for (const look of searchesIn(info)) if (look.shape.test(plain)) searches(look, t, holesOf(t, list, k, step, v));
+      }
       for (const a of t.args ?? []) queries(a, t, t, t);
       for (const p of t.parts ?? []) if (typeof p !== 'string') queries(p, t);
       t.steps.forEach((x) => {
@@ -123,12 +136,13 @@ export function checkSinks(s, env, hit) {
     }
   }
 
-  function built(t, list, k, outer, step, v) {
+  // The values that become part of a text, each with the text in front of it.
+  function holesOf(t, list, k, step, v) {
     const holes = [];
     let plain = '';
     for (const p of t.parts) if (typeof p === 'string') plain += p; else holes.push({ seq: p, before: plain });
     const path = v && step ? pathOf(v, step === v ? 0 : v.steps.indexOf(step) + 1) : '';
-    if (lang === 'csharp' && holes.length && SAFE_QUERY.test(path)) return;
+    if (lang === 'csharp' && holes.length && SAFE_QUERY.test(path)) return [];
     for (let i = k + 1; i < list.length && list[i].op === '+'; i += 2) {
       const next = list[i + 1];
       if (!next || next.op !== undefined) break;
@@ -148,19 +162,42 @@ export function checkSinks(s, env, hit) {
       if (x.args[0][0]?.kind === 'text' && x.args[0].length === 1) plain += plainOf(x.args[0][0].word);
       else holes.push({ seq: x.args[0], before: plain });
     }
+    return holes;
+  }
+
+  function searches({ rule, spot }, t, all) {
+    const holes = all.filter((h) => spot.test(h.before));
+    const found = holes.map((h) => inputsIn(h.seq).find((x) => !x.safeFor.has('search') && !checked(x))).find(Boolean);
+    if (found) hit(rule, line(t), 'likely', `${env.name(found)} becomes part of the question`);
+    else {
+      const weak = holes.find((h) => changes(h.seq) && !isCleaned(h.seq, 'search') && TYPED.test(textOfAll(h.seq)));
+      if (weak) hit(rule, line(t), 'potential', `${brief(textOfAll(weak.seq))} becomes part of the question`);
+    }
+  }
+  function textOfAll(list) {
+    return info.text.slice(list.find((x) => x.op === undefined).s, list.findLast((x) => x.op === undefined).e);
+  }
+  // Input, but made harmless for this use
+  function isCleaned(list, use) {
+    const own = inputsIn(list);
+    return own.length > 0 && own.every((x) => x.safeFor.has(use));
+  }
+
+  function built(t, list, k, step, v) {
+    const holes = holesOf(t, list, k, step, v);
     if (!holes.length) return;
     const found = holes.map((h) => inputsIn(h.seq).find((x) => !x.safeFor.has('sql') && !checked(x))).find(Boolean);
     if (found) hit('sql-injection', line(t), 'likely', `${env.name(found)} goes into the query`);
     else {
-      const weak = holes.find((h) => VALUE_SPOT.test(h.before) && changes(h.seq));
-      if (weak) hit('sql-string-building', line(t), /['"]%?\s*$/.test(weak.before) ? 'likely' : 'potential', `${brief(info.text.slice(weak.seq.find((x) => x.op === undefined).s, weak.seq.findLast((x) => x.op === undefined).e))} is joined into the query`);
+      const weak = holes.find((h) => VALUE_SPOT.test(h.before) && changes(h.seq) && !isCleaned(h.seq, 'sql'));
+      if (weak) hit('sql-string-building', line(t), /['"]%?\s*$/.test(weak.before) ? 'likely' : 'potential', `${brief(textOfAll(weak.seq))} is joined into the query`);
     }
   }
 
   // Whether a value can be something else each time: not a constant, a number or a "?".
   function changes(list) {
     return list.some((x) => {
-      if (x.op !== undefined || isFixed(x)) return false;
+      if (x.op !== undefined || isFixed(x) || env.fixedOf([x])) return false;
       if (x.cast && isNumberType(x.cast)) return false;
       if (x.kind === 'name' && !x.args && !x.steps.length && isNumberType(env.typeOf(x.name))) return false;
       if (/(?:^|\.)(?:join|Join|repeat|placeholders?|size|length|\w+Name|\w*TABLE\w*|quote\w*|sanitize\w*|to_i|toString\(\)\.length)(?:\(\))?$|^(?:this\.)?\w*(?:[tT]able|[cC]olumns?|[sS]chema|[lL]imit|[oO]ffset|[pP]refix)\w*$/.test(pathOf(x))) return false;
@@ -196,6 +233,7 @@ export function checkSinks(s, env, hit) {
       hit('sql-injection', line(v), isPlain || isWhole ? 'potential' : 'likely', `${env.name(from)} goes into the query`);
     }
     commands(path, args, v, own);
+    if (JVM[lang]) checkAlgorithm(path, args, v, env, hit);
     if (SEARCHES.test(path) && /mongo|bson/i.test(info.text)) { // Mongo: { "name": { "$ne": "" } } sent in place of a name
       const from = args.map((a) => bad(a, 'code')).find((x) => x?.isWhole && !x.isObject && /^(?:primitive\.|bson\.)[MD]$|^map\[|^interface|^Map<|Document$|^JObject$/.test(x.type ?? ''));
       if (from) hit('nosql-injection', line(v), 'likely', `${env.name(from)} goes into the search as it was sent`);
@@ -242,7 +280,13 @@ export function checkSinks(s, env, hit) {
       const from = args.map((a) => bad(a, 'data')).find(Boolean);
       if (from) hit('unsafe-deserialization', line(v), 'likely', `${env.name(from)} is turned into objects. This can run code hidden in the data`);
     }
+    if (SESSION_ENTRY.test(path) && args.length === 2 && !own()) sessionEntry(args[0], v);
     pages(path, args, v);
+  }
+
+  function sessionEntry(name, v) {
+    const from = name.length === 1 || name[0]?.parts?.length < 2 ? bad(name, 'code') : null;
+    if (from) hit('session-entry-from-input', line(v), 'likely', `${env.name(from)} decides which entry is written`);
   }
 
   function upTo(v, n) {
@@ -253,7 +297,11 @@ export function checkSinks(s, env, hit) {
   function commands(path, args, v, own) {
     if (JVM[lang]) {
       const isRun = /^(?:Runtime\.getRuntime\(\)|\w+)\.exec\(\)$/.test(path) && /Runtime/.test(info.text);
-      if ((isRun || /^new ProcessBuilder\(\)$|^ProcessBuilder\(\)$/.test(path) || (/\.command\(\)$/.test(path) && /ProcessBuilder/.test(info.text))) && !own()) command(v, args, path);
+      if (isRun && !own()) {
+        command(v, args.slice(0, 1), path); // exec(command, settings, folder)
+        const from = args[1] && bad(args[1], 'shell');
+        if (from) hit('command-injection', line(v), 'likely', `${env.name(from)} goes into the settings of the command`);
+      } else if ((/^new ProcessBuilder\(\)$|^ProcessBuilder\(\)$/.test(path) || (/\.command\(\)$/.test(path) && /ProcessBuilder/.test(info.text))) && !own()) command(v, args, path);
     } else if (lang === 'csharp') {
       if (/(?:^|\.)Process\.Start\(\)$|^new (?:System\.Diagnostics\.)?ProcessStartInfo\(\)$/.test(path)) command(v, args, path);
     } else if (lang === 'go') {
@@ -266,15 +314,17 @@ export function checkSinks(s, env, hit) {
     const args = all.filter((a) => !a.label || /^(Arguments|FileName)$/.test(a.label));
     if (!args.length) return;
     const listed = args.length === 1 && args[0].length === 1 && ((args[0][0].kind === 'group' && args[0][0].name !== '(') || (args[0][0].kind === 'new' && args[0][0].isList) || /^(?:Arrays\.asList|List\.of|listOf|arrayOf)\(\)$/.test(pathOf(args[0][0]))) ? args[0][0].args ?? args[0][0].steps[0].args : null;
-    const words = listed ?? args;
+    const places = args.length === 1 && !listed ? env.placesOf(args[0]) : null; // List<String> command, filled one by one
+    const words = listed ?? places ?? args;
+    const badIn = (word) => (places ? word.inputs.find((x) => !x.safeFor.has('shell')) : bad(word, 'shell'));
     const usesShell = holds(fn, SHELLS);
-    const from = words.map((a) => bad(a, 'shell')).find(Boolean);
+    const from = words.map(badIn).find(Boolean);
     if (from) {
-      const first = bad(words[0], 'shell');
+      const first = badIn(words[0]);
       // A fixed program with separate arguments does not go through a shell.
       if (words.length > 1 && !first && !usesShell && lang !== 'csharp') return;
       hit('command-injection', line(v), usesShell || first || lang !== 'csharp' ? 'likely' : 'potential', `${env.name(from)} goes into the command`);
-    } else if (words.length === 1 || usesShell) {
+    } else if (!places && (words.length === 1 || usesShell)) {
       const weak = words.find((a) => (a.length > 1 || a[0]?.parts?.length > 1) && changes(a.flatMap((x) => (x.parts ? x.parts.filter((p) => typeof p !== 'string').flat() : [x]))));
       if (weak && !/^new /.test(path)) hit('command-string-building', line(v), 'potential', `${brief(info.text.slice(weak.s ?? v.s, weak.e ?? v.e))} is run as a command`);
     }
@@ -315,6 +365,7 @@ export function checkSinks(s, env, hit) {
     const target = list.slice(0, at).findLast((x) => x.op === undefined);
     const right = list.slice(at + 1);
     const field = target?.steps.at(-1)?.name;
+    if (/^(?:Http\w+\.(?:Current\.)?)?[sS]ession\[\]$/.test(pathOf(target ?? right[0])) && list[at].op === '=') sessionEntry(target.steps.at(-1).index[0], target);
     if (!field || target.steps.at(-1).args) return;
     if (lang === 'csharp') {
       if (field === 'CommandText') {

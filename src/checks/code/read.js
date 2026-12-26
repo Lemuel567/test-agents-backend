@@ -190,7 +190,7 @@ function rubyStatements(words) {
       } else finish();
       continue;
     }
-    if (isKey && RUBY_OPENS.test(w.v) && next?.v !== '.' && (first || (/^(if|unless|case|begin|while|until)$/.test(w.v) && before && (before.t === 'label' || (before.t === 'op' && !/^[)\]}]$/.test(before.v)) || before.v === 'return')) || (w.v === 'def' && before?.t === 'id'))) {
+    if (isKey && RUBY_OPENS.test(w.v) && next?.v !== '.' && (first || (/^(if|unless|case|begin|while|until)$/.test(w.v) && before && (before.t === 'label' || (before.t === 'op' && !/^[)\]}]$/.test(before.v)) || (before.v === 'return' && w.v !== 'if' && w.v !== 'unless'))) || (w.v === 'def' && before?.t === 'id'))) {
       put(w);
       if (w.v === 'begin') enter(w, 'end');
       else if (w.v === 'def' && isShortDef(words, i)) continue;
@@ -512,9 +512,9 @@ function fieldOf(info, cls, items, notes, s) {
   if (lang === 'kotlin') {
     const at = left.findIndex((w) => w.v === ':');
     const name = left[at < 0 ? left.length - 1 : at - 1];
-    if (name?.t === 'id' && items.some((w) => /^va[lr]$/.test(w.v))) cls.fields.set(name.v, { type: at < 0 ? '' : left.slice(at + 1).map((w) => w.v).join(''), notes, line: s.line, value: parts[1] });
+    if (name?.t === 'id' && items.some((w) => /^va[lr]$/.test(w.v))) cls.fields.set(name.v, { type: at < 0 ? '' : left.slice(at + 1).map((w) => w.v).join(''), notes, line: s.line, value: parts[1], isFixed: items.some((w) => w.v === 'val') });
     return;
   }
   const name = left.findLast((w) => w.t === 'id');
-  if (left.length > 1 && name) cls.fields.set(name.v, { type: left.filter((w) => w !== name).map((w) => (w.t === 'group' ? '[]' : w.v)).join(''), notes, line: s.line, value: parts[1], isStatic: items.some((w) => w.v === 'static') });
+  if (left.length > 1 && name) cls.fields.set(name.v, { type: left.filter((w) => w !== name).map((w) => (w.t === 'group' ? '[]' : w.v)).join(''), notes, line: s.line, value: parts[1], isStatic: items.some((w) => w.v === 'static'), isFixed: items.some((w) => /^(final|const|readonly)$/.test(w.v)) });
 }

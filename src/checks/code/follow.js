@@ -1,20 +1,23 @@
 // Follows what visitors send through Java, Kotlin, C#, Go and Ruby: into variables, through the app's own functions, and back.
 import { brief, named } from '../text/reading.js';
-import { cleansFor, COMMON, FORMATS, GO_CONTEXT, GO_FRAMEWORK, isHarmless, isOpenStart, looksLikeQuery, PASS, REQUEST_NOTE, SOURCES, USES } from './names.js';
-import { codeOf, holds, statementsOf } from './text.js';
+import { walk, resultsOf } from './branches.js';
+import { anyOf, either, givenAt, splitChoice } from './constants.js';
+import { createFacts } from './facts.js';
+import { Known } from './known.js';
+import { cleansFor, COMMON, FORMATS, GO_CONTEXT, GO_FRAMEWORK, HANDS_ON, isHarmless, isOpenStart, looksLikeQuery, PACKS, PASS, REQUEST_NOTE, shortPath, SOURCES, UNPACKS, USES } from './names.js';
+import { codeOf, holds } from './text.js';
 import { each, isNumberType, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
 
 const NONE = new Set();
 const JVM_LANG = /^(java|kotlin)$/;
-// java.net.URLDecoder.decode() → URLDecoder.decode()
-export const shortPath = (path, lang) => (lang === 'java' || lang === 'kotlin' ? path.replace(/^(new )?(?:[a-z]\w*\.)+(?=[A-Z]\w*(?:\.|\())/, '$1') : path);
+const TEXT_CLASS = /^(?:java\.lang\.)?(?:String|StringBuilder|StringBuffer)$/; // new String(x) is still x.
 const COMPARES = /^(==|!=|<|>|<=|>=|===|=~|!~|is|in|instanceof|<=>|!|not)$/;
 const COUNTS = /^(\*|\/|-|\^|&|\*\*)$/;
 const SETS = /^(=|:=|\+=|\|\|=|\?\?=|&&=|<<)$/;
 const FILLS = /^(append|add|put|push|insert|concat|write|set\w*|Add|Append\w*|Insert|Push|Put|Write\w*|Set\w*|unshift|<<|addAll|AddRange|merge!|Enqueue|store)$/;
 const FILLED_BY = /^(Decode|Unmarshal|Bind\w*|ShouldBind\w*|MustBind\w*|BodyParser|QueryParser|ParamsParser|ReadJSON|ReadForm|ReadBody|DecodeJSON\w*|ParseBody|ParseForm)$/;
-const MAY_CHECK = /contains|include\?|match|key\?|member\?|\b(?:switch|when|case)\b|=~|!~|isNumeric|isAlpha|isDigits|IsLocalUrl|valueOf|IsDefined|\b(?:in|is|not)\s+(?:listOf|setOf|arrayOf|")|valid|sanit|allowed|whitelist|safe/i;
+const MAY_CHECK = /contains|include\?|match|key\?|member\?|=~|!~|isNumeric|isAlpha|isDigits|IsLocalUrl|valueOf|IsDefined|\b(?:in|is|not)\s+(?:listOf|setOf|arrayOf|")|valid|sanit|allowed|whitelist|safe/i;
 const SKIPPED_NAME = /^(_|err|error|ok|e|ex|exc|exception)$/;
 
 // The functions and classes of the app: who calls whom, what they are given and what they hand back.
@@ -36,11 +39,16 @@ export function createApp(infos, project) {
     const own = classes.get(simple(type)) ?? [];
     return own.find((c) => c.fields.size) ?? own[0] ?? null;
   };
-  const isOwn = (fn, type, depth = 0) => {
+  // Whether a class is this type, is built on it, or is what the type is built on.
+  const related = new Map();
+  const isOwn = (owner, type) => {
     const name = simple(type);
-    if (!name || depth > 4) return false;
-    return fn.owner === name || (classes.get(fn.owner) ?? []).some((c) => c.bases.some((b) => simple(b) === name || isOwn({ owner: simple(b) }, name, depth + 1))) || (classes.get(name) ?? []).some((c) => c.bases.some((b) => fn.owner === simple(b)));
+    if (!name) return false;
+    const key = `${owner} ${name}`;
+    if (!related.has(key)) related.set(key, isRelated(owner, name, 0) || (classes.get(name) ?? []).some((c) => c.bases.some((b) => owner === simple(b))));
+    return related.get(key);
   };
+  const isRelated = (owner, name, depth) => owner === name || (depth <= 4 && (classes.get(owner) ?? []).some((c) => c.bases.some((b) => isRelated(simple(b), name, depth + 1))));
 
   // The app's own functions behind a call: one, or a few when several classes fill in the same interface. `typeOf` gives the type of a variable.
   function find(v, n, around, typeOf) {
@@ -87,10 +95,10 @@ export function createApp(infos, project) {
       if (direct.length) return only(direct);
       if (/^[A-Z]/.test(on) && around.info.lang !== 'csharp') return null;
     }
-    const type = n === 1 && v.kind === 'name' ? typeOf(on) : v.steps[n - 2] && /^(this|self)$/.test(v.name) ? typeOf(on) : '';
+    const type = n === 1 && v.kind === 'new' ? on : n === 1 && v.kind === 'name' ? typeOf(on) : v.steps[n - 2] && /^(this|self)$/.test(v.name) ? typeOf(on) : '';
     if (type) {
-      const fit = all.filter((f) => isOwn(f, type));
-      return few(fit);
+      const near = all.filter((f) => f.info === around.info && isOwn(f.owner, type)); // A class inside this one
+      return few(near.length ? near : all.filter((f) => isOwn(f.owner, type)));
     }
     return COMMON.test(name) ? null : only(all.filter((f) => f.owner));
   }
@@ -105,22 +113,25 @@ export function createApp(infos, project) {
     return true;
   }
 
-  // What a function hands back: the numbers of the values that come back, and input it reads itself.
+  // What a function hands back: the numbers of the values that come back, and input it reads itself. fixed: one of the app's own texts, always.
   function answerOf(fn) {
     if (answers.has(fn)) return answers.get(fn);
     const answer = [];
+    const values = [];
     answers.set(fn, answer); // Also stops functions that call themselves.
     if (isNumberType(fn.type)) return answer;
     const start = new Map(fn.params.map((p, index) => [p.name, { from: p.name, index, safeFor: isNumberType(p.type) ? new Set(USES) : NONE, type: p.type }]));
     follow(app, fn, (s, env) => {
       const back = env.answerIn(s);
       if (!back) return;
+      if (back.length) values.push(env.fixedOf(back));
       for (const input of env.inputsIn(back)) {
         const same = answer.find((x) => x.index === input.index && x.from === input.from);
         if (same) same.safeFor = new Set([...same.safeFor].filter((use) => input.safeFor.has(use)));
         else if (answer.length < 12) answer.push({ ...input, via: input.index === undefined ? input.via ?? { file: fn.info.file.path, line: s.line } : undefined });
       }
     }, start);
+    answer.fixed = values.length ? either(values) : null;
     return answer;
   }
 
@@ -128,12 +139,24 @@ export function createApp(infos, project) {
   return app;
 }
 
-// Goes through the statements of a function in order. `visit` sees each one, together with what is known at that point.
+// Input that only one of several branches lets through is still input. It is only safe for what it is safe for in all of them.
+function anyInput(list) {
+  const found = list.filter(Boolean);
+  if (found.length < 2 || found.every((x) => x === found[0])) return found[0];
+  const keys = found.every((x) => x.keys) ? new Set(found.flatMap((x) => [...x.keys])) : undefined;
+  return { ...(found.find((x) => !x.isObject) ?? found[0]), keys, safeFor: sharedBy(found) };
+}
+const sharedBy = (list) => new Set(USES.filter((use) => list.every((x) => x.safeFor.has(use))));
+const sameText = (list) => either(list.map((x) => x ?? null)) ?? undefined;
+
+// Goes through the statements of a function, branch by branch. `visit` sees each one, together with what is known at that point.
 export function follow(app, fn, visit, start = null) {
   const { info } = fn;
   const { lang } = info;
-  const inputs = new Map(start ?? [...entriesOf(app, fn), ...app.given(fn)]);
+  const inputs = new Known(start ?? [...entriesOf(app, fn), ...app.given(fn)], anyInput);
+  const fixed = new Known(start ? fn.params.map((p, k) => [p.name, givenAt(k)]) : [], sameText); // See facts.js
   const types = new Map(fn.params.map((p) => [p.name, p.type]));
+  const names = new Set(types.keys()); // The variables of the function
   const text = codeOf(fn);
   const usesFramework = lang === 'go' && info.imports.some((x) => GO_FRAMEWORK.test(x.name));
 
@@ -177,6 +200,8 @@ export function follow(app, fn, visit, start = null) {
 
   // Every input inside a list of values. Each says for which uses it was made safe.
   const inputsIn = (seq) => {
+    const choice = choiceIn(seq);
+    if (choice) return choice;
     const out = [];
     const asks = seq.findLastIndex((x) => x.op === '?' || (x.op === '&&' && lang === 'ruby')); // Up to there, values are only looked at: a ? b : c
     const starts = []; // Where the sum begins that a value is part of: base + "/users/" + id
@@ -197,6 +222,24 @@ export function follow(app, fn, visit, start = null) {
       out.push(...(more.length ? add(own, more) : own));
     }
     return out;
+  };
+  // "a ? b : c", and in Kotlin and Ruby "if (a) b else c": what each branch gives, as far as it can be reached.
+  const choiceIn = (seq) => {
+    for (const x of seq) if (x.word && x.given) return x.given.inputs;
+    const ways = resultsOf(seq, info);
+    if (ways) return ways.flatMap(inputsIn);
+    const parts = splitChoice(seq);
+    if (!parts) return null;
+    const [cond, yes, no] = parts;
+    const answer = facts.decide(cond);
+    return [true, false].flatMap((holds) => {
+      if (answer === !holds) return [];
+      for (const known of [inputs, fixed]) known.start();
+      facts.narrow(cond, holds);
+      const own = inputsIn(holds ? yes : no);
+      for (const known of [inputs, fixed]) known.undo();
+      return own;
+    });
   };
   const add = (list, extra) => list.map((x) => ({ ...x, safeFor: new Set([...x.safeFor, ...extra]) }));
 
@@ -221,7 +264,11 @@ export function follow(app, fn, visit, start = null) {
     else if (v.kind === 'group') list = v.args.flatMap(inputsIn);
     else if (v.kind === 'name' && !v.args) {
       const own = inputs.get(v.name) ?? (/^(this|self)$/.test(v.name) && v.steps[0] && !v.steps[0].args ? inputs.get(`this.${v.steps[0].name}`) : undefined);
-      if (own && !isOtherKey(own, v.steps[0])) list = [{ ...own, name: v.name }];
+      const slot = own && facts.slotOf(v);
+      if (slot) {
+        from = 1;
+        list = slot.inputs;
+      } else if (own && !isOtherKey(own, v.steps[0])) list = [{ ...own, name: v.name }];
     } else if (v.args) list = callOf(v, 0, []);
     for (let n = from + 1; n <= v.steps.length && (list.length || v.steps.slice(n - 1).some((x) => x.args)); n++) list = stepOf(v, n, list);
     return list;
@@ -246,10 +293,15 @@ export function follow(app, fn, visit, start = null) {
         return arg ? inputsIn(arg).map((i) => ({ ...i, safeFor: new Set([...i.safeFor, ...x.safeFor]) })) : [];
       }));
     }
-    const passes = on.length || PASS[lang].test(path) || (lang === 'kotlin' && PASS.java.test(path));
+    const isPacked = PACKS.test(path);
+    if (isPacked || UNPACKS.test(path)) {
+      const own = [...on, ...(step.args ?? []).flatMap(inputsIn)];
+      return own.map((x) => (isPacked ? { ...x, safeFor: new Set(USES), packed: x.packed ?? x.safeFor } : { ...x, safeFor: x.packed ?? x.safeFor, packed: undefined }));
+    }
+    const passes = on.length || PASS[lang].test(path) || (lang === 'kotlin' && PASS.java.test(path)) || HANDS_ON.test(path);
     if (!passes) return [];
     const list = FORMATS.test(path) ? [...on, ...formatted(v, step)] : [...on, ...(step.args ?? []).flatMap(inputsIn)];
-    if (step.kind === 'new' && !step.isList && list.length) return list.map((x) => ({ ...x, isWhole: false, isObject: true, type: step.name }));
+    if (step.kind === 'new' && !step.isList && list.length && !TEXT_CLASS.test(step.name)) return list.map((x) => ({ ...x, isWhole: false, isObject: true, type: step.name }));
     const cleaned = cleansFor(path);
     return cleaned.length ? add(list, cleaned) : list;
   };
@@ -309,35 +361,49 @@ export function follow(app, fn, visit, start = null) {
   };
   const isChecked = (name) => {
     const n = `${name.replace(/[^\w@]/g, '')}(?:\\??\\.\\w+(?:\\(\\))?|\\[[^\\]]*\\])*`;
-    return new RegExp(`\\.(?:contains|containsKey|Contains|ContainsKey|include\\?|matches|IsMatch|Match|MatchString|matcher|match\\?|key\\?|member\\?)\\s*\\(?\\s*${n}\\s*[,)\\n]|\\b${n}\\s*\\.(?:matches|match\\??)\\s*\\(|\\bslices\\.Contains\\([^,]+,\\s*${n}|\\b(?:switch|when|case)\\s*\\(?\\s*${n}\\s*\\)?\\s*[{\\n]|\\b${n}\\s*(?:=~|!~)|\\b(?:isNumeric|isAlpha\\w*|isDigits|IsLocalUrl|valueOf|IsDefined)\\([^)]*\\b${n}|\\b${n}\\s*(?:!in|in|is not|is)\\s+(?:listOf|setOf|arrayOf|")|(?:\\b(?:if|unless|while|return|assert\\w*|require\\w*)\\b[^\\n;{]*?|(?:^|[\\n;{}])\\s*(?:\\w+\\.)*)(?:\\w*(?:[vV]alid|[sS]anit|[aA]llowed|[wW]hitelist)\\w*|SAFE\\w*|ALLOWED\\w*)[(\\[][^)\\]]*\\b${n}`).test(text);
+    const isListed = `[\\w.]*\\w\\.(?:contains|containsKey|Contains|ContainsKey|include\\?|key\\?|member\\?)\\s*\\(\\s*${n}\\s*\\)`; // LIST.contains(name)
+    const open = text.replace(new RegExp(`\\bif\\s*\\(?\\s*${isListed}\\s*\\)?\\s*\\{?\\s*(?=(?:return|throw|continue|break|raise|next)\\b)|\\b(?:return|raise|next)\\b[^\\n]*?\\bif\\s+${isListed}`, 'g'), ' '); // Names that are left out say nothing about the others.
+    return new RegExp(`\\.(?:contains|containsKey|Contains|ContainsKey|include\\?|matches|IsMatch|Match|MatchString|matcher|match\\?|key\\?|member\\?)\\s*\\(?\\s*${n}\\s*[,)\\n]|\\b${n}\\s*\\.(?:matches|match\\??)\\s*\\(|\\bslices\\.Contains\\([^,]+,\\s*${n}|\\b${n}\\s*(?:=~|!~)|\\b(?:isNumeric|isAlpha\\w*|isDigits|IsLocalUrl|valueOf|IsDefined)\\([^)]*\\b${n}|\\b${n}\\s*(?:!in|in|is not|is)\\s+(?:listOf|setOf|arrayOf|")|(?:\\b(?:if|unless|while|return|assert\\w*|require\\w*)\\b[^\\n;{]*?|(?:^|[\\n;{}])\\s*(?:\\w+\\.)*)(?:\\w*(?:[vV]alid|[sS]anit|[aA]llowed|[wW]hitelist)\\w*|SAFE\\w*|ALLOWED\\w*)[(\\[][^)\\]]*\\b${n}`).test(open);
   };
 
   // The values that a statement hands back.
   const answerIn = (s) => {
     const seq = valuesOf(s, info);
     if (fn.result && s === fn.head) return resultOf(fn);
-    if (seq[0]?.op === 'return') return seq.slice(1).filter((v) => !(v.op !== undefined && v.word && lang === 'ruby'));
-    return lang === 'ruby' && fn.lastOnes?.has(s.index) && !seq[0]?.word ? seq : null;
+    const at = seq.findIndex((x) => x.word && x.op === 'return'); // Also: if (a) return b;
+    if (at >= 0) {
+      const end = lang === 'ruby' ? seq.findIndex((x, k) => k > at && x.word && /^(if|unless)$/.test(x.op) && !x.given) : -1; // return a if b
+      return seq.slice(at + 1, end < 0 ? undefined : end);
+    }
+    return lang === 'ruby' && fn.lastOnes?.has(s.index) && (!seq[0]?.word || seq[0].given) ? seq : null;
   };
   if (lang === 'ruby') fn.lastOnes ??= lastOnesOf(fn);
 
-  const env = { app, fn, info, lang, text, inputs, types, typeOf, inputsIn, inputsOf, checked, answerIn, find: (v, n) => app.find(v, n, fn, typeOf), argumentFor, name: (input) => named(input, info.file.path) };
+  const facts = createFacts({ app, fn, inputs, fixed, typeOf, isOwnName: (name) => names.has(name), fieldOf: (name) => fieldOf(fn.cls, name), inputsIn, checked, argumentFor });
+  const { fixedOf, placesOf } = facts;
+  const env = { app, fn, info, lang, text, typeOf, inputsIn, inputsOf, checked, answerIn, fixedOf, placesOf, find: (v, n) => app.find(v, n, fn, typeOf), argumentFor, name: (input) => named(input, info.file.path) };
 
-  for (const s of statementsOf(fn)) {
-    if (!s) continue;
-    visit(s, env);
-    learn(s);
-  }
+  walk(fn, [inputs, fixed], {
+    visit: (s) => visit(s, env),
+    learn,
+    decide: facts.decide,
+    narrow: facts.narrow,
+    settle: facts.settle,
+    unsettle: facts.unsettle,
+    valueOf: (seq) => ({ inputs: inputsIn(seq).filter((x) => !checked(x)), fixed: fixedOf(seq) }),
+  });
 
-  // Takes in what a statement does to the variables.
-  function learn(s) {
-    const seq = valuesOf(s, info);
+  // Takes in what a statement, or a part of it, does to the variables.
+  function learn(seq) {
     assign(seq);
     for (const v of seq) if (v.kind === 'group' && v.name === '(') for (const a of v.args) assign(a); // if ((x = read()) != null), for (String x : list)
     each(seq, (v) => {
       if (v.args && FILLED_BY.test(v.name)) fill(v, v.args, []);
+      if (v.args) facts.lend(v, 0, v);
       v.steps.forEach((step, k) => {
         if (!step.args) return;
+        facts.lend(v, k + 1, step);
+        if (k === 0 && v.kind === 'name' && !v.args) facts.change(v.name, step);
         if (FILLED_BY.test(step.name)) fill(v, step.args, k === 0 && v.kind === 'name' ? [] : inputsOf({ ...v, steps: v.steps.slice(0, k), paths: null }), step.name);
         // list.add(x), text.append(x), user.setName(x)
         const before = inputs.get(v.name);
@@ -371,10 +437,14 @@ export function follow(app, fn, visit, start = null) {
       const inside = seq.findIndex((x) => x.op === ':' || x.op === 'in' || x.op === 'range');
       const name = inside > 0 ? seq.slice(0, inside).findLast((x) => x.kind === 'name') : null;
       if (name && !name.steps.length) {
-        const many = inputsIn(seq.slice(inside + 1))[0];
+        const list = seq.slice(inside + 1);
+        const many = inputsIn(list)[0];
         if (many) inputs.set(name.name, many);
         else inputs.delete(name.name);
+        const own = fixedOf(list);
+        hold(name.name, own && anyOf([own]));
       }
+      if (seq.some((x) => x.op === '++' || x.op === '--')) for (const x of seq) if (x.kind === 'name') fixed.delete(x.name);
       if (lang === 'go' && seq[0]?.op === 'var' && seq[1]?.kind === 'name') types.set(seq[1].name, seq.slice(2).map((x) => (x.kind === 'name' ? pathOf(x) : '')).join(''));
       else if ((lang === 'java' || lang === 'csharp') && seq.length === 2 && seq[0].kind === 'name' && seq[1].kind === 'name' && !seq[1].steps.length) types.set(seq[1].name, pathOf(seq[0]));
       return;
@@ -384,25 +454,44 @@ export function follow(app, fn, visit, start = null) {
     const left = seq.slice(0, at);
     if (operator === '<<' && (left.length !== 1 || lang !== 'ruby')) return;
     const range = right.findIndex((x) => x.op === 'range');
-    const names = leftNames(left);
-    if (!names.length) return;
+    const targets = leftNames(left);
+    if (!targets.length) return;
     const type = declaredType(left, right);
-    if (type && names[0].isPlain) types.set(names[0].name, type);
+    if (type && targets[0].isPlain) types.set(targets[0].name, type);
     const found = isNumberType(type) ? [] : inputsIn(range >= 0 ? right.slice(range + 1) : right);
-    names.forEach((target, k) => {
-      if (SKIPPED_NAME.test(target.name) && names.length > 1) return;
+    const parts = targets.length > 1 ? splitSeq(right) : [right];
+    const isEach = targets.length > 1 && parts.length === targets.length; // a, b = 1, 2
+    const values = targets.map((target, k) => certain(target, operator, isEach || targets.length === 1 ? parts[k] : null, range >= 0));
+    targets.forEach((target, k) => {
+      if (SKIPPED_NAME.test(target.name) && targets.length > 1) return;
       const got = found.find((x) => !checked(x)) ?? null;
       const input = got && mixed(found.filter((x) => !checked(x)));
-      const whole = names.length > 1 && lang === 'ruby' && right.filter((x) => x.op === ',').length === names.length - 1;
-      const own = whole ? inputsIn(splitSeq(right)[k] ?? [])[0] : input;
+      const own = isEach ? inputsIn(parts[k]).find((x) => !checked(x)) : input;
       if (own && !(checked({ name: target.name }) && target.isPlain)) inputs.set(target.name, { ...own, name: undefined, type: own.type ?? (own.isWhole ? type : undefined) });
       else if (target.isPlain && operator !== '+=' && operator !== '<<' && operator !== '||=' && operator !== '??=') inputs.delete(target.name);
+      if (target.isPlain) hold(target.name, values[k]);
+      else if (target.index && operator !== '+=') facts.setPlace(target.name, target.index, right);
     });
+  }
+
+  // The app's own text, or the list, that a name holds from now on.
+  function certain(target, operator, right, isRange) {
+    if (!right || !target.isPlain) return null;
+    if (operator === '=' || operator === ':=') return isRange ? null : facts.listIn(right) ?? fixedOf(right);
+    const before = fixed.get(target.name);
+    if (operator === '<<' && before?.slots && !before.isMap) return { slots: [...before.slots, ...facts.listOfOne(right)] };
+    const more = before && !before.slots ? fixedOf(right) : null; // x += "a"
+    return more && anyOf([before, more]);
+  }
+  function hold(name, value) {
+    names.add(name);
+    if (value) fixed.set(name, value);
+    else fixed.delete(name);
   }
 
   function leftNames(left) {
     const out = [];
-    const parts = splitSeq(left);
+    const parts = splitSeq(withoutAngles(left));
     for (const p of parts) {
       let v = p.findLast((x) => x.op === undefined);
       const colon = p.findIndex((x) => x.op === ':');
@@ -412,7 +501,7 @@ export function follow(app, fn, visit, start = null) {
         for (const a of v.args) if (a[0]?.kind === 'name') out.push({ name: a.at(-1).name, isPlain: true });
       } else if (!v.steps.length) out.push({ name: v.name, isPlain: true });
       else if (/^(this|self)$/.test(v.name)) out.push({ name: `this.${v.steps[0].name}`, isPlain: v.steps.length === 1 });
-      else if (!v.steps.some((x) => x.args)) out.push({ name: v.name, isPlain: false });
+      else if (!v.steps.some((x) => x.args)) out.push({ name: v.name, isPlain: false, index: v.steps.length === 1 ? v.steps[0].index?.[0] : null });
     }
     return out;
   }
@@ -421,7 +510,7 @@ export function follow(app, fn, visit, start = null) {
     const colon = left.findIndex((x) => x.op === ':');
     if (colon > 0) return left.slice(colon + 1).map((x) => (x.kind === 'name' ? pathOf(x) : '')).join('');
     const own = left.filter((x) => x.kind === 'name');
-    if (own.length > 1 && lang !== 'ruby' && !left.some((x) => x.op === ',')) return pathOf(own[0]);
+    if (own.length > 1 && lang !== 'ruby' && !withoutAngles(left).some((x) => x.op === ',')) return pathOf(own[0]);
     const first = right.find((x) => x.op === undefined);
     if (first?.kind === 'new') return first.name;
     if (first?.cast) return first.cast;
@@ -438,6 +527,18 @@ function resultType(fn) {
   return type.replace(/^[*&(]+/, '');
 }
 
+// Map<String, Order> orders → Map orders
+function withoutAngles(seq) {
+  if (!seq.some((x) => x.op === '<')) return seq;
+  let depth = 0;
+  return seq.filter((x) => {
+    if (x.op === '<') depth++;
+    const isIn = depth > 0;
+    if (x.op === '>') depth--;
+    return !isIn;
+  });
+}
+
 function splitSeq(seq) {
   const out = [[]];
   for (const x of seq) if (x.op === ',') out.push([]); else out.at(-1).push(x);
@@ -446,7 +547,7 @@ function splitSeq(seq) {
 
 // Several inputs in one value: it is only safe for what all of them are safe for.
 function mixed(list) {
-  return { ...list[0], safeFor: list.length === 1 ? list[0].safeFor : new Set(USES.filter((use) => list.every((x) => x.safeFor.has(use)))) };
+  return list.length === 1 ? list[0] : { ...list[0], safeFor: sharedBy(list) };
 }
 
 function lastEnd(info, step) {

@@ -99,6 +99,14 @@ cookie.setHttpOnly(true);
 cookie.setSecure(true);
 cookie.setAttribute("SameSite", "Lax");
 
+== cookie-not-secure
+cookie.setSecure(true);
+
+== session-entry-from-input
+if (Set.of("theme", "language").contains(name)) {
+    request.getSession().setAttribute(name, value);
+}
+
 == login-cookie-not-signed
 request.getSession().setAttribute("userId", user.getId());
 

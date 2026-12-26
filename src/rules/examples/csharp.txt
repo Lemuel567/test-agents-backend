@@ -83,6 +83,12 @@ policy.WithOrigins("https://your-app.com");
 var options = new CookieOptions { HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax };
 Response.Cookies.Append("login", value, options);
 
+== cookie-not-secure
+Response.Cookies.Append("language", value, new CookieOptions { Secure = true });
+
+== session-entry-from-input
+if (name is "theme" or "language") HttpContext.Session.SetString(name, value);
+
 == login-cookie-not-signed
 await HttpContext.SignInAsync(principal);
 

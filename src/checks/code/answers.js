@@ -1,7 +1,6 @@
 // What Java, Kotlin, C#, Go and Ruby apps give away in their logs and answers, and what they take in without looking: whole records and files.
 import { brief, SECRET_WORD } from '../text/reading.js';
-import { shortPath } from './follow.js';
-import { FORMATS } from './names.js';
+import { FORMATS, shortPath } from './names.js';
 import { lastName } from './passwords.js';
 import { codeOf, holds, statementsOf } from './text.js';
 import { each, pathOf, textOf, valuesOf } from './trees.js';

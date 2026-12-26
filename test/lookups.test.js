@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import accounts from '../src/checks/project/accounts.js';
 import graphql from '../src/checks/project/graphql.js';
 import lookups from '../src/checks/text/lookups.js';
+import others from '../src/checks/text/others.js';
 import js from '../src/checks/js/index.js';
 import php from '../src/checks/text/php.js';
 import python from '../src/checks/text/python.js';
@@ -15,8 +16,8 @@ const CASES = [
   [lookups, 'ldap-injection', 'Python with format()', 'a.py', 'import ldap3\nconn.search(BASE, "(&(objectClass={})(mail={}))".format("person", request.form["mail"]))', 'import ldap3\nconn.search(BASE, "(&(objectClass={})(mail=*))".format("person"))'],
   [lookups, 'ldap-injection', 'Ruby', 'a.rb', "require 'net/ldap'\nfilter = Net::LDAP::Filter.eq('uid', params[:name])", "require 'net/ldap'\nfilter = Net::LDAP::Filter.equals('uid', params[:name]) & Net::LDAP::Filter.eq('objectClass', 'person')"],
   [lookups, 'ldap-injection', 'PHP', 'a.php', '<?php\n$r = ldap_search($c, $dn, "(uid=" . $_POST["user"] . ")");', '<?php\n$r = ldap_search($c, $dn, "(uid=" . ldap_escape($_POST["user"]) . ")");'],
-  [lookups, 'ldap-injection', 'Java', 'a.java', 'import javax.naming.directory.*;\nString filter = "(&(uid=" + username + ")(active=TRUE))";', 'import javax.naming.directory.*;\nString filter = "(&(uid={0})(active=TRUE))";'],
-  [lookups, 'xpath-injection', 'Java', 'a.java', 'import javax.xml.xpath.*;\nString q = "//user[name/text()=\'" + username + "\' and pass/text()=\'" + pass + "\']";', 'import javax.xml.xpath.*;\nString q = "//user[name/text()=$name]";'],
+  [others, 'ldap-injection', 'Java', 'a.java', 'import javax.naming.directory.*;\nString filter = "(&(uid=" + username + ")(active=TRUE))";', 'import javax.naming.directory.*;\nString filter = "(&(uid={0})(active=TRUE))";'],
+  [others, 'xpath-injection', 'Java', 'a.java', 'import javax.xml.xpath.*;\nString q = "//user[name/text()=\'" + username + "\' and pass/text()=\'" + pass + "\']";', 'import javax.xml.xpath.*;\nString q = "//user[name/text()=$name]";'],
   [lookups, 'xpath-injection', 'Python', 'a.py', "from lxml import etree\nr = tree.xpath(\"//user[name='%s']\" % name)", 'from lxml import etree\nr = tree.xpath("//user[name=$name]", name=name)'],
   [lookups, 'xpath-injection', 'a script that clicks through pages', 'a.py', "from lxml import etree\nr = tree.xpath(f\"//user[name='{name}']\")", "from selenium import webdriver\nd.find_element(By.XPATH, f\"//button[text()='{name}']\")"],
   [php, 'mail-header-injection', 'PHP', 'a.php', '<?php\n$email = $_POST["email"];\n$headers = "From: " . $email . "\\r\\n";\nmail($to, "Contact", $text, $headers);', '<?php\n$email = filter_var($_POST["email"], FILTER_VALIDATE_EMAIL);\n$headers = "From: " . $email . "\\r\\n";\nmail($to, "Contact", $text, $headers);'],

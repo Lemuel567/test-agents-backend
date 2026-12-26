@@ -1,7 +1,7 @@
 // Passwords, login tokens and login cookies in Java, Kotlin, C#, Go and Ruby.
 import { unsignedCookie } from '../secret-shapes.js';
 import { brief, SQL } from '../text/reading.js';
-import { shortPath } from './follow.js';
+import { shortPath } from './names.js';
 import { codeOf, holds, startOf, statementsOf } from './text.js';
 import { each, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
@@ -149,9 +149,10 @@ export function checkPasswords(app, fn, hit) {
     hit('plain-text-password', line(v), 'likely', 'Saved passwords can be turned back into plain text');
   }
 
-  // --- Cookies that keep someone logged in ---
+  // --- Cookies, above all those that keep someone logged in ---
   function cookies(path, step, v) {
     const { args } = step;
+    openCookies(path, args, v);
     const name = args[0]?.[0]?.kind === 'text' ? plainOf(args[0][0].word) : '';
     const weak = (cookie, missing) => { if (missing.length && !(/^token$/i.test(cookie) && /csrf|xsrf/i.test(info.file.text))) hit('weak-login-cookie', line(v), 'confirmed', `The "${cookie}" cookie has no ${missing.join(', ')}`); };
     const without = (list) => list.filter(([, on]) => !on).map(([word]) => word);
@@ -172,6 +173,22 @@ export function checkPasswords(app, fn, hit) {
     } else if (lang === 'go' && /^(?:c|ctx|gc)\.SetCookie\(\)$/.test(path) && args.length === 7 && LOGIN_COOKIE.test(name)) {
       if (!/^-|^""/.test(textOf(info, args[2][0] ?? v)) && args[2][0]?.op !== '-') weak(name, without([['HttpOnly', args[6][0]?.name !== 'false'], ['Secure', args[5][0]?.name !== 'false']]));
     }
+  }
+
+  // Any cookie with "secure" switched off. Login cookies are reported on their own.
+  function openCookies(path, args, v) {
+    const isOff = (a) => a?.length === 1 && a[0].kind === 'name' && a[0].name === 'false';
+    let name = null;
+    if (/\.(?:setSecure|secure)\(\)$/.test(path) && isOff(args[0]) && holds(fn, /[cC]ookie/) && (path.startsWith('ResponseCookie.') || !/^\w*(?:session|config|context)/i.test(path))) {
+      const made = path.startsWith('ResponseCookie.') ? v.steps[0].args?.[0]?.[0] : null;
+      name = made?.kind === 'text' ? plainOf(made.word) : new RegExp(`\\b${v.name.replace(/\W/g, '')}\\s*=\\s*(?:new\\s+)?[\\w.]*Cookie\\(\\s*"([^"\\n]*)"`).exec(text)?.[1] ?? '';
+    } else if (/^new (?:[\w.]+\.)?(?:CookieOptions|HttpCookie)\(\)$|^new http\.Cookie\(\)$/.test(path)) {
+      const off = args.find((a) => a.label === 'Secure');
+      if (!isOff(off)) return;
+      const own = args.find((a) => a.label === 'Name')?.[0];
+      name = own?.kind === 'text' ? plainOf(own.word) : /Cookies\.Append\(\s*"([^"\n]*)"/.exec(text)?.[1] ?? '';
+    }
+    if (name !== null && !LOGIN_COOKIE.test(name)) hit('cookie-not-secure', line(v), 'confirmed', name ? `The "${name}" cookie` : undefined);
   }
 
   // Utils.setCookie(response, "username", name), where the app's own setCookie() makes a cookie that scripts can read.

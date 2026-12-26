@@ -6,8 +6,11 @@ export const looksLikeQuery = (text) => SQL.test(text) && SQL_CASE.test(text);
 // The start of an address that leaves the server open: nothing yet, or only "https://".
 export const isOpenStart = (text) => /^\s*(?:https?:\/\/)?$/i.test(text);
 
+// java.net.URLDecoder.decode() → URLDecoder.decode()
+export const shortPath = (path, lang) => (lang === 'java' || lang === 'kotlin' ? path.replace(/^(new )?(?:[a-z]\w*\.)+(?=[A-Z]\w*(?:\.|\())/, '$1') : path);
+
 // What a value can be used for. A value that is safe in a page may still do harm in a query.
-export const USES = ['sql', 'shell', 'file', 'html', 'url', 'link', 'code', 'data', 'log'];
+export const USES = ['sql', 'shell', 'file', 'html', 'url', 'link', 'code', 'data', 'log', 'search'];
 
 const REQUEST = '(?:this\\.)?(?:\\w*[rR]equest|req|httpReq)(?:\\(\\))?';
 // Tested against the names of a value: "request.getParameter()". The longest match counts.
@@ -38,9 +41,11 @@ export const GO_CONTEXT = /^(?:c|ctx|gc|ec|context|this|self)\.(?:Query|DefaultQ
 // Notes in front of a parameter that say it comes from the request.
 export const REQUEST_NOTE = /^(RequestParam|PathVariable|RequestHeader|CookieValue|RequestBody|ModelAttribute|RequestPart|MatrixVariable|QueryParam|PathParam|FormParam|HeaderParam|CookieParam|MatrixParam|BeanParam|FormDataParam|QueryValue|Body|Part|Header|FromQuery|FromBody|FromRoute|FromForm|FromHeader|FromUri|Param|RestPath|RestQuery|RestForm|RestHeader|MultipartForm)$/;
 
+// What comes back from a database is not what was asked with: statement.setString(1, name); statement.executeQuery()
+const DATABASE = /\.(?:execute(?:Query|Update|LargeUpdate|Batch)|getResultSet|getGeneratedKeys|getResultList|getResultStream|getSingleResult|uniqueResult|queryFor\w+|rawQuery|Execute(?:Reader|Scalar|NonQuery|XmlReader|Dataset|DataTable|DataRow)\w*)\(\)/;
 // Calls that give a number, a yes or no, or something else that input cannot shape.
 const HARMLESS = /(?:^|\.)(?:length|size|count|isEmpty|isBlank|isNotBlank|isNotEmpty|isNullOrEmpty|IsNullOrEmpty|IsNullOrWhiteSpace|equals|equalsIgnoreCase|Equals|contentEquals|contains|containsKey|containsIgnoreCase|Contains|ContainsKey|ContainsAny|startsWith|endsWith|StartsWith|EndsWith|HasPrefix|HasSuffix|EqualFold|matches|IsMatch|MatchString|compareTo|CompareTo|hashCode|GetHashCode|indexOf|IndexOf|lastIndexOf|LastIndexOf|Index|Count|Any|All|toInt|toLong|toShort|toByte|toIntOrNull|toLongOrNull|toDouble|toDoubleOrNull|toFloat|toBoolean|toUUID|toBigDecimal|intValue|longValue|Atoi|ParseInt|ParseFloat|ParseBool|ParseUint|to_i|to_f|to_d|to_r|to_c|to_date|to_time|to_datetime|to_bool|empty\?|nil\?|present\?|blank\?|any\?|include\?|match\?|is_a\?|key\?|has_key\?|exists\?|valid\?|start_with\?|end_with\?|zero\?|positive\?|hexdigest|digest|authenticate|valid_encoding\?|getSize|getContentType|content_type|exists|isDirectory|isFile|Exists|len|cap)\(?\)?$|(?:^|\.)(?:Integer|Long|Short|Byte|Double|Float|Boolean|UUID|BigDecimal|BigInteger|LocalDate|LocalDateTime|Instant|Enum|DateTime|DateTimeOffset|Guid|int|long|short|byte|decimal|double|float|bool|Int32|Int64|uuid|time|Time|Date|Float|Rational)\.(?:parse\w*|valueOf|fromString|Parse\w*|TryParse\w*|MustParse|FromString|iso8601|strptime)\(\)$|^(?:Integer|Float|Rational|int(?:8|16|32|64)?|uint(?:8|16|32|64)?|float(?:32|64)|bool)\(\)$|(?:^|\.)(?:Length|Count|size|length|HasValue|Ticks)$|^(?:Convert\.ToInt\w*|Convert\.ToBoolean|Convert\.ToDecimal|Convert\.ToDouble|strconv\.(?:Atoi|Parse\w+))\(\)$|(?:^|\.)(?:md5|sha1|sha256|sha512|\w+Hex)\(\)$/;
-export const isHarmless = (path) => HARMLESS.test(path);
+export const isHarmless = (path) => HARMLESS.test(path) || DATABASE.test(path);
 
 // Library calls whose result still holds what was put in.
 export const PASS = {
@@ -50,6 +55,11 @@ export const PASS = {
   go: /^(?:fmt\.(?:Sprint\w*|Errorf|Append\w*)|strings\.\w+|bytes\.\w+|(?:path|filepath)\.(?:Join|Clean|FromSlash|Abs)|url\.(?:Parse|QueryUnescape|PathUnescape|ParseRequestURI)|string|byte|rune|append|new [\w.]+|(?:io|ioutil)\.(?:ReadAll|LimitReader|NopCloser)|http\.MaxBytesReader|bufio\.\w+|json\.(?:NewDecoder|Marshal\w*)|template\.(?:HTML|JS|URL|CSS|HTMLAttr)|html\.UnescapeString|base64\.\w+\.DecodeString|hex\.DecodeString)\(\)$/,
   ruby: /^(?:String|Array|Hash|Pathname|URI|Integer\b(?!)|File\.(?:join|expand_path)|Rails\.root\.join|Rails\.public_path\.join|CGI::?\.?unescape\w*|CGI\.unescape\w*|URI\.(?:parse|decode\w*|unescape|join)|Base64\.\w*decode\w*|JSON\.(?:parse|load)|format|sprintf|raw|OpenStruct\.new|[A-Z]\w*(?:\.[A-Z]\w*)*\.new)\(\)$/,
 };
+
+// Base64 and hex are only letters and numbers. They do no harm until somebody turns them back into the text.
+const PACKERS = '(?:^|[. ])(?:Base64(?:Utils)?|BaseEncoding|Hex|HexFormat|DatatypeConverter|BASE64(?:En|De)coder|Convert|base64|hex|Digest)(?:\\(\\))?\\.(?:\\w+(?:\\(\\))?\\.)*';
+export const PACKS = new RegExp(`${PACKERS}(?:\\w*[eE]ncode\\w*|print\\w*|formatHex|To(?:Base64|Hex)\\w*)\\(\\)$`);
+export const UNPACKS = new RegExp(`${PACKERS}(?:\\w*[dD]ecode\\w*|parse\\w*|From(?:Base64|Hex)\\w*)\\(\\)$`);
 
 // What makes a value harmless for one use.
 export const CLEANS = {
@@ -62,7 +72,10 @@ export const CLEANS = {
   code: /(?!)/,
   data: /(?!)/,
   log: /(?!)/,
+  search: /(?:^|\.)\w*(?:encodeForLDAP|encodeForDN|encodeForXPath|(?:[eE]scape|[eE]ncode|[qQ]uote)_?(?:LDAP|Ldap|ldap|XPath|Xpath|xpath|Filter|filter|SearchFilter)\w*|(?:ldap|Ldap|LDAP|xpath|Xpath|XPath|filter|Filter)\w*(?:[eE]scape|[eE]ncode)\w*)\(\)$/, // Directories (LDAP) and XML files (XPath)
 };
+// These change a few signs for one use. For every other use, the value is as it was.
+export const HANDS_ON = /(?:^|\.)(?:(?:html)?[eE]scape(?:Html|HTML|Xml|XML|Json|Java|Ecma|LDAP|Ldap|XPath|Filter|Sql|SQL)?\w*|encodeFor\w+|for(?:Html|Xml|JavaScript|CssString)\w*|(?:Html|HtmlAttribute|JavaScriptString|Ldap\w*|Xml\w*)Encode|HTMLEscape\w*|Escape(?:String|Filter)|h|html_escape)\(\)$/;
 export const cleansFor = (path) => USES.filter((use) => CLEANS[use].test(path));
 
 // Ordinary names of library methods. A call like this only counts as the app's own when it is clear whose it is.

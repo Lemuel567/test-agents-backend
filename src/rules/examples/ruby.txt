@@ -93,6 +93,12 @@ cookies[:login] = { value: id, httponly: true, secure: true, same_site: :lax }
 == [sinatra] weak-login-cookie
 response.set_cookie('login', value: id, httponly: true, secure: true, same_site: :lax)
 
+== cookie-not-secure
+cookies[:language] = { value: value, secure: true }
+
+== session-entry-from-input
+session[name] = value if %w[theme language].include?(name)
+
 == login-cookie-not-signed
 session[:user_id] = user.id
 

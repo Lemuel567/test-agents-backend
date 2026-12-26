@@ -9,6 +9,7 @@ import { createApp, follow, handOver, passOn } from './follow.js';
 import { checkHabits, checkMoneyTypes, checkShared } from './habits.js';
 import { checkComparisons, checkUnreachable } from './logic.js';
 import { checkPasswords } from './passwords.js';
+import { watchRandom } from './random.js';
 import { FLOW_LANGS, readCode } from './read.js';
 import { routesOf } from './routes.js';
 import { codeOfPage, isServerPage } from './server-pages.js';
@@ -77,13 +78,17 @@ export function checkFlow(app, report) {
     for (const fn of partsOf(info)) {
       if (Date.now() > lastEnd) return { seen, isWhole: false };
       app.guard.run(info.file.path, () => {
-        follow(app, fn, (s, env) => checkSinks(s, env, hit));
+        const watch = watchRandom(app, fn, hit);
+        follow(app, fn, (s, env) => {
+          checkSinks(s, env, hit);
+          watch?.(s, env);
+        });
         for (const check of PER_FUNCTION) check(app, fn, hit);
       });
     }
     app.guard.run(info.file.path, () => { for (const check of PER_FILE) check(app, info, hit); });
   }
   // The values of all statements need a lot of memory. The later checks only look at some of them, and read those again.
-  for (const info of app.infos) for (const s of info.statements) s.seq = undefined;
+  for (const info of app.infos) for (const s of info.statements) s.seq = s.parts = undefined;
   return { seen, isWhole };
 }
