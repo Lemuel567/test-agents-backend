@@ -9,6 +9,9 @@ import { plainOf } from './words.js';
 const PASSWORD = /^(?:get|is|set)?_?(?:user|db|stored|saved|raw|plain|input|entered|given|form|my|login|account|provided|submitted|typed)?_?(?:password|passwd|pwd|pass)(?:_?(?:text|value|input))?$/i;
 const SECOND = /confirm|repeat|again|re_?type|re_?enter|2$|new|old|current|verify/i; // Two fields of one form are compared.
 const HASHES = /hash|bcrypt|argon|scrypt|pbkdf|crypt|digest|(?<!url)encoder?\w*\.(?:encode|matches)\(|\bencode\w*\(\s*\w*pass|encrypt|md5|sha-?\d|checkpw|(?:verify|check|validate)_?\w*pass\w*\(/i;
+// AuthenticateByToken(password), createCode(name + password), sha256("session:" + password): the result is a sign for one login, and nobody can guess a long key.
+const IS_SIGN = /^(?!.*(?:pass|pwd)).*(?:token|session|(?<!en|de)code|(?<!as|de)sign(?!ed|in|up|al)|cookie|etag|cache)/i;
+const SAYS_SIGN = /\b(?:session|token|reset|verify|activate|cookie)\b/i;
 const FAST = {
   java: [/^MessageDigest\.getInstance\(\)$/, /^(?:DigestUtils|Hashing)\.(md5|sha1?|sha256|sha384|sha512)\w*\(\)/i],
   csharp: [/(?:^|\.)(MD5|SHA1|SHA256|SHA384|SHA512)\w*\.(?:Create|HashData)\(\)$|^new (MD5|SHA1|SHA256|SHA384|SHA512)\w*\(\)$/],
@@ -118,7 +121,9 @@ export function checkPasswords(app, fn, hit) {
   // md5(password), and the app's own hashIt(password) that uses md5
   function fastHash(path, step, v, n) {
     const fast = FAST[lang].map((re) => re.exec(path)).find(Boolean);
-    const isAboutPassword = (step.args ?? []).some((a) => { let found = false; each(a, (x) => { found ||= isPassword(x); }); return found; });
+    const someArgument = (is) => (step.args ?? []).some((a) => { let found = false; each(a, (x) => { found ||= is(x); }); return found; });
+    if (IS_SIGN.test(step.name) || someArgument((x) => x.kind === 'text' && SAYS_SIGN.test(plainOf(x.word)))) return;
+    const isAboutPassword = someArgument(isPassword);
     if (fast) {
       const name = fast[1] ?? fast[2] ?? (step.args[0]?.[0]?.kind === 'text' ? plainOf(step.args[0][0].word) : '');
       if (!/^(md5|sha-?\d*)/i.test(name) || holds(fn, SLOW)) return;
@@ -154,6 +159,7 @@ export function checkPasswords(app, fn, hit) {
     const { args } = step;
     openCookies(path, args, v);
     const name = args[0]?.[0]?.kind === 'text' ? plainOf(args[0][0].word) : '';
+    if (args[1] && /^\s*(?:""|null|nil|string\.Empty)\s*$/.test(textOf(info, args[1]))) return; // The cookie is taken away.
     const weak = (cookie, missing) => { if (missing.length && !(/^token$/i.test(cookie) && /csrf|xsrf/i.test(info.file.text))) hit('weak-login-cookie', line(v), 'confirmed', `The "${cookie}" cookie has no ${missing.join(', ')}`); };
     const without = (list) => list.filter(([, on]) => !on).map(([word]) => word);
     if (/^(?:java|kotlin)$/.test(lang) && /^(?:new )?Cookie\(\)$/.test(path) && LOGIN_COOKIE.test(name) && !/csrf|xsrf/i.test(name)) {

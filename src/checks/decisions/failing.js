@@ -51,9 +51,9 @@ export function checkFailing(fn, { project, report, handlersAsk }) {
     const inside = bare.slice(open + 1, end);
     const next = goesOn.find((i) => i > open && i < end);
     if (next === undefined) continue;
-    const error = m[1];
+    const error = m[1] ?? m[3];
     const uses = new RegExp(`\\b${error}\\b`).test(inside);
-    const user = m[2];
+    const user = m[2] ?? m[4];
     if (user && new RegExp(`!\\s*${user}\\b|\\bif\\s*\\(\\s*${user}\\b`).test(inside)) continue;
     const refusal = new RegExp(`\\bif\\s*\\(\\s*${error}\\b[^)]*\\)\\s*`).exec(inside);
     if (uses && !refusal) continue;
@@ -120,7 +120,7 @@ const GUARD_KINDS = [
     leaves: /\breturn\b|\bthrow\b|\bnext\s*\(\s*[^\s)]/,
     answers: /\bres\s*\.|\breply\s*\.|\bctx\s*\.\s*(?:status|throw|body|redirect)/,
     rejects: /40[13]|\bnext\s*\(\s*[^\s)]|\bthrow\b|redirect\s*\(/,
-    callback: /\bverify\w*\s*\([^{}]{0,300}?\(\s*(\w+)\s*(?::\s*[\w.| ]+)?(?:,\s*(\w+)\s*(?::\s*[\w.| ]+)?)?\s*\)\s*=>\s*\{|\bverify\w*\s*\([^{}]{0,300}?function\s*\w*\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*\{/g,
+    callback: /\bverify\w*\s*\([^{}]{0,300}?\(\s*(\w+)\s*(?::\s*[\w.| ]+)?(?:,\s*(\w+)\s*(?::\s*[\w.| ]+)?)?\s*\)\s*=>\s*\{|\bverify\w*\s*\([^{}]{0,300}?function\s*\w*\s*\(\s*(\w+)\s*(?::[^,(){}]+)?,\s*(\w+)\s*(?::[^,(){}]+)?\)\s*\{/g,
     refusal: /\bres\s*\.\s*(?:status\s*\(\s*40[13]\s*\)|sendStatus\s*\(\s*40[13]\s*\))/g,
   },
   { // @login_required

@@ -10,6 +10,7 @@ import { fixedLogins } from './fixed-login.js';
 import { afterCondition, isQuoted, readPhp } from './php-code.js';
 import { checkPhpHabits } from './php-habits.js';
 import { assignmentIn, createPhpApp, endOfPart, followPhp, passOn, USES } from './php-input.js';
+import { passesWholeForms, wholeFormInto } from './php-models.js';
 import { checkRandomCodes } from './php-random.js';
 import { brief, callsIn, closing, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
 
@@ -148,9 +149,10 @@ function checkFile(info, app, project, changed) {
       if (from) hit('file-include-input', line, 'likely', `${from} decides which file is run`);
     }
     for (const c of callsIn(bare, /^(exec|shell_exec|system|passthru|popen|proc_open|pcntl_exec)$/)) {
-      const from = taintOf(c.inside, 'shell');
+      const command = c.name === 'pcntl_exec' ? c.inside : c.args[0] ?? ''; // exec($command, $lines, $code): the others only take the answer.
+      const from = taintOf(command, 'shell');
       if (from) hit('command-injection', line, 'likely', `${from} goes into the command`);
-      else if (/\$\w+/.test(c.inside.replace(/escapeshell(?:arg|cmd)\([^)]{0,400}\)/g, '')) && !checked(c.inside)) hit('command-string-building', line, 'potential', `${brief(c.inside)} is run as a command`);
+      else if (/\$\w+/.test(command.replace(/escapeshell(?:arg|cmd)\([^)]{0,400}\)/g, '')) && !checked(command)) hit('command-string-building', line, 'potential', `${brief(command)} is run as a command`);
     }
     for (const q of s.strings) if (q.quote === '`' && /\$/.test(q.value)) hit(taintOf(q.value, 'shell') ? 'command-injection' : 'command-string-building', line, taintOf(q.value, 'shell') ? 'likely' : 'potential');
     for (const c of callsIn(bare, /^(eval|assert|create_function)$/)) {
@@ -203,7 +205,10 @@ function checkFile(info, app, project, changed) {
     if (!isProgram && /\bdisplay_errors['"]?\s*,\s*['"]?(?:1|on|true|E_ALL)/i.test(code)) checkShownErrors(list, i, file, project, hit);
     if (!isProgram && /\b(die|exit|echo|print)\b[\s\S]{0,3000}?(mysqli_error|mysql_error|->error\b(?!\s*\()|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
     if (/^\s*extract\s*\(\s*\$_(GET|POST|REQUEST)/.test(code)) hit('mass-assignment', line, 'confirmed', 'extract() lets visitors set any variable');
-    for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate)$/)) if (!/(?:Request|Response|Http|Validator|Mail\w*|Event|Job|Notification)::/.test(c.name) && /\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) hit('mass-assignment', line, 'likely', 'The whole request is passed on');
+    for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate|forceFill)$/)) if (!/(?:Request|Response|Http|Validator|Mail\w*|Event|Job|Notification)::/.test(c.name) && /\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) {
+      const flaw = wholeFormInto(project, c.name, bare.slice(0, c.index), list.slice(Math.max(0, i - 60), i + 1).map((s) => s.code).join('\n'));
+      if (flaw) hit('mass-assignment', line, flaw.certainty, flaw.note);
+    }
     if (savesWholeForm(bare, list, i)) hit('mass-assignment', line, 'likely', 'The whole form is passed on');
     // foreach ($_POST as $name => $value) $user->$name = $value;
     const own = /^\s*(?:foreach\s*\(\s*(\$\w+)\s+as\s+\$(\w+)[^()]*\)\s*)?(\$\w+->\s*\{?|\$\{?)\$(\w+)\s*\}?\s*=(?![=>])/.exec(bare);
@@ -231,7 +236,7 @@ function checkFile(info, app, project, changed) {
       if (isAny) hit('cors-any-site', line, 'confirmed');
       else if (isSame) hit(withLogin ? 'cors-any-site-login' : 'cors-any-site', line, 'confirmed', 'Every website that asks is allowed');
     }
-    if (/\$guarded\s*=\s*(\[\s*\]|array\(\s*\))/.test(code)) hit('mass-assignment', line, 'likely', '$guarded = [] lets every field be filled in');
+    if (/\$guarded\s*=\s*(\[\s*\]|array\(\s*\))/.test(code)) hit('mass-assignment', line, passesWholeForms(project, whole) ? 'likely' : 'potential', '$guarded = [] lets every field be filled in');
     for (const c of callsIn(code, /^(md5|sha1|crypt)$/)) if (PASSWORD.test(c.inside)) hit('fast-password-hash', line, 'likely', `Uses ${c.name}()`);
     const fast = /\bhash\s*\(\s*['"](md5|sha1|sha256|sha512)['"]\s*,[^)]*pass/i.exec(code);
     if (fast) hit('fast-password-hash', line, 'likely', `Uses ${fast[1]}`);
@@ -370,6 +375,7 @@ function checkCookie(c, code, line, whole, project, hit) {
   const name = /^["']([\w-]+)["']$/.exec(c.args[0] ?? '')?.[1] ?? '';
   const value = c.args[1] ?? '';
   const isOpen = c.args[5] === 'false' || /["']secure["']\s*=>\s*false\b/i.test(code);
+  if (/^(?:(["'])\1|null)$/i.test(value) || /time\(\)\s*-/.test(c.args[2] ?? '')) return; // The cookie is taken away.
   if (/token|sess|auth|login|user|remember/i.test(c.args[0] ?? '') && !/httponly/i.test(code) && c.args[6] !== 'true') hit('weak-login-cookie', line, 'confirmed', `${brief(c.args[0])} can be read by scripts`);
   else if (isOpen) hit('cookie-not-secure', line, 'confirmed', name ? `The "${name}" cookie` : undefined);
   if (/^(["'])\1$|^$|^null$/i.test(value)) return; // The cookie is taken away.

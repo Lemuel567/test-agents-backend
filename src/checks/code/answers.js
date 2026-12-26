@@ -41,10 +41,18 @@ export function checkAnswers(app, fn, hit) {
   if (fn.route || isAnswer) wholeRecords();
   uploads();
 
+  // "pass" can also be one pass over a list. A hash that is shown is no password.
+  function isPassOver(x) {
+    return /^pass$/i.test(wordOf(x)) && !holds(fn, /passw|log_?in(?!fo)|sign_?in|credential|user_?name/i);
+  }
+  function isHashed(x) {
+    return x.kind === 'name' && !x.steps.length && holds(fn, new RegExp(`\\b${x.name.replace(/\W/g, '')}\\b[^\\n=]*=[^\\n=]*(?:[hH]ash|bcrypt|BCrypt|[eE]ncrypt|[dD]igest|[mM]ask|[rR]edact)`));
+  }
   function logged(path, step, v) {
     if (!LOGS[lang].test(path)) return;
     for (const a of step.args) {
       const shown = shownIn(a).find((x) => SECRET_WORD.test(wordOf(x)) && !/^token$/i.test(wordOf(x)));
+      if (shown && (isPassOver(shown) || isHashed(shown))) continue;
       if (shown) return hit('personal-data-in-logs', line(v), 'confirmed', `${brief(textOf(info, shown), 50)} is logged`);
     }
   }

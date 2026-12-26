@@ -13,7 +13,7 @@ const SOME_ACCOUNT = /pass|pwd|crypt|argon|admin|root|superuser|sandi|senha|clav
 const INSERTS = /\binsert\s+(?:(?:or\s+)?ignore\s+)?into\b/i;
 const SETTINGS = /^(?:docker|yaml|env|config|shell|xml|terraform)$/;
 // Labels in many languages, tests, descriptions of an API, and collections of requests for a tool
-const LEFT_OUT = /(^|\/)(?:factories|locales?|lang(?:uages?)?|i18n|translations?|\.github|\.gitlab|\.circleci)\/|(?:swagger|openapi|postman|insomnia|thunder|hoppscotch|bruno|collection)[^/]*\.\w+$|thunder_client\/|\.d\.ts$|\.min\.js$|\.gitlab-ci|\.travis/i;
+const LEFT_OUT = /(^|\/)(?:factories|locales?|langs?|languages?|i18n|translations?|\.github|\.gitlab|\.circleci)\/|(?:swagger|openapi|postman|insomnia|thunder|hoppscotch|bruno|collection)[^/]*\.\w+$|thunder_client\/|\.d\.ts$|\.min\.js$|\.gitlab-ci|\.travis/i;
 const SAMPLE_SETTINGS = /\.(?:example|sample|template|dist)(?:\.|$)|(?:^|[./_-])(?:example|sample|template)[./_-]/i;
 const FOR_DEVELOPERS = /NODE_ENV|\bdevelopment\b|IsDevelopment|settings\.DEBUG|\bAPP_ENV\b|environment\(\s*['"]local|@Profile\(\s*\{?\s*"(?:dev|test|local)/i;
 const FILE_FOR_DEVELOPERS = /(?:^|[./_-])(?:dev|devcontainer|development|local|test|ci|override)[./_-]|(?:^|\/)Makefile$/i;

@@ -1,5 +1,5 @@
 // The addresses that Java, Kotlin, C#, Go, Ruby and PHP apps answer, and which checks stand in front of each.
-import { describe } from './about.js';
+import { describe, gateOf } from './about.js';
 import { joined } from './paths.js';
 import { codeIgniterRoutes } from './routes-codeigniter.js';
 import { routesByName } from './routes-by-name.js';
@@ -13,10 +13,14 @@ import { symfonyRoutes } from './routes-symfony.js';
 
 export function routesOf(app, project) {
   const out = [];
-  // before: functions that run in front of this one, such as set_article in Rails. more: what else is known about it.
-  const add = (fn, { answersText, isBlock, before, more, ...route }) => {
+  // before: functions that do a part of the work, such as set_article in Rails. gates: checks in front of this one. more: what else is known about it.
+  const add = (fn, { answersText, isBlock, before, gates = [], more, ...route }) => {
     if (fn) fn.route ??= { answersText, isBlock };
     const handler = { ...(fn ? describe(app, fn, before) : { known: false }), ...more };
+    for (const gate of gates.map((g) => gateOf(app, g))) {
+      for (const what of ['self', 'owner', 'role']) handler[what] ||= gate[what];
+      if (gate.owner || gate.role) handler.byForm = false;
+    }
     const byGuard = (route.guards ?? []).some((g) => /#\w+|owner/i.test(g)); // @PreAuthorize("@orders.isOwner(#id)")
     out.push({ guards: [], central: false, reached: true, crash: false, isFollowed: true, ...route, of: fn, path: joined(route.path), handler: byGuard ? { ...handler, owner: true, self: true } : handler });
   };

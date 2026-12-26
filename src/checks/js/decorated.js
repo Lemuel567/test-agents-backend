@@ -38,6 +38,7 @@ export function createDecorated({ src, about, guardNames, otherChecks }) {
       // @controller('/orders', requireLogin) and @httpDelete('/:id', requireLogin) in InversifyJS
       const checks = TAKES_CHECKS.test(name) ? argumentsOf(d) : (d === base || d === verb) && !isOperation ? argumentsOf(d).slice(1) : [];
       if (IS_CHECK.test(name) && !NO_CHECK.test(name) && d !== base && d !== verb) guards.push(src.getText(d).slice(0, 60));
+      else if (d !== base && d !== verb && !TAKES_CHECKS.test(name)) others.push(...otherChecks([d.expression.callee ?? d.expression])); // @RequiresScope('orders') of the app itself
       guards.push(...guardNames(checks));
       others.push(...otherChecks(checks));
     }

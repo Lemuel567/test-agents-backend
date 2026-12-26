@@ -4,7 +4,7 @@ import { brief, sureOfPage } from '../text/reading.js';
 import { checkFor, cleansFor } from './names.js';
 import { givesData } from './python-texts.js';
 import { searchesIn } from './searches.js';
-import { holds } from './text.js';
+import { codeOf, holds } from './text.js';
 import { pathOf, textOf } from './trees.js';
 import { plainOf } from './words.js';
 
@@ -119,11 +119,17 @@ export function createPythonHarm({ env, hit, line, bad, upTo, changes, command, 
     else if (changes(first) && !(isName(first) && checked({ name: first[0].name }))) hit('code-from-text', line(v), comesFromFile(first) ? 'potential' : 'likely', `${shown(first)} is run as code`);
   }
 
+  // pickle.loads(verify_signed(payload)), also with a name in between: only what the app has signed itself gets that far.
+  function isSigned(first) {
+    const set = isName(first) ? new RegExp(`\\b${first[0].name}\\s*=\\s*([^\\n]+)`).exec(codeOf(fn))?.[1] : shown(first);
+    return /^(?:[\w.]*\.)?\w*(?:verif|unsign|authenticat|check_?sign|valid\w*_sign)\w*\(/i.test(set ?? '') || (/compare_digest\(/.test(codeOf(fn)) && /\braise\b/.test(codeOf(fn)));
+  }
+
   function readsObjects(path, args, v) {
     const isYaml = path.startsWith('yaml');
     if (isYaml && /SafeLoader|BaseLoader/.test(textOf(info, v))) return;
     const name = path.replace(/\(\)$/, '');
-    if (!args[0] || env.fixedOf(args[0])) return;
+    if (!args[0] || env.fixedOf(args[0]) || isSigned(args[0])) return;
     hit('unsafe-deserialization', line(v), bad(args[0], 'data') ? 'likely' : 'potential', isYaml ? `${name}() can create any object. Use yaml.safe_load()` : `${name}() can run code hidden in the data`);
   }
 
@@ -189,7 +195,8 @@ export function createPythonHarm({ env, hit, line, bad, upTo, changes, command, 
     const way = isNew ? String(env.fixedOf(args[0] ?? [])?.value ?? '') : path.slice(8, -2);
     const rest = isNew ? args.slice(1) : args;
     const isPassword = rest.some((a) => /passw|passwd|\bpwd\b/i.test(info.text.slice(a.s, a.e)) || inputsIn(a).some((x) => /passw|\bpwd\b/i.test(x.from)));
-    if (isPassword && way) hit('fast-password-hash', line(v), 'likely', `Uses ${way}`);
+    const isMadeForThem = /pass(?:word|wd)/i.test(`${fn.cls?.name ?? ''} ${fn.name}`); // class Password: def _make_hash(self, text)
+    if ((isPassword || isMadeForThem) && way) hit('fast-password-hash', line(v), 'likely', `Uses ${way}`);
     else if (/^(?:md5|sha-?1)$/i.test(way) && !WRITTEN_FOR_CACHE.test(`${textOf(info, v)} ${env.text.slice(0, 600)}`)) hit('weak-hash', line(v), 'potential', `Uses ${way}`);
   }
 

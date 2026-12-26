@@ -11,11 +11,15 @@ const isGuard = (name) => GUARD.test(name) && !NOT_A_GUARD.test(name) && !hasOth
 // What ends a request instead of passing it on.
 const STOPS = /\bAbort\w*\(|\bhttp\.Error\(|\.WriteHeader\(|Redirect\(|[uU]nauthorized|[fF]orbidden|\b(?:30[1237]|40[13])\b|\bpanic\(|HTTPError|NewError\(|\.(?:JSON|String|SendStatus|SendString|Render|HTML|NoContent|XML|Data)\(|\breturn\s*(?:\n|\}|;)|\breturn\s+(?:err|false|nil)\b/;
 
+// In Flamego: {id: /[0-9]+/}, {file: **}, {**}
+const PATTERN = /\{(?:(\w+):\s+(?:\*\*|\/(?:[^/{}]|\{[^{}]*\})*\/)[^{}]*|\*\*)\}/g;
+const copyOf = ({ prefix, guards, gates }) => ({ prefix, guards: [...guards], gates: [...gates] });
+
 // Some checks only load a session or connect to something, and let everyone through.
 function letsAllThrough(fn) {
   const code = codeOf(fn);
   if (!/\bNext\(\)|\.ServeHTTP\(|\bnext\(/.test(code)) return false;
-  return !STOPS.test(code) || !ABOUT_LOGIN.test(code.slice(code.indexOf('{')));
+  return !STOPS.test(code) || !ABOUT_LOGIN.test(fn.isBlock ? code : code.slice(code.indexOf('{')));
 }
 
 // return withCORS(requireKey(mux)), or Handler: requireLogin(mux): checks in front of the whole router. Name of the router → checks
@@ -50,7 +54,7 @@ export function goRoutes(app, add) {
     if (names.length && new RegExp(`\\b${name}\\(\\)`).test(i.text)) wrapped.set(`${i.package} ${name}`, names);
   }
   const all = infos.flatMap((i) => [...i.functions, ...(i.rest ? [i.rest] : [])]).filter((fn) => /\.(?:GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|Any|All|Handle|HandleFunc|Method|MethodFunc|Group|Route|Mount|PathPrefix|Use)\(/.test(fn.info.text));
-  const given = new Map(); // Function → name of the router → { prefix, guards }
+  const given = new Map(); // Function → name of the router → { prefix, guards, gates }. gates: the app's own functions that run first
   const seen = new Set();
   // Functions that get a router from others come last, when it is known what they get.
   for (let round = 0; round < 4; round++) for (const fn of all) walk(fn, null);
@@ -59,7 +63,7 @@ export function goRoutes(app, add) {
   function walk(fn, report) {
     const { info } = fn;
     const routers = new Map(given.get(fn) ?? []);
-    const start = routers.get('*') ?? { prefix: '', guards: wrapped.get(`${info.package} ${fn.name}`) ?? [] };
+    const start = routers.get('*') ?? { prefix: '', guards: wrapped.get(`${info.package} ${fn.name}`) ?? [], gates: [] };
     const back = []; // What a name meant before the block of r.Route("/x", func(r chi.Router) { … })
     const types = new Map(fn.params.map((p) => [p.name, p.type]));
     const list = fn.list ?? info.statements.slice(fn.from, fn.to);
@@ -75,9 +79,19 @@ export function goRoutes(app, add) {
         const at = chain(v, s, report);
         if (at.isRouter && seq[k - 1] && /^(:=|=)$/.test(seq[k - 1].op ?? '')) {
           const target = seq.slice(0, k - 1).find((x) => x.op === undefined);
-          if (target?.kind === 'name') routers.set(target.steps.length ? pathOf(target) : target.name, { prefix: at.prefix, guards: [...at.guards] });
+          if (target?.kind === 'name') routers.set(target.steps.length ? pathOf(target) : target.name, copyOf(at));
         }
       });
+    }
+
+    // Checks, and other functions that run before the handler, such as one that loads the record.
+    function runsFirst(at, list, s) {
+      for (const a of list) {
+        const own = a[0]?.op === 'func' ? unwrap(a, s).target : targetsOf(a)[0];
+        at.guards.push(...guardNames(a));
+        if (own?.isBlock && /\bNext\(\)|\.ServeHTTP\(|\bnext\(/.test(codeOf(own)) && !passes(own)) at.guards.push('login check');
+        if (own) at.gates.push(own);
+      }
     }
 
     function routerOf(name) {
@@ -93,7 +107,7 @@ export function goRoutes(app, add) {
         known = routerOf(pathOf(v, n)) ?? known;
       }
       if (v.args) for (const target of app.find(v, 0, fn, (n) => types.get(n) ?? '')) hand(target, v.args, s);
-      const at = { prefix: known?.prefix ?? start.prefix, guards: [...(known?.guards ?? start.guards)], isRouter: false };
+      const at = { ...copyOf(known ?? start), isRouter: false };
       for (let n = from; n < v.steps.length; n++) {
         const step = v.steps[n];
         const { args } = step;
@@ -103,24 +117,29 @@ export function goRoutes(app, add) {
         const closure = args.find((a) => a[0]?.op === 'func' && a.some((x) => x.kind === 'group' || x.kind === 'block'));
         if (/^(Group|Route|Party|Namespace|Version)$/.test(step.name) && (isPath || closure)) {
           if (isPath) at.prefix = joined(at.prefix, text);
-          at.guards.push(...args.slice(isPath ? 1 : 0).filter((a) => a !== closure).flatMap(guardNames));
+          runsFirst(at, args.slice(isPath ? 1 : 0).filter((a) => a !== closure), s);
           at.isRouter = true;
           const block = closure?.find((x) => x.kind === 'block')?.block;
-          const name = closure?.find((x) => x.kind === 'group')?.args[0]?.[0]?.name;
-          if (block && name) {
+          // m.Group("/orders", func() { m.Get(…) }, reqLogin()): inside, the same name has the new path and checks.
+          const name = closure?.find((x) => x.kind === 'group')?.args[0]?.[0]?.name ?? pathOf(v, n);
+          if (block) {
             back.push({ name, old: routers.get(name), until: block.to });
-            routers.set(name, { prefix: at.prefix, guards: [...at.guards] });
+            routers.set(name, copyOf(at));
           }
-        } else if (step.name === 'PathPrefix' && isPath) at.prefix = joined(at.prefix, text);
+        } else if (step.name === 'Combo' && isPath) { // f.Combo("/keys/{id}", check).Get(show).Delete(remove)
+          at.combo = args[0];
+          runsFirst(at, args.slice(1), s);
+        } else if (at.combo && VERB.test(step.name)) register({ ...step, args: [at.combo, ...args] }, v, n, at, s, out);
+        else if (step.name === 'PathPrefix' && isPath) at.prefix = joined(at.prefix, text);
         else if (step.name === 'Subrouter') at.isRouter = true;
-        else if (step.name === 'With') at.guards.push(...args.flatMap(guardNames));
+        else if (step.name === 'With') runsFirst(at, args, s);
         else if (step.name === 'Use') {
           const name = pathOf(v, n);
-          const own = routers.get(name) ?? { prefix: at.prefix, guards: [...at.guards] };
-          own.guards.push(...args.flatMap(guardNames));
+          const own = routers.get(name) ?? copyOf(at);
+          runsFirst(own, args, s);
           routers.set(name, own);
         } else if (step.name === 'Mount' && isPath && args[1]) {
-          for (const target of targetsOf(args[1])) give(target, '*', { prefix: joined(at.prefix, text), guards: at.guards });
+          for (const target of targetsOf(args[1])) give(target, '*', { ...copyOf(at), prefix: joined(at.prefix, text) });
         } else if (VERB.test(step.name) && args.length > 1) register(step, v, n, at, s, out);
         else for (const target of app.find(v, n + 1, fn, (x) => types.get(x) ?? '')) hand(target, args, s);
       }
@@ -134,7 +153,7 @@ export function goRoutes(app, add) {
         const v = args[i].find((x) => x.op === undefined);
         if (v?.kind !== 'name') return;
         const at = chain(v, s, null);
-        give(target, p.name, { prefix: at.prefix, guards: at.guards });
+        give(target, p.name, copyOf(at));
       });
     }
 
@@ -161,8 +180,10 @@ export function goRoutes(app, add) {
       const rest = args.slice(1);
       let handler = null;
       const guards = [...at.guards, ...[v, ...v.steps.slice(0, n)].flatMap((x) => around.get(x.name) ?? []).filter(isReal)];
+      const gates = [...at.gates];
       for (const a of rest) {
         const { target, wrappers } = unwrap(a, s);
+        if (target) gates.push(target);
         const names = wrappers.filter((x) => isGuard(x) && isReal(x));
         if (target && (!handler || !GUARD.test(target.name))) {
           if (handler?.name && isGuard(handler.name) && !passes(handler)) guards.push(handler.name);
@@ -173,11 +194,11 @@ export function goRoutes(app, add) {
       }
       const line = info.file.lineAt(step.s);
       for (const m of methods.length ? methods : ['ALL']) {
-        const path = joined(at.prefix, text).replace(/\/\{\$\}$/, '');
+        const path = joined(at.prefix, text).replace(/\/\{\$\}$/, '').replace(PATTERN, (all, name) => (name ? `{${name}}` : '{path}'));
         const key = `${m} ${path} ${info.file.path}:${line}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        out(handler, { method: m, path, file: info.file.path, line, guards: [...new Set(guards)] });
+        out(handler, { method: m, path, file: info.file.path, line, guards: [...new Set(guards)], gates: [...new Set(gates)].filter((f) => f !== handler) });
       }
     }
 

@@ -1,5 +1,6 @@
 // The addresses of Laravel, Lumen and Slim apps, and of apps with a small router.
 import { AUTH } from './about.js';
+import { checksWhereLoaded } from './laravel-checks.js';
 import { phpClasses } from './php-classes.js';
 import { dialectOf, isCheck, readList, textsIn } from './php-lists.js';
 import { codeOf } from './text.js';
@@ -11,13 +12,15 @@ export function phpRoutes(project, add) {
   if (!lists.length) return;
   const provider = project.files.filter((f) => /RouteServiceProvider\.php$|bootstrap\/app\.php$/.test(f.path)).map((f) => f.text).join('\n');
   const around = everywhere(project, php);
+  const whereLoaded = checksWhereLoaded(project);
 
   for (const { file, dialect } of lists) {
     const name = file.path.split('/').at(-1).replace('.php', '').replace(/[^\w-]/g, '');
     const isOwn = dialect === 'router';
     const isWatched = isOwn && asksFirst(php.read(file));
     const prefix = dialect === 'slim' || isOwn ? '' : new RegExp(`prefix\\(\\s*['"]([^'"]+)['"]\\s*\\)(?:(?!;)[\\s\\S]){0,200}?routes/${name}\\.php`).exec(provider)?.[1] ?? (name === 'api' && dialect === 'laravel' ? 'api' : '');
-    readList(file, dialect, { php, project, prefix }, (r) => {
+    const guards = dialect === 'laravel' ? whereLoaded(file.path).filter((n) => isCheck(n, file, php, project)) : [];
+    readList(file, dialect, { php, project, prefix, guards }, (r) => {
       const { fn } = r;
       if (r.page) return;
       // class UpdateArticle extends FormRequest { function authorize() { … } }: Laravel asks it first.

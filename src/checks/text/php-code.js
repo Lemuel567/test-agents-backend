@@ -29,6 +29,7 @@ function statements(text) {
   let current = null;
   let depth = 0;
   let level = 0;
+  let names = 0; // Inside $order->{…}
   const start = () => (current ??= { line, code: '', bare: '', strings: [], level });
   const push = (c, bare = c) => {
     if (!current && /\s/.test(c)) return;
@@ -87,6 +88,12 @@ function statements(text) {
     if (c === ';' && depth === 0) {
       push(c);
       finish(';');
+    } else if (c === '{' && /(?:->|::|(?<![\w$])\$)\s*$/.test(current?.bare.slice(-8) ?? '')) {
+      push(c); // $order->{$name} = 1
+      names++;
+    } else if (c === '}' && names) {
+      push(c);
+      names--;
     } else if (c === '{') {
       push(c);
       finish('{');

@@ -30,13 +30,21 @@ function repeatsName(value, name) {
   return /(?:api|access|private|subscription|license)[_-]?key$|[a-z_-]token$/i.test(name) && /^[a-z]+(?:[-_./:][a-z]+)*$/i.test(value) && plain(value).endsWith(plain(name));
 }
 
+// The name of a text or of a template: password: 'label.password', tmplResetPassword = "auth/reset_password"
+function isNameOfText(value, name) {
+  if (!/^[a-z]+(?:[-_./:][a-z]+)+$/i.test(value)) return false;
+  const plain = (s) => s.replace(/[\W_]/g, '').toLowerCase().replace(/passwd|pwd/g, 'password');
+  const last = plain(value.split(/[./:]/).at(-1));
+  return /[./:]/.test(value) && last.length > 3 && plain(name).endsWith(last);
+}
+
 // Such as '(?:api|private)[-_]?key'
 export const isSearchPattern = (value) => /\(\?[:=!<]|\][*+?{]/.test(value);
 
 export function looksLikeSecret(value, name = '') {
   const v = String(value).trim();
   if (v.length < 6 || v.length > 500 || /\s/.test(v)) return false;
-  if (PLACEHOLDER.test(v) || PUBLIC_KEY.test(v) || repeatsName(v, name)) return false;
+  if (PLACEHOLDER.test(v) || PUBLIC_KEY.test(v) || repeatsName(v, name) || isNameOfText(v, name)) return false;
   if (/^%[^%]+%$/.test(v) || isSearchPattern(v)) return false; // %env(APP_SECRET)% points to a setting.
   if (/^(https?:|\/|\.\/|#|\.|--|data:|@|env\(|var\.|local\.)/.test(v)) return false; // Addresses, paths and selectors.
   if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(v)) return false; // Name of a setting.

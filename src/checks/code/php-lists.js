@@ -2,8 +2,9 @@
 import { hasOtherJob } from '../login-names.js';
 import { AUTH } from './about.js';
 import { letsAllThrough } from './address-parts.js';
+import { ASKS_PERMISSION, checkGroups, needsLogin } from './laravel-checks.js';
 import { joined } from './paths.js';
-import { codeOf } from './text.js';
+import { cleanText, codeOf } from './text.js';
 import { each, pathOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
 
@@ -219,7 +220,10 @@ export function readList(file, dialect, { php, project, prefix = '', guards = []
       if (!/^(__construct|middleware)$/.test(m.name)) continue;
       for (const s of cls.info.statements.slice(m.from, m.to)) for (const v of valuesOf(s, cls.info)) {
         if (v.op !== undefined || v.kind !== 'name' || !/middleware\(\)/.test(pathOf(v))) continue;
-        const names = v.steps.filter((x) => x.name === 'middleware').flatMap((x) => (x.args ?? []).flatMap(textsIn)).filter((n) => isCheck(n, cls.info.file, php, project));
+        const given = v.steps.filter((x) => x.name === 'middleware').flatMap((x) => x.args ?? []);
+        // $this->middleware(function ($request, $next) { $this->checkPermission(…); return $next($request); }), ->middleware([Can::permission(…)])
+        const codes = given.map((a) => cleanText(cls.info).slice(a.s, a.e)).filter((c) => c.includes('('));
+        const names = [...given.flatMap(textsIn).filter((n) => isCheck(n, cls.info.file, php, project)), ...codes.map((c) => (ASKS_PERMISSION.test(c) ? 'permission check' : needsLogin(c) ? 'login check' : '')).filter(Boolean)];
         const only = v.steps.find((x) => x.name === 'only')?.args?.flatMap(textsIn);
         const except = v.steps.find((x) => x.name === 'except')?.args?.flatMap(textsIn) ?? [];
         if ((!only || only.includes(action)) && !except.includes(action)) out.push(...names);
@@ -248,12 +252,24 @@ const oneName = (seq) => (seq.length === 1 && seq[0].kind === 'name' && seq[0].n
 export function isCheck(name, file, php, project) {
   const word = name.split(/[:,]/)[0].split('\\').at(-1);
   if (hasOtherJob(name) || hasOtherJob(word)) return false;
+  php.groups ??= checkGroups(project);
+  if (php.groups.has(word)) return php.groups.get(word).some((n) => asksForLogin(n, file, php, project));
   if (GUARD.test(word)) return true;
   php.aliases ??= aliasesOf(project);
   const cls = php.find(php.aliases.get(word) ?? name, file);
   const fn = cls ? ['handle', 'process', '__invoke', 'before'].map((m) => php.methodOf(cls, m)).find(Boolean) : null;
   const code = fn ? codeOf(fn) : '';
   return AUTH.test(code) && TURNS_AWAY.test(code);
+}
+
+// A group stands in front of many addresses, so its checks are looked at more closely.
+function asksForLogin(name, file, php, project) {
+  const word = name.split(/[:,]/)[0].split('\\').at(-1);
+  if (hasOtherJob(name) || hasOtherJob(word)) return false;
+  if (/^(?:auth|sanctum|passport|jwt)\b|^Authenticate$/i.test(word)) return true;
+  php.aliases ??= aliasesOf(project);
+  const cls = php.find(php.aliases.get(word) ?? name, file);
+  return cls ? needsLogin(cls.methods.map(codeOf).join('\n')) : /auth|sanctum|jwt/i.test(word);
 }
 
 // 'staff' => \App\Http\Middleware\OnlyStaff::class

@@ -227,6 +227,11 @@ export class Project {
     return this.ask('hash', (code) => /\b(bcrypt|bcryptjs|argon2?|scrypt|pbkdf2)\w*\.\w+\(|\.hash(Sync)?\(|scrypt(Sync)?\(|pbkdf2(Sync)?\(|password_hash\(|make_password|generate_password_hash|set_password|create_user\(|Hash::make|(?<!NoOp)PasswordEncoder\b|PasswordHasher|Rfc2898DeriveBytes|\bUserManager<|has_secure_password|(?:BCrypt|Argon2|SCrypt)::Password|bcrypt\.GenerateFromPassword|pwd_context|auth\.(signUp|createUser)|createUserWithEmailAndPassword|better-auth|NextAuth/i.test(code));
   }
 
+  // The same, or a function of the app with such a name: Password(text).get_hashed_password()
+  get hashesSomehow() {
+    return this.hashesPasswords || this.ask('own hash', (code) => /(?<!def )(?<!function )\b\w*(?:hash(?:ed)?_?pass|pass(?:word|wd)?_?hash|(?:encrypt|encode|digest)(?:ed)?_?pass)\w*\s*\(/i.test(code));
+  }
+
   // Whether password hashes are left out when users are read from the database.
   get hidesPasswords() {
     return this.ask('hide', (code) => /passw\w*['"]?\s*:\s*\{[^}]*select:\s*false|toJSON[\s\S]{0,400}passw|delete\s+\w+\.passw|omit:\s*\{\s*passw|defaultScope[\s\S]{0,80}passw/i.test(code));

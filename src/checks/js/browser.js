@@ -58,7 +58,9 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
       if (side !== 'server' && (name === 'href' ? path.at(-2) === 'location' : name === 'location' && /^(window|document|self|top)$/.test(path[0]))) checkMove(node.right, node);
       if (isStorage(left.object) && name) checkStorage(name, node);
       if (path.join('.') === 'document.cookie') {
-        const cookie = /^\s*([\w.-]+)=/.exec(pieces(node.right)[0]?.text ?? '')?.[1];
+        const parts = pieces(node.right);
+        const isGone = /^\s*[\w.-]+=\s*(;|$)/.exec(parts[0]?.text ?? '');
+        const cookie = isGone && (isGone[1] || parts.length === 1) ? null : /^\s*([\w.-]+)=/.exec(parts[0]?.text ?? '')?.[1];
         if (cookie && LOGIN_NAME.test(cookie) && !/csrf|xsrf/i.test(cookie)) hit('weak-login-cookie', node, 'confirmed', `"${cookie}" is set by a script, so scripts can read it`);
       }
     },

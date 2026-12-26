@@ -2,21 +2,40 @@
 import { AUTH } from './about.js';
 import { functionTrigger, noteArgs, noteText } from './notes.js';
 import { blockFunction, GUARD, joined, pathsIn } from './paths.js';
+import { settingsList } from './spring-settings.js';
+import { modulesOf } from './java-modules.js';
 import { each, pathOf, valuesOf } from './trees.js';
 
 const VERBS = { __proto__: null, GetMapping: 'GET', PostMapping: 'POST', PutMapping: 'PUT', PatchMapping: 'PATCH', DeleteMapping: 'DELETE', GET: 'GET', POST: 'POST', PUT: 'PUT', PATCH: 'PATCH', DELETE: 'DELETE', Get: 'GET', Post: 'POST', Put: 'PUT', Patch: 'PATCH', Delete: 'DELETE' };
 const JAVA_GUARD = /^(PreAuthorize|PostAuthorize|Secured|RolesAllowed|Authenticated|RequiresAuthentication|RequiresRoles|RequiresPermissions|RequiresUser|SaCheck\w+|LoginRequired|NeedLogin|Auth\w*)$/;
 
 export function javaRoutes(app, project, add) {
-  const rules = securityRules(app);
+  const { moduleOf, reachable } = modulesOf(project);
+  const allRules = securityRules(app, project, () => true);
+  const byModule = new Map();
+  // One project can hold several apps. The rules of the shop say nothing about the back office, unless both use the same module for them.
+  const rulesOf = (path) => {
+    const name = moduleOf(path);
+    if (!byModule.has(name)) {
+      const own = reachable(name);
+      const some = own ? securityRules(app, project, (p) => own.has(moduleOf(p))) : [];
+      byModule.set(name, some.length ? some : allRules);
+    }
+    return byModule.get(name);
+  };
   const hasFilter = app.infos.some((i) => /java|kotlin/.test(i.lang) && i.classes.some((c) => c.bases.some((b) => /^(Filter|OncePerRequestFilter|GenericFilterBean|HandlerInterceptor\w*|WebFilter|ContainerRequestFilter|HttpServerFilter|HttpFilter)$/.test(b)) && AUTH.test(i.text.slice(0, 20_000)) && !/logg|cors|encod/i.test(c.name)));
   const starter = /spring-boot-starter-security/.test(project.all.filter((f) => /(^|\/)(pom\.xml|build\.gradle(\.kts)?)$/.test(f.path)).map((f) => f.text).join('\n'));
-  const everywhere = !rules.length && (hasFilter || starter);
-  const guardsFor = (method, path) => {
-    const rule = rules.find((r) => (!r.method || r.method === method) && (r.any || r.paths.some((p) => p.test(path))));
-    if (!rule) return { guards: [], central: hasFilter && !rules.length };
-    if (rule.unknown) return { guards: [], central: true };
-    return rule.open ? { guards: [], central: true, isOpen: true } : { guards: [rule.role ? `role check (${rule.role})` : 'login check'], central: false };
+  const everywhere = !allRules.length && (hasFilter || starter);
+  const guardsFor = (method, path, file) => {
+    const rules = rulesOf(file.path);
+    let isUnsure = false;
+    for (const rule of rules) {
+      if ((rule.method && rule.method !== method) || !(rule.any || rule.paths.some((p) => p.test(path)))) continue;
+      // Nobody can tell which addresses this rule is about. The next one says what holds for all others.
+      if (rule.unknown) isUnsure = true;
+      else return rule.open ? { guards: [], central: true, isOpen: !isUnsure } : { guards: [rule.role ? `role check (${rule.role})` : 'login check'], central: isUnsure };
+    }
+    return { guards: [], central: isUnsure || (hasFilter && !rules.length) };
   };
 
   for (const info of app.infos) {
@@ -42,7 +61,7 @@ export function javaRoutes(app, project, add) {
           const open = fn.notes.some((n) => n.name === 'PermitAll' || n.name === 'AnonymousAllowed' || (n.name === 'PreAuthorize' && /\b(?:permitAll|isAnonymous)\b/.test(noteText(n))));
           for (const a of top.length ? top : ['']) for (const b of own.length ? own : ['']) for (const method of methods) {
             const path = joined(a, b);
-            const more = guardsFor(method, path);
+            const more = guardsFor(method, path, info.file);
             add(fn, { method, path, file: info.file.path, line: fn.line, guards: open ? [] : [...guards, ...more.guards], central: open || more.central || everywhere, isOpen: open || Boolean(more.isOpen), answersText: isRest || names.includes('ResponseBody') || fn.notes.some((n) => n.name === 'ResponseBody') });
           }
         } else if (/^do(Get|Post|Put|Delete)$/.test(fn.name) && cls.bases.some((b) => /Servlet$/.test(b))) {
@@ -118,18 +137,20 @@ function vertxRoutes(app, info, add) {
 const antPattern = (text) => new RegExp(`^${text.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\/\*\*$/, '\u0002').replace(/\*\*/g, '\u0001').replace(/\*/g, '[^/]*').replace(/\{[^{}]*\}/g, '[^/]*').replace(/\?/g, '.').replaceAll('\u0002', '(?:/.*)?').replaceAll('\u0001', '.*')}/?$`);
 
 // .requestMatchers("/login").permitAll().anyRequest().authenticated()
-function securityRules(app) {
+function securityRules(app, project, isOwn) {
   const out = [];
   for (const info of app.infos) {
-    if (!/^(java|kotlin)$/.test(info.lang) || !/authorizeRequests|authorizeHttpRequests|authorizeExchange|\.ignoring\(\)/.test(info.text)) continue;
+    if (!/^(java|kotlin)$/.test(info.lang) || !isOwn(info.file.path) || !/authorizeRequests|authorizeHttpRequests|authorizeExchange|\.ignoring\(\)/.test(info.text)) continue;
     for (const s of info.statements) {
       each(valuesOf(s, info), (v) => {
         let matcher = null;
         const steps = v.kind === 'name' && v.args ? [v, ...v.steps] : v.steps;
         for (const step of steps) {
           if (/^(?:ant|mvc|regex|request|path|security)Matchers?$/.test(step.name) && step.args) {
-            const paths = step.args.flatMap((a) => (a.length === 1 && a[0].kind === 'new' ? a[0].args.flatMap((x) => pathsIn(app, x)) : /HttpMethod/.test(info.text.slice(a.s, a.e)) ? [] : pathsIn(app, a)));
-            const method = step.args.map((a) => /HttpMethod\.(\w+)/.exec(info.text.slice(a.s, a.e))?.[1]).find(Boolean) ?? null;
+            const codes = step.args.map((a) => info.text.slice(a.s, a.e));
+            const paths = step.args.flatMap((a, i) => (a.length === 1 && a[0].kind === 'new' ? a[0].args.flatMap((x) => pathsIn(app, x)) : /HttpMethod/.test(codes[i]) ? [] : pathsIn(app, a)));
+            if (!paths.length) paths.push(...codes.filter((c) => !/HttpMethod/.test(c)).flatMap((c) => settingsList(app, project, info, s, c, isOwn) ?? []));
+            const method = codes.map((c) => /HttpMethod\.(\w+)/.exec(c)?.[1]).find(Boolean) ?? null;
             matcher = { method, paths: paths.map((p) => antPattern(p.startsWith('/') ? p : `/${p}`)), unknown: !paths.length && !method, any: !paths.length };
             if (/ignoring/.test(pathOf(v))) out.unshift({ ...matcher, open: true });
           } else if (/^any(Request|Exchange)$/.test(step.name)) matcher = { any: true, paths: [], method: null };
@@ -142,7 +163,9 @@ function securityRules(app) {
       });
     }
   }
-  return out;
+  // Spring asks anyRequest() last. Here it can come first, because a rule inside a loop is read after the code around it.
+  const isLast = (r) => r.any && !r.unknown && !r.method;
+  return [...out.filter((r) => !isLast(r)), ...out.filter(isLast)];
 }
 
 // Class → addresses, from <servlet> and <servlet-mapping> in web.xml

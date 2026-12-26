@@ -52,7 +52,9 @@ function readNginx(file, hit) {
 
 function readApache(file, hit) {
   const text = file.text.replace(/^[ \t]*#[^\n]*/gm, blank);
-  for (const m of text.matchAll(/^[ \t]*Options\b([^\n]*)/gim)) if (/(^|\s)\+?(Indexes|All)\b/i.test(m[1])) hit('directory-listing', m.index, 'confirmed', `Options${m[1].trimEnd()}`);
+  // "All -Indexes": the last word about it counts.
+  const lists = (words) => words.findLast((w) => /^[+-]?(?:Indexes|All)$/i.test(w))?.startsWith('-') === false;
+  for (const m of text.matchAll(/^[ \t]*Options\b([^\n]*)/gim)) if (lists(m[1].trim().split(/\s+/))) hit('directory-listing', m.index, 'confirmed', `Options${m[1].trimEnd()}`);
   for (const m of text.matchAll(/^[ \t]*SSLProtocol\b([^\n]*)/gim)) {
     const words = m[1].trim().split(/\s+/);
     const old = ['SSLv3', 'TLSv1', 'TLSv1.1'].filter((p) => (words.some((w) => w.toLowerCase() === p.toLowerCase() || w.toLowerCase() === `+${p.toLowerCase()}`) || (/^\+?all$/i.test(words[0]) && p !== 'SSLv3')) && !words.some((w) => w.toLowerCase() === `-${p.toLowerCase()}`));

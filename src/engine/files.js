@@ -203,6 +203,8 @@ export function saysItIsLibrary(path, text, hasTools = false) {
   return hasLicence && (mark === '!' ? hasVersion || hasPage : hasVersion && hasPage);
 }
 
+const PUT_TOGETHER = /\(function(?:\s+\w+)?\(\w,\s*\w,\s*\w\)\s*\{\s*function\s+\w\(\w,\s*\w\)|\{\s*(?:\d+|"[^"\n]{1,80}")\s*:\s*\[function\s*\(require,\s*module,\s*exports\)/;
+
 export function notHandWritten(path, text, hasTools = false) {
   if (/[.-]min\.(js|css|mjs)$/i.test(path) || /\.(bundle|chunk)\.(js|css)$/i.test(path) || /\.map$/i.test(path)) return 'compressed file';
   if (/\.html?$/i.test(path) && text.length < 1000 && /<title>\s*403 Forbidden\s*<\/title>|Directory access is forbidden/i.test(text)) return 'only hides the list of files';
@@ -211,6 +213,7 @@ export function notHandWritten(path, text, hasTools = false) {
   const head = text.slice(0, 1500);
   if (MADE_BY_TOOL.some((pattern) => pattern.test(head)) && !/create[- ]react[- ]app|bootstrapped/i.test(head)) return 'generated file';
   if (/\bmoduleOverrides\b/.test(text) && /\bHEAPU8\b/.test(text)) return 'generated file'; // C++ that Emscripten turned into JavaScript
+  if (/\.(js|mjs|cjs)$/i.test(path) && PUT_TOGETHER.test(text.slice(0, 4000))) return 'generated file'; // Browserify
   if (LIBRARY_NAME.test(path) && (text.length > 30000 || /@license|\(c\)|copyright|licensed under|^\s*\/\*!/i.test(head))) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && (beginsAsLibrary(text) || saysItIsLibrary(path, text, hasTools))) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && text.length > 4000) {

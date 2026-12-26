@@ -57,6 +57,9 @@ export function snippet(el) {
 
 // Attributes can be set by a framework: alt, :alt, v-bind:alt, [alt], [attr.alt], bind:alt or {alt}.
 const has = (el, name) => [name, `:${name}`, `v-bind:${name}`, `[${name}]`, `[attr.${name}]`, `bind:${name}`, `{${name}}`, `x-bind:${name}`, `ng-attr-${name}`].some((k) => k in el.attrs);
+// Classes of Bootstrap, Tailwind and Bulma that take something off the page
+export const NOT_SHOWN = /(?:^|\s)(?:d-none|hidden|invisible|is-hidden|hide|ng-hide|visually-gone)(?=\s|$)/;
+const isNotShown = (attrs) => 'hidden' in attrs || NOT_SHOWN.test(attrs.class ?? '') || /display\s*:\s*none|visibility\s*:\s*hidden/i.test(attrs.style ?? '');
 const spreads = (el) => Object.keys(el.attrs).some((k) => k === 'v-bind' || k.startsWith('{...') || k === 'ng-bind-html');
 const isDynamic = (value) => /\{\{|\{[^{}]*\}|\$\{|<%|<\?|^x\s/.test(value ?? '');
 const inside = (el, test) => {
@@ -88,6 +91,8 @@ export function examinePage(page, hit, { isLive = false, isTemplate = false, isS
   const { elements } = page;
   const byTag = (tag) => elements.filter((e) => e.tag === tag);
   const labels = new Set(byTag('label').flatMap((l) => [l.attrs.for, l.attrs[':for'], l.attrs['v-bind:for'], l.attrs['[for]'], l.attrs['th:for']]).filter(Boolean));
+  // <app-setting labelId="city">: this part of the app makes the label for the field with that id.
+  for (const el of elements) if (/[-:]/.test(el.tag)) for (const [key, value] of Object.entries(el.attrs)) if (/label|^\W*(?:html-?)?for\W*$|(?:input|field|control)-?id/i.test(key) && value) labels.add(value.replace(/^'([\w-]+)'$/, '$1'));
   // Thymeleaf gives a field its name as id: th:field="*{city}". With th:replace, another file takes the place of the element.
   const idOf = ({ attrs }) => attrs.id ?? attrs[':id'] ?? attrs['v-bind:id'] ?? attrs['[id]'] ?? attrs['th:id'] ?? /^\*\{([\w.]+)\}$/.exec(attrs['th:field'] ?? '')?.[1];
   const isReplaced = ({ attrs }) => ['th:replace', 'th:insert', 'th:include', 'data-th-replace', 'data-th-insert'].some((a) => a in attrs);
@@ -109,7 +114,7 @@ export function examinePage(page, hit, { isLive = false, isTemplate = false, isS
     if (/^(video|audio)$/.test(tag) && 'autoplay' in attrs && !('muted' in attrs) && !has(el, 'muted')) hit('media-access', el, 'confirmed', 'It starts to play by itself, with sound');
     else if (tag === 'video' && !('muted' in attrs) && !el.children.some((c) => c.tag === 'track') && ('controls' in attrs)) hit('media-access', el, 'potential', 'No captions were found');
     if (tag === 'iframe' && !has(el, 'title') && !isHidden && !spreads(el) && !named(el)) hit('frame-no-title', el, 'confirmed');
-    if (isHidden && attrs['aria-hidden'] === 'true' && (/^(button|input|select|textarea)$/.test(tag) || (tag === 'a' && attrs.href)) && attrs.tabindex !== '-1' && attrs.type !== 'hidden' && !('disabled' in attrs)) hit('aria-misuse', el, 'confirmed', 'It is hidden from screen readers but can still be reached with the Tab key');
+    if (isHidden && attrs['aria-hidden'] === 'true' && !isNotShown(attrs) && (/^(button|input|select|textarea)$/.test(tag) || (tag === 'a' && attrs.href)) && attrs.tabindex !== '-1' && attrs.type !== 'hidden' && !('disabled' in attrs)) hit('aria-misuse', el, 'confirmed', 'It is hidden from screen readers but can still be reached with the Tab key');
     for (const [name, value] of Object.entries(attrs)) {
       if (name.startsWith('aria-') && !ARIA.has(name.slice(5))) hit('aria-misuse', el, 'confirmed', `There is no attribute called ${name.slice(0, 40)}`);
       if (name === 'role' && value.trim() && !isDynamic(value) && !value.trim().split(/\s+/).some((r) => ROLES.has(r) || r.startsWith('doc-') || r.startsWith('graphics-'))) hit('aria-misuse', el, 'confirmed', `There is no role called "${value.slice(0, 40)}"`);

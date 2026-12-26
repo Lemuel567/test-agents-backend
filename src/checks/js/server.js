@@ -2,6 +2,7 @@
 import { createHtml } from './html.js';
 import { keepHandOver } from '../hand-over.js';
 import { isEnough, isHalfway } from './signs.js';
+import { isTool } from './common.js';
 import { ancestor, calleeName, enclosingFunction, getProp, hasSpread, isFalse, isFunction, isTrue, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
 
 const SQL = /^\s*\(?\s*(?:select\b[\s\S]*?\bfrom\b|insert\s+(?:ignore\s+)?into\b|update\b[\s\S]*?\bset\b|delete\s+from\b|replace\s+into\b|(?:create|drop|alter|truncate)\s+(?:table|database|user|index|view)\b|with\s+\w+\s+as\s*\()/i;
@@ -226,7 +227,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
 
   // Passwords saved the way they were typed, in an app that never hashes any.
   function checkStoredPassword(node, args) {
-    if (project.hashesPasswords) return;
+    if (project.hashesSomehow) return;
     for (const arg of args) {
       const o = objectOf(arg);
       const data = objectOf(getProp(o, 'data')?.value) ?? o;
@@ -279,6 +280,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
   function checkCookie(call, name) {
     const cookieName = staticString(call.arguments[0]) ?? '';
     if (name !== 'cookie' || !isResponse(receiverOf(call))) return;
+    if (staticString(call.arguments[1]) === '') return; // The cookie is taken away.
     const given = call.arguments[2];
     const o = objectOf(given);
     if (!LOGIN_COOKIE.test(cookieName) || /csrf|xsrf/i.test(cookieName)) {
@@ -484,6 +486,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       const model = /^(?:this\.)?(?:prisma|db|models?)\.(\w+)\.(?:find|create|update)|^(\w+)\.(?:find|create|update)/.exec(code);
       const table = model?.[1] ?? model?.[2];
       if (!table || !PEOPLE.test(table) || /\.select\(|select:|attributes:|projection|exclude/.test(code)) continue;
+      if (/\.find(?:One|ById)?\(\s*(?:\{[^{}]*\}|[\w.]+)\s*,\s*(?:(['"])(?!\s*\+)(?![^'"]*pass)[^'"]+\1|\[|\{[^{}]*:\s*[01]\b)/i.test(code)) continue; // User.find({}, 'name email')
       const fn = enclosingFunction(call);
       if (fn && /\.password\s*=\s*(undefined|null|['"])|delete\s+\w+\.password|\.toObject\(|omit\(/.test(src.getText(fn))) continue;
       hit('whole-user-sent', call, 'likely', `${v.name} comes straight from ${table}, with every field`);
@@ -670,7 +673,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       if (WRITE_CALLS.test(name) && on && !NOT_SAVED.test(lastName(on)) && (/^[A-Z]/.test(lastName(on)) || /prisma|db|knex|model|repo|collection/i.test(src.getText(on).slice(0, 60)))) checkMassAssignment(node, node.arguments, name);
       if (name === 'assign' && on?.name === 'Object' && unwrap(node.arguments[0])?.type === 'Identifier' && isWholeBody(node.arguments[1])) hit('mass-assignment', node, project.hasPowerFields ? 'likely' : 'potential', 'Every field of the request is copied over');
 
-      if (BLOCKING.test(name) && handler(node)) hit('blocking-call', node, 'confirmed', `${name}() runs while a request is being answered`);
+      if (BLOCKING.test(name) && handler(node) && !isTool(file.path)) hit('blocking-call', node, 'confirmed', `${name}() runs while a request is being answered`);
       if (name === 'listen' && unwrap(node.arguments[0])?.value > 0 && typeof unwrap(node.arguments[0]).value === 'number' && /app|server|http|fastify/i.test(lastName(on) || 'app') && !file.isTest) hit('hardcoded-port', node, 'confirmed', `Port ${node.arguments[0].value}`);
 
       if (/^(log|info|debug|warn|error|trace)$/.test(name) && /^(console|logger|log|winston|pino)$/i.test(lastName(on))) {

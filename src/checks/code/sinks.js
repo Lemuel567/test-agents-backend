@@ -57,6 +57,10 @@ const QUERIES = {
   python: [[/\.(?:execute|executemany|executescript|execute_sql|raw|exec_driver_sql)\(\)$|^(?:(?:sqlalchemy|sa|db)\.)?(?:text|literal_column)\(\)$|^RawSQL\(\)$|(?:^|\.)read_sql(?:_query)?\(\)$|^(?:psycopg\d?\.)?sql\.SQL\(\)$/, 0]],
 };
 QUERIES.kotlin = QUERIES.java;
+// Names of calls that say nothing about a database by themselves
+const ANY_QUERY = { java: /\.(?:execute|query|update|batchUpdate)\(\)$/, csharp: /\.(?:Query|QueryAsync|QueryFirst\w*|QuerySingle\w*|Execute|ExecuteAsync)\(\)$/ };
+ANY_QUERY.kotlin = ANY_QUERY.java;
+const DATABASE_NAME = /jdbc|template|statement|stmt|^st$|^ps$|conn|database|db|^em$|entityManager|dao|^tx$|transaction|session|runner|handle|sql|jooq|dsl|^ctx$|repo|^cn$|^c$|dapper/i;
 const SAFE_QUERY = /(?:FromSqlInterpolated|ExecuteSqlInterpolated\w*|FromSql|ExecuteSql(?:Async)?|SqlQuery)\(\)$/; // C#: these turn {x} into a parameter.
 
 const RUNS_CODE = {
@@ -90,6 +94,11 @@ READS_OBJECTS.kotlin = READS_OBJECTS.java;
 
 const SESSION_ENTRY = /(?:^|\.)(?:\w*[sS]ession|getSession\(\))\.(?:setAttribute|putValue|SetString|SetInt32|Set)\(\)$/;
 
+// _environment = OwnEnvironment(…), where class OwnEnvironment(SandboxedEnvironment) may be in another file
+const inSandbox = (name, project) => project.ask(`sandbox ${name}`, (text) => {
+  const made = new RegExp(`\\b${name.replace(/\W/g, '')}\\s*(?::[^=\\n]{1,60})?=\\s*(?:\\w+\\.)*(\\w+)\\(`).exec(text)?.[1];
+  return Boolean(made) && (/Sandbox/.test(made) || new RegExp(`\\bclass\\s+${made}\\s*\\([^)]*Sandbox`).test(text));
+});
 const isLooseText = (v) => v.kind === 'text' || v.kind === 'num' || v.kind === 'sym' || v.kind === 'block';
 const isFixed = (v) => isLooseText(v) ? !v.parts?.some((p) => typeof p !== 'string') : v.kind === 'name' && /^[A-Z][A-Z0-9_]+$/.test(v.steps.at(-1)?.name ?? v.name);
 // Python: settings.X, app.config["X"], os.environ["X"]. And calls whose result only changes when their values do.
@@ -251,7 +260,7 @@ export function checkSinks(s, env, hit) {
       if (lang === 'ruby' && (arg[0]?.kind === 'group' || arg[0]?.op === 'label' || arg[0]?.kind === 'block')) continue;
       if (lang === 'go' && arg.some((x) => x.kind === 'new' || x.op === 'ref')) continue;
       const from = bad(arg, 'sql');
-      if (!from || from.isObject || (from.isWhole && lang !== 'ruby')) continue;
+      if (!from || from.isObject || (from.isWhole && lang !== 'ruby') || (ANY_QUERY[lang]?.test(path) && !isDatabase(v, n, arg))) continue;
       const isPlain = lang === 'ruby' && /(?:order|reorder|pluck|select|group|sum|average|minimum|maximum|calculate)\(\)$/.test(path) && arg.length === 1 && arg[0].kind !== 'text';
       const isWhole = lang === 'ruby' && /(?:where|find_by|exists\?|not)\(\)$/.test(path) && arg.length === 1 && arg[0].kind === 'name';
       hit('sql-injection', line(v), isPlain || isWhole ? 'potential' : 'likely', `${env.name(from)} goes into the query`);
@@ -268,7 +277,7 @@ export function checkSinks(s, env, hit) {
     }
     for (const [re, which] of FILES[lang]) {
       if (!re.test(path) || own()) continue;
-      const from = pick(args, which).map((a) => bad(a, 'file')).find((x) => x && !/\b(?:Body|InputStream|getInputStream\(\)|getReader\(\)|body|raw_post)$/.test(x.from) && !/Stream$/.test(x.type ?? ''));
+      const from = pick(args, which).filter((a) => !(a.length === 1 && a[0].kind === 'name' && !a[0].args && !a[0].steps.length && /(?:Stream|Reader|Writer)$|^byte\[\]$/.test(env.typeOf(a[0].name)))).map((a) => bad(a, 'file')).find((x) => x && !/\b(?:Body|InputStream|getInputStream\(\)|getReader\(\)|body|raw_post)$/.test(x.from) && !/Stream$/.test(x.type ?? ''));
       pathPart(from, v);
     }
     if (lang === 'ruby' && path === 'render()') {
@@ -293,11 +302,13 @@ export function checkSinks(s, env, hit) {
     for (const [re, which, needs] of ADDRESSES[lang]) {
       if (!re.test(path) || (needs && !holds(fn, needs)) || own()) continue;
       const from = pick(args, which).map((a) => bad(a, 'link')).find(Boolean);
+      if (from && lang === 'csharp' && !opensAddress(v, n, args[which])) continue;
       if (from && !from.isWhole && !OWN_ADDRESS.test(from.from) && !holds(fn, checkFor('link', lang))) hit('ssrf', line(v), from.by ? 'potential' : 'likely', `${env.name(from)} decides which address is opened`);
     }
     for (const [re, which, rule, needs] of RUNS_CODE[lang]) {
       if (!re.test(path) || (needs && !needs.test(info.text)) || own()) continue;
       const from = pick(args, which).map((a) => bad(a, 'code')).find(Boolean);
+      if (lang === 'python' && n && /from_string\(\)$/.test(path) && inSandbox(v.name, env.app.project)) continue;
       if (from) hit(rule, line(v), 'likely', `${env.name(from)} ${rule === 'template-injection' ? 'becomes part of the template' : /forName|loadClass|GetType|CreateInstance|send|const_get/.test(path) ? 'decides which code runs' : 'is run as code'}`);
     }
     if (READS_OBJECTS[lang]?.test(path) || (lang === 'csharp' && /\.Deserialize\(\)$/.test(path) && /^(?:BinaryFormatter|SoapFormatter|LosFormatter|NetDataContractSerializer|ObjectStateFormatter)$/.test(env.typeOf(v.name)))) {
@@ -308,8 +319,27 @@ export function checkSinks(s, env, hit) {
     pages(path, args, v);
   }
 
+  // Other things have calls named query() and execute() too: searchBuilder.query(keyword), payments.execute(request)
+  function isDatabase(v, n, arg) {
+    const name = arg.length === 1 && arg[0].kind === 'name' && !arg[0].args && !arg[0].steps.length ? env.typeOf(arg[0].name) : '';
+    if (name && name !== 'var' && !/^(?:final\s+)?(?:String\w*|string|Object|CharSequence|Text|val)\??$/.test(name)) return false;
+    const on = n === 0 ? '' : n === 1 ? v.name : v.steps[n - 2].name;
+    const type = n === 1 && v.kind === 'name' && !v.args ? env.typeOf(v.name) : '';
+    return n === 0 || DATABASE_NAME.test(type || on) || (arg[0]?.kind === 'text' && looksLikeQuery(plainOf(arg[0].word, '1')));
+  }
+
   function pathPart(from, v) {
     if (from && !holds(fn, checkFor('file', lang))) hit('path-traversal', line(v), from.by ? 'potential' : 'likely', `${env.name(from)} is part of the file path`);
+  }
+
+  // C#: client.GetAsync(url), and not cache.GetAsync<string>(key) or File.OpenRead(path)
+  function opensAddress(v, n, arg) {
+    if (n === 0) return true;
+    const on = n === 1 ? v.name : v.steps[n - 2].name;
+    const type = n === 1 && v.kind === 'name' && !v.args ? env.typeOf(v.name) : '';
+    if (/^(?:File|FileInfo|FileSystem|IFileSystem|Directory)$/.test(type || on)) return false;
+    if (!/^(?:Get|Post|Put)(?:Async|String|Stream|Byte|From|AsJson)|^OpenRead/.test(v.steps[n - 1].name)) return true;
+    return /http|client|web|rest|api|proxy|fetch|flurl/i.test(`${type} ${on}`) || /(?:url|uri|link|address|endpoint|href)$/i.test(pathOf(arg?.findLast((x) => x.op === undefined) ?? { name: '', steps: [] }));
   }
 
   function sessionEntry(name, v) {
@@ -354,7 +384,7 @@ export function checkSinks(s, env, hit) {
       hit('command-injection', line(v), usesShell || first || lang !== 'csharp' ? 'likely' : 'potential', `${env.name(from)} goes into the command`);
     } else if (!places && (words.length === 1 || usesShell)) {
       if (python && !isShell) return;
-      const weak = words.find((a) => (python || a.length > 1 || a[0]?.parts?.length > 1) && changes(python ? a : a.flatMap((x) => (x.parts ? x.parts.filter((p) => typeof p !== 'string').flat() : [x]))));
+      const weak = words.find((a) => (python || a.length > 1 || a[0]?.parts?.length > 1) && !(lang === 'ruby' && a.length === 2 && a[0]?.op === '*') && changes(python ? a : a.flatMap((x) => (x.parts ? x.parts.filter((p) => typeof p !== 'string').flat() : [x]))));
       if (weak && !/^new /.test(path)) hit('command-string-building', line(v), 'potential', `${brief(info.text.slice(weak.s ?? v.s, weak.e ?? v.e))} is run as a command`);
     }
   }

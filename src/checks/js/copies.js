@@ -40,7 +40,7 @@ export function copyRules({ src, taint, hit, side, file, project }) {
       found.push({ node, input, guard, isBest: Boolean(deeper) && node.right.range[0] <= deeper.range[0] && node.right.range[1] >= deeper.range[1] });
     }
     const best = found.find((f) => f.isBest) ?? found[0];
-    if (!best) return;
+    if (!best || (!best.input && isTool())) return;
     const name = functionName(fn);
     const who = name ? `${name}()` : 'This function';
     if (best.guard === HALF) hit('prototype-pollution', best.node, 'potential', `${who} only leaves out "__proto__", but "constructor" leads there as well`);
@@ -67,6 +67,9 @@ export function copyRules({ src, taint, hit, side, file, project }) {
     }
     return found;
   }
+
+  // A script that reads and writes files of the app when a developer starts it: nothing uses its functions.
+  const isTool = () => side !== 'browser' && !/\bmodule\.exports\b|\bexports\.\w|^[ \t]*export\b|\.listen\(/m.test(file.text) && /\bfs(?:\.promises)?\.|['"](?:node:)?fs(?:\/promises)?['"]|process\.argv/.test(file.text);
 
   const parts = new Map();
   function partsOf(fn) {

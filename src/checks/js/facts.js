@@ -1,4 +1,5 @@
 // Collects what other checks need to know about a file: imports, exports, web addresses it answers, and what its functions do.
+import { signsUp } from '../project/logins.js';
 import { createAdonis } from './adonis.js';
 import { calleeName, codeOf, functionName, getProp, insideTry, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
 import { createCallFinder } from './calls.js';
@@ -39,6 +40,9 @@ const ASKS = /getServerSession|getUserSession\(|\bgetSession\(|current_?user|\ba
 // A first start that stops when it was done before: if (await User.count()) return res.status(400).json({ error: 'Already set up' })
 const ONCE = /already[\s_-]{0,3}(?:been[\s_-]{0,3})?(?:boot|set|install|config|initiali|complet|exist|done)|needs?_?(?:bootstrap|set_?up|install)|\bis_?(?:set_?up|installed|configured|initiali[sz]ed|first_?(?:run|user|time))\b|set_?up_?(?:complete|done|required|needed)|(?:count\w{0,30}\s{0,3}(?:\([^()]{0,80}\))?\)?|\.length|\bcount)\s{0,3}(?:[!=]==?|>)\s{0,3}0|has_?(?:users?|admins?|owners?)\b/i;
 
+// NestJS: a note of the app that stands for several others, return applyDecorators(UseGuards(AuthGuard('jwt'), ScopeGuard))
+const PUTS_CHECKS_TOGETHER = /\bapplyDecorators\([\s\S]*\b(?:UseGuards|Auth|Authenticated|Authorized)\(/;
+
 export function describe(src, fn) {
   const [start] = fn.range;
   const code = codeOf(src, fn);
@@ -63,8 +67,8 @@ export function describe(src, fn) {
     at: start,
     async: Boolean(fn.async),
     uncaught,
-    auth: LOGIN_CHECK.test(code),
-    role: /role|isAdmin|is_admin|permission/i.test(code),
+    auth: LOGIN_CHECK.test(code) || PUTS_CHECKS_TOGETHER.test(code),
+    role: /role|isAdmin|is_admin|permission|\.admin\b/i.test(code),
     owner: OWNER.test(code),
     self: SELF.test(code),
     asks: ASKS.test(code),
@@ -73,6 +77,7 @@ export function describe(src, fn) {
     hasSignature: /signature|constructEvent|timingSafeEqual|\bsvix|x-hub/i.test(code),
     takesId,
     byId: takesId && DB.test(code),
+    signsUp: !takesId && signsUp(code),
     writes: WRITES.test(code.replace(memoryOnly(src), ' (')),
     reads: DB.test(code),
     // An ID from the form decides which record is changed, and nothing compares it with who is logged in.

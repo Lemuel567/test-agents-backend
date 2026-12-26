@@ -99,6 +99,7 @@ function checkFile(info, project, report) {
     for (const c of callsIn(code, /^(requests|httpx)\.(get|post|put|patch|delete|head|request)$/)) if (!/\btimeout\s*=/.test(c.inside) && !/\*\*/.test(c.inside) && c.name.startsWith('requests')) hit('request-no-timeout', line, 'confirmed', `${c.name}() has no timeout`);
     for (const c of callsIn(code, /(^|\.)set_cookie$/)) {
       const name = /^(?:key\s*=\s*)?["']([\w-]+)["']$/.exec(c.args[0] ?? '')?.[1] ?? '';
+      if (/^(?:value\s*=\s*)?(?:(["'])\1|None)$/.test(c.args[1] ?? '')) continue; // The cookie is taken away.
       if (/token|jwt|sess|auth|login/i.test(name) && !/csrf/i.test(name)) {
         const missing = ['httponly', 'secure'].filter((k) => !new RegExp(`\\b${k}\\s*=\\s*(True|\\w*(?!False))`).test(c.inside) || new RegExp(`\\b${k}\\s*=\\s*False`).test(c.inside));
         if (missing.length) hit('weak-login-cookie', line, 'confirmed', `The "${name}" cookie has no ${missing.join(', ')}`);

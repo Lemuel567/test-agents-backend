@@ -1,13 +1,14 @@
 // What the function behind an address does: does it look at who is logged in, at a role, at the owner of a record?
+import { signsUp } from '../project/logins.js';
 import { follow } from './follow.js';
 import { REQUEST_NOTE } from './names.js';
 import { codeOf } from './text.js';
 import { each, isNumberType, textOf, valuesOf } from './trees.js';
 
 export const AUTH = /SecurityContextHolder|getUserPrincipal\(|getRemoteUser\(|AuthenticationPrincipal|\bPrincipal\s+\w+|\bAuthentication\s+\w+|getSession\([^()]*\)\s*\.getAttribute\(|\bses(?:sion)?\.getAttribute\(|[vV]alidate\w*Session|User\.(?:Identity|FindFirst|Claims|IsInRole|GetUserId)|\bSession\["|[uU]serManager\.GetUser|\bcurrent_?[uU]ser|CurrentUser|\bsession\[|signed_in\?|logged_in\?|authenticate\w*!?|[aA]uthorization\b|\.MustGet\(|\.Get\("\w*(?:user|uid|claims)\w*"\)|\bclaims\b|Unauthorized|UNAUTHORIZED|Auth::|auth\(\)|->user\(\)|denyAccessUnlessGranted|->isGranted\(|->getUser\(\)|createAccessDenied|[sS]ession(?:\(\))?->(?:get|has)\(\s*['"]\w*(?:user|admin|login|logged|auth)|\$_SESSION\[|getAttribute\(\s*['"](?:user\w*|token|jwt|decoded\w*|auth\w*)['"]|\b401\b|\bjwt\b|JWT|(?:[pP]arse|[vV]erify|[eE]xtract|[cC]heck|[gG]et\w*From)Token/;
-const ROLE = /hasRole|hasAuthority|hasAnyRole|hasPermission|is_?[aA]dmin|IsInRole|admin\?|\bROLE_|\brole\b|[gG]etRole|can\?|authorize!|\bauthorize\b|AuthorizeAsync|Gate::|[pP]ermission/;
+const ROLE = /hasRole|hasAuthority|hasAnyRole|hasPermission|is_?[aA]dmin|IsInRole|admin\?|\bROLE_|\brole\b|[gG]etRole|can\?|authorize!|\bauthorize\b|AuthorizeAsync|Gate::|[pP]ermission|\bCan[A-Z]\w*\(|[vV]iewerCan|\b[hH]as\w*Access(?:To\w*)?\b|AccessMode/;
 // Who is logged in. And softer words, which may also only be read from the record: order.getOwner()
-const SELF = /current_?user|[pP]rincipal|SecurityContext|authentication\.getName|Auth::|->user\(\)|->getUser\(\)|(?:denyAccessUnlessGranted|isGranted)\([^;,()]*,|\$_SESSION\[|auth\(\)|\bsession\[|\bSession\[|getAttribute\(|getSession|GetSession|my_user|UserFrom|FromContext|FromToken|MustGet\(|\.Value\(|\bclaims\b|Locals\(|GetUserAsync|GetUserId|\bUser(?:ID|Id|Name)?\(\s*(?:r|req|ctx|c)\b|User\.(?:Identity|Find|Claims)|(?<!\.)\b(?:get|Get)\w*User(?:Id|ID|name)?\(|[A-Z]\w*(?:Context|Holder|Utils?|Util)\.get\w*\(|isOwner|is_owner|\bcan\?|\bauthorize\b/;
+const SELF = /current_?user|[pP]rincipal|SecurityContext|authentication\.getName|Auth::|->user\(\)|->getUser\(\)|(?:denyAccessUnlessGranted|isGranted)\([^;,()]*,|\$_SESSION\[|auth\(\)|\bsession\[|\bSession\[|getAttribute\(|getSession|GetSession|my_user|UserFrom|FromContext|FromToken|MustGet\(|\.Value\(|\bclaims\b|Locals\(|GetUserAsync|GetUserId|\bUser(?:ID|Id|Name)?\(\s*(?:r|req|ctx|c)\b|User\.(?:Identity|Find|Claims)|(?<!\.)\b(?:get|Get)\w*User(?:Id|ID|name)?\(|[A-Z]\w*(?:Context|Holder|Utils?|Util)\.get\w*\(|isOwner|is_owner|\bcan\?|\bauthorize\b|(?:[fF]ind|[gG]et|[lL]ist|[lL]oad)\w*Visible|\bvisible(?:To|By|For)|(?:->|::)visible\(|[cC]heckOwn(?:er|able)\w*\(|\buserCan\w*\(|\b[vV]iewer\b/;
 const OWNER = /user_?id|\bowner|getOwner|\bauthor(?!i[sz])|getAuthor|\buid\b/i;
 const BY_ID = /(?:[fF]ind|[gG]et|[lL]oad|[fF]etch|[sS]elect|[rR]ead|[dD]elete|[rR]emove|[uU]pdate|[wW]here|First|Single)\w*!?\s*\(?[^;\n]{0,90}\b(?:\w*[iI][dD]|\w*I[dD]|slug|pk|uuid)\b/;
 const WRITES = /\.(?:save\w*|persist|merge|insert\w*|Insert\w*|Add(?:Async|Range\w*)?|Update\w*|Remove\w*|SaveChanges\w*|Save|Create\w*|Delete\w*|delete\w*|remove\w*|update\w*|create\w*|destroy\w*|executeUpdate|Exec|store|sync|attach|detach)[!?]?(?=\s*[(\n]|$)|->(?:save|update|delete|create|sync|attach|detach|persist|flush|insert\w*)\(|[rR]epository->(?:add|remove)\(|::(?:create|insert\w*|upsert|destroy|updateOrCreate|firstOrCreate|forceCreate)\(|\b(?:INSERT\s+INTO|UPDATE\s+[\w`"]+\s+SET|DELETE\s+FROM)\b/m;
@@ -20,6 +21,8 @@ const LOOKS_UP = /[fF]ind|[lL]oad|[fF]etch|[sS]elect|[qQ]uer|[rR]epositor|[sS]er
 // An ID that the visitor sends, beside the one in the address: $request->order_id, @RequestParam Long orderId
 const SENDS_ID = /(?:\b(?:params\[|FormValue\(|PostForm\(|getParameter\(|Form\[|input\(|_(?:POST|GET|REQUEST)\[)|\$(?:request|req|data|input|params|body|payload|form|post)->)\s*[:"']?(?:\w+_)?(?:id|uid|userid)\b/i;
 const TAKES_ID = /\b(?:RequestParam|FormParam|QueryParam|FromForm|FromQuery)\b[^,]{0,200}\b(?:\w*I[dD]|id|uid)\s*(?:,|$)/;
+// function ($id) { return redirect()->route('orders.show', $id); }: the other page checks whose it is.
+const ONLY_SENDS_ON = /^[^;]*\breturn\s+(?:redirect\(\)\s*->\s*(?:route|to|action)|redirect|to_route|Redirect::\w+|RedirectToAction|RedirectToPage)\s*\([^;]*\)\s*;?[\s})]*$/;
 const CHANGES_OLD = /(?:[dD]elete|[uU]pdate|[dD]estroy|[rR]emove)\w*[!?]?\s*[({]|\b(?:DELETE\s+FROM|UPDATE\s+\w)/;
 const MAKES_NEW = /(?:::|\.|->)(?:create|insert\w*|build)!?\s*[({]|\bINSERT\s+INTO\b/;
 
@@ -34,23 +37,47 @@ function makesNew(code) {
 }
 
 export function describe(app, fn, before = []) {
-  if (fn.about) return fn.about;
+  // The same function can answer two addresses with different checks in front of them.
+  fn.abouts ??= [];
+  const known = fn.abouts.find((a) => a.before.length === before.length && a.before.every((f, i) => f === before[i]));
+  if (known) return known.about;
   const all = { text: '', rest: '', work: '' };
   const seen = new Set();
   for (const f of before) reach(app, f, 1, null, seen, all);
   reach(app, fn, 2, null, seen, all);
   const params = fn.params.map((p) => `${p.notes.map((n) => n.name).join(' ')} ${p.type} ${p.name}`).join(', ');
   const usesKept = fn.info.lang === 'ruby' && usesPerson(app, fn, before);
-  const self = usesKept || SELF.test(all.rest) || /Principal|Authentication|CurrentUser/.test(params);
+  const self = usesKept || SELF.test(all.rest) || (fn.info.lang === 'csharp' && OWN_ID.test(all.rest.replace(IN_A_MESSAGE, ' '))) || /Principal|Authentication|CurrentUser/.test(params);
   const owner = self || OWNER.test(all.rest);
   const writes = WRITES.test(all.work);
-  fn.about = {
+  const about = {
     known: true, auth: usesKept || AUTH.test(all.text) || AUTH.test(params), role: ROLE.test(all.text) || ROLE.test(params), owner, self,
-    byId: BY_ID.test(all.text), writes, reads: READS.test(all.text), signed: SIGNED.test(all.text),
+    byId: BY_ID.test(all.text) && !ONLY_SENDS_ON.test(all.text), signsUp: signsUp(all.text), writes, reads: READS.test(all.text), signed: SIGNED.test(all.text),
     byForm: writes && !self && (SENDS_ID.test(all.work) || TAKES_ID.test(params)) && !makesNew(all.work),
   };
-  return fn.about;
+  fn.abouts.push({ before, about });
+  return about;
 }
+
+// C#: a property of the base controller that says who is logged in, as in orders.Remove(UserId, orderId). In a message it decides nothing.
+const OWN_ID = /(?<![.\w"])(?:Current)?UserId\b(?!\s*(?:=(?!=)|[:(]))/;
+const IN_A_MESSAGE = /\b\w*(?:[tT]ranslate|[lL]ocali[sz]|Log(?:Information|Warning|Error|Debug)?)\w*\([^()\n]*\)/g;
+
+/**
+ * What a check in front of the handler finds out: whether the record belongs to the visitor, or what the visitor may do.
+ * One that only looks at the login says nothing about the record, even when it reads who is logged in.
+ */
+export function gateOf(app, fn) {
+  if (fn.gate) return fn.gate;
+  const all = { text: '', rest: '', work: '' };
+  reach(app, fn, 1, null, new Set(), all);
+  const isAbout = FROM_ADDRESS.test(all.text) || (REFUSES.test(all.text) && COMPARES_OWNER.test(all.text));
+  const self = isAbout && SELF.test(all.rest);
+  return (fn.gate = { self, owner: self || (isAbout && OWNER.test(all.rest)), role: REFUSES.test(all.text) && ROLE.test(all.text) });
+}
+const FROM_ADDRESS = /\b(?:Param|Params|ParamsInt|ParamInt\w*|PathValue|URLParam|ByName|RouteValues|RouteData|ActionArguments|GetRouteValue)\b|\bVars\(/;
+const REFUSES = /\b40[34]\b|[fF]orbid|NotFound|FORBIDDEN|NOT_FOUND/;
+const COMPARES_OWNER = /(?:user_?id|\buid|owner\w*|author\w*)\b[^\n;{]{0,40}(?:!=|==)|(?:!=|==)[^\n;{]{0,40}(?:user_?id|\buid|owner\w*|author\w*)\b/i;
 
 /** The same for a page whose code is not one function: a class behind a page, or a whole file. */
 export function describeText(code) {

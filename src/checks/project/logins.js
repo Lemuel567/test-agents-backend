@@ -2,7 +2,7 @@
 import { withoutComments } from '../text/reading.js';
 
 // Paths that belong to logging in, or that are open on purpose. Tested on spacedPath(…).
-export const PUBLIC_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|sign-?up|register|registration|log-?out|log-?off|sign-?out|auth|oauth2?|sso|callback|forgot\w*|reset\w*|recover\w*|verify\w*|confirm\w*|activat\w*|refresh|token|session|otp|mfa|webhooks?|hooks?|contact\w*|newsletter|subscribe\w*|feedback|captcha|csrf|public|graphql)([/_.:-]|$)/i;
+export const PUBLIC_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|sign-?up|register|registrations?|log-?out|log-?off|sign-?out|auth|oauth2?|sso|callback|forgot\w*|reset\w*|recover\w*|verify\w*|confirm\w*|activat\w*|refresh|token|session|otp|mfa|webhooks?|hooks?|contact\w*|newsletter|subscribe\w*|feedback|captcha|csrf|public|graphql)([/_.:-]|$)/i;
 // These are only harmless to read.
 export const OPEN_TO_READ = /(^|[/_-])(health\w*|ping|status|ready|live|metrics|search|robots|sitemap|favicon|docs|swagger|openapi|version|locale|i18n|error)([/_.:-]|$)/i;
 // The address holds something that only the right person has: /unsubscribe/{signed_name}, /ping/{ping_key}
@@ -12,7 +12,10 @@ export const HARMLESS = /(^|\/)(?:locale|language|lang|theme|dark-?mode|color-?s
 // The page of a person, found by the name that everyone knows them by: /profiles/{username}
 export const PUBLIC_PERSON = /(^|\/)(profiles?|users?|people|members?|authors?|u)\/[^\w/]*(\w+:)?(user_?name|handle|nick_?name|login|slug)\b/i;
 export const SIGN_UP = /(^|\/)(users?|accounts?|customers?|members)\/?$/i;
-export const SIGN_UP_NAME = /(^|[/_-])(register|registration|sign-?up)([/_-]|$)/i;
+export const SIGN_UP_NAME = /(^|[/_-])(register|registrations?|sign-?up)([/_-]|$)/i;
+// POST /create, whose code stores a new person together with a password
+const NEW_PERSON = /\b(?:create|add|insert|save|store|register|new)_?(?:new_?)?(?:users?|accounts?|customers?|members?|persons?)\b|\b(?:users?|accounts?|customers?|members?)\w{0,12}(?:\.|->|::)(?:create|insert\w*|add|save|store|register)\b|\bnew\s+(?:\w+\.)*(?:User|Account|Customer|Member)\w{0,8}\s*[({;]|\binsert\s+into\s+[\w.`"\[]*(?:users?|accounts?|customers?|members?)\b/i;
+export const signsUp = (code) => /pass(?:word|wd)?\b|pwd\b/i.test(code) && NEW_PERSON.test(code) && !/(?:old|current|existing)_?pass|\bdelete|\bremove/i.test(code);
 const LOGIN_PATH = /(^|[/_-])(log-?in|log-?on|sign-?in|auth|authenticate|token|session)s?\/?$/i;
 
 // "/mobileRegister" → "/mobile-Register", "/login.php" → "/login"
@@ -66,9 +69,20 @@ const PASSWORD_RULE = [
   /validate_password|min_length|UserCreationForm|SetPasswordForm|allauth|fastapi_users|Length\(\s*min|len\(\s*[\w.]*pass/i, // Python
 ];
 
+// signUp(@Body() data: CreateUserDto): when the form has a type of its own, it says whether there is a password at all.
+function asksForPassword(project, signUp) {
+  const file = project.files.find((f) => f.path === signUp.file);
+  if (!file) return true;
+  const near = file.lines.slice(signUp.line - 1, signUp.line + 14).join('\n');
+  if (/pass/i.test(near)) return true;
+  const forms = [...near.matchAll(/@(?:Body|RequestBody|Valid|ModelAttribute)\b(?:\([^()\n]*\))?[^,()\n]{0,60}?\b([A-Z]\w+)\b|\[FromBody\]\s*([A-Z]\w+)/g)].map((m) => m[1] ?? m[2]);
+  const known = forms.flatMap((name) => project.files.filter((f) => f.isCode && new RegExp(`\\b(?:class|interface|record|type)\\s+${name}\\b`).test(f.text)));
+  return !known.length || known.some((f) => /pass/i.test(f.text) || /\bextends\b/.test(f.text));
+}
+
 function checkPasswordRule(project, routes, report) {
-  const signUp = routes.find((r) => r.method === 'POST' && SIGN_UP_NAME.test(spacedPath(r.path))) ?? routes.find((r) => r.method === 'POST' && SIGN_UP.test(r.path));
-  if (!signUp || !project.hashesPasswords || PASSWORD_RULE.some((p) => p.test(project.codeText))) return;
+  const signUp = routes.find((r) => r.method === 'POST' && SIGN_UP_NAME.test(spacedPath(r.path))) ?? routes.find((r) => r.method === 'POST' && (SIGN_UP.test(r.path) || (r.handler.signsUp && !r.guards.length)));
+  if (!signUp || !project.hashesPasswords || PASSWORD_RULE.some((p) => p.test(project.codeText)) || !asksForPassword(project, signUp)) return;
   report({ rule: 'no-password-rule', file: signUp.file, line: signUp.line, certainty: 'likely', note: `${signUp.method} ${signUp.path}` });
 }
 

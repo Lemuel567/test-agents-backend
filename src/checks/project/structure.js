@@ -193,7 +193,7 @@ function findMissingPackages(project, used, report) {
     const names = used.get(pkg.file.path) ?? new Map();
     for (const [name, use] of names) {
       const listed = [own, ...above].some((d) => Object.hasOwn(d, name) || Object.hasOwn(d, `@types/${name.replace(/^@(.+)\/(.+)$/, '$1__$2')}`));
-      if (listed || use.isTest || use.typeOnly || name === pkg.json.name || !/^(@[\w.-]+\/)?[\w.-]+$/.test(name) || isBuiltin(name)) continue;
+      if (listed || use.isTest || (name === '@jest/globals' && [own, ...above].some((d) => Object.keys(d).some((x) => /(?:^|[-/])jest(?:$|-)/.test(x)))) || use.typeOnly || name === pkg.json.name || !/^(@[\w.-]+\/)?[\w.-]+$/.test(name) || isBuiltin(name)) continue;
       if (comesAlong(project, pkg, name)) {
         report({ rule: 'borrowed-dependency', file: use.path, line: use.line, certainty: 'confirmed', note: `${name} is not in ${pkg.file.path}` });
         continue;

@@ -42,6 +42,8 @@ const LIBRARIES = [
 // around: files next to the folder of the framework that come with it, and that people hardly ever change.
 const CI_FILES = /^application\/config\/(?:doctypes|foreign_chars|memcached|migration|mimes|profiler|smileys|user_agents)\.php$/;
 const WORDPRESS_THEMES = 'twenty[a-z-]+|astra|hello-elementor|generatepress|oceanwp|kadence|neve|divi|avada|flatsome|storefront|blocksy|betheme|enfold|the7|newspaper|woodmart|porto|salient|bridge|sydney|zakra|colibri-wp|hestia';
+const DRUPAL_7 = ['includes', 'misc', 'modules', 'profiles', 'scripts', 'themes', 'sites/all/modules/contrib'];
+const DRUPAL_7_FILES = /^(?:authorize|cron|index|install|update|xmlrpc)\.php$/;
 const SYSTEMS = [
   { product: 'WordPress', label: 'WordPress', file: 'wp-includes/version.php', version: [['wp-includes/version.php', /\$wp_version\s*=\s*'(\d[\d.]*)/]], folders: ['wp-admin', 'wp-includes'],
     files: /^(?:(?:wp-(?!config\.php$)[\w-]+|index|xmlrpc)\.php|wp-content\/(?:(?:plugins\/|themes\/)?index|plugins\/hello)\.php|license\.txt|readme\.html)$/,
@@ -53,8 +55,9 @@ const SYSTEMS = [
   { name: 'cakephp/cakephp', label: 'CakePHP', file: 'version.txt', with: ['core/app.php'], needs: /^cake$/, whole: true, version: [['version.txt', /^(\d+\.\d+\.\d+)/m]] },
   { name: 'zendframework/zendframework1', label: 'Zend Framework', file: 'version.php', with: ['loader/autoloader.php'], needs: /^zend$/, whole: true, version: [['version.php', /const\s+VERSION\s*=\s*'([\d.]+)/]] },
   { name: 'drupal/core', label: 'Drupal', file: 'lib/drupal.php', with: ['core.services.yml'], whole: true, folders: ['../modules/contrib', '../themes/contrib', '../profiles/contrib'], version: [['lib/drupal.php', /const\s+VERSION\s*=\s*'([\d.]+)/]] },
-  { name: 'drupal/core', label: 'Drupal', file: 'includes/bootstrap.inc', with: ['misc/drupal.js'], folders: ['includes', 'misc', 'modules', 'profiles', 'scripts', 'themes', 'sites/all/modules/contrib'],
-    version: [['includes/bootstrap.inc', /define\('VERSION',\s*'([\d.]+)/]] },
+  { name: 'drupal/core', label: 'Drupal', file: 'includes/bootstrap.inc', with: ['misc/drupal.js'], folders: DRUPAL_7, files: DRUPAL_7_FILES, version: [['includes/bootstrap.inc', /define\('VERSION',\s*'([\d.]+)/]] },
+  { name: 'drupal/core', label: 'Drupal', file: 'authorize.php', with: ['modules/system/system.admin.inc'], folders: DRUPAL_7, files: DRUPAL_7_FILES,
+    version: [['includes/bootstrap.inc', /define\('VERSION',\s*'([\d.]+)/], ['changelog.txt', /^Drupal ([\d.]+)/m], ['modules/system/system.info', /^version\s*=\s*"([\d.]+)/m]] },
   { name: 'joomla/joomla-cms', label: 'Joomla', file: 'libraries/src/version.php', with: ['includes/framework.php'], folders: ['libraries', 'includes', 'installation', 'layouts', 'media', 'api', 'cli', 'administrator/includes'],
     version: [['libraries/src/version.php', /MAJOR_VERSION\s*=\s*(\d+)[\s\S]{0,900}?MINOR_VERSION\s*=\s*(\d+)[\s\S]{0,900}?PATCH_VERSION\s*=\s*(\d+)/]] },
   { name: 'opencart/opencart', label: 'OpenCart', file: 'system/startup.php', with: ['catalog/controller/common/home.php'], folders: ['system/engine', 'system/library', 'system/helper'], version: [['index.php', /define\('VERSION',\s*'([\d.]+)/]] },

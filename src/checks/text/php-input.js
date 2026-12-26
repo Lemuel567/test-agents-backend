@@ -11,9 +11,9 @@ const ENDS_LOOKUP = /^(?:get|all|first\w*|find\w*|value|sole|row\w*|result\w*|fe
 const NUMBER = /^(intval|floatval|abs|count|strlen|sizeof|round|floor|ceil|boolval|is_\w+|isset|empty|md5|sha1|hash|crc32|password_hash|password_verify|date|strtotime|time|bin2hex|random_int|random_bytes|in_array|array_key_exists|filter_var|filter_input|ctype_\w+|preg_match|strcmp|hash_equals|uniqid|number_format)$/;
 const SAFE = {
   sql: /(^|->|::)(mysqli_real_escape_string|real_escape_string|escape_string|quote|esc_sql|prepare|pg_escape_\w+|mysql_real_escape_string|addslashes|sqlite_escape_string|escapeString|escape|escape_str|escape_like_str|escapeLikeString|escapeLikeStr)$/,
-  html: /^(htmlspecialchars|htmlentities|strip_tags|e|esc|html_escape|esc_html|esc_attr|esc_url|esc_textarea|wp_kses\w*|json_encode|urlencode|rawurlencode|h|nl2br_safe|sanitize_\w+|clean\w*|xss_clean|view|route|url|site_url|base_url|asset|form_\w+|set_value)$|(?:->|::)(?:xss_clean|escape\w*|sanitize\w*|purify|render\w*|generateUrl|make)$/i,
+  html: /^(htmlspecialchars|htmlentities|strip_tags|e|esc|html_escape|esc_html|esc_attr|esc_url|esc_textarea|wp_kses\w*|json_encode|urlencode|rawurlencode|h|nl2br_safe|sanitize_\w+|clean\w*|xss_clean|base64_encode|view|route|url|site_url|base_url|asset|form_\w+|set_value)$|(?:->|::)(?:xss_clean|escape\w*|sanitize\w*|purify|render\w*|generateUrl|make)$/i,
   file: /^(basename|realpath|pathinfo|urlencode|rawurlencode|http_build_query)$/,
-  url: /^(urlencode|rawurlencode|http_build_query|route|url|site_url|base_url|path|action|to_route)$|(?:->|::)(?:generate\w*|route|action|current|previous|urlFor|path)$/,
+  url: /^(urlencode|rawurlencode|http_build_query|route|url|site_url|base_url|path|action|to_route|getUrl|temporaryUrl|temporaryUploadUrl|(?:temporary)?signedRoute|getPermalink)$|(?:->|::)(?:generate\w*|route|action|current|previous|urlFor|path|url|getUrl|temporaryUrl|temporaryUploadUrl|\w*signedRoute|permalink|getPermalink)$/i,
   shell: /^(escapeshellarg|escapeshellcmd)$/,
   mail: /^(str_i?replace|preg_replace|urlencode|rawurlencode|mb_encode_mimeheader|sanitize_\w+)$/i,
 };
@@ -113,6 +113,31 @@ function choicesIn(bare) {
     else if (c === ':') { out.push([from, i]); from = i + 1; }
   }
   return [...out, [from, bare.length]];
+}
+
+// "$order === 'asc' ? 'asc' : 'desc'": what stands in front of the question mark only decides, it is no part of the result. Blanked, so positions stay the same.
+function withoutTests(text) {
+  if (!text.includes('?')) return text;
+  let out = text;
+  const starts = [0]; // Where the part begins that a question mark would belong to, for every bracket that is open
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    const next = text[i + 1];
+    if (c === '"' || c === "'" || c === '`') for (i++; i < text.length && text[i] !== c; i++);
+    else if ('([{'.includes(c)) starts.push(i + 1);
+    else if (')]}'.includes(c)) { if (starts.length > 1) starts.pop(); }
+    else if (c === ',' || c === ';') starts[starts.length - 1] = i + 1;
+    else if (c === '=' && next !== '=' && !/[=!<>]/.test(text[i - 1] ?? '')) starts[starts.length - 1] = i + (next === '>' ? 2 : 1);
+    else if (c === ':' && next === ':') i++;
+    else if (c === ':') starts[starts.length - 1] = i + 1;
+    else if (c === '?' && next === '?') { starts[starts.length - 1] = i + 2; i++; }
+    else if (c === '?' && !/^\?\s*(?:->|:(?!:))/.test(text.slice(i, i + 12))) {
+      const from = starts.at(-1);
+      out = out.slice(0, from) + ' '.repeat(i - from) + out.slice(i);
+      starts[starts.length - 1] = i + 1;
+    }
+  }
+  return out;
 }
 
 // The first part of an address decides where it leads: 'orders.php?id=' . $id stays on this website, $next and 'https://' . $host may not.
@@ -242,7 +267,7 @@ export function followPhp(info, app, visit, alone = null) {
   const inputsOf = (expression, use) => {
     const offset = s.bare.indexOf(expression);
     const written = offset < 0 ? expression : s.code.slice(offset, offset + expression.length);
-    const rest = valuesIn(written).reduce((text, x) => (isChecked(x.name) ? `${text.slice(0, x.at)}${' '.repeat(x.length)}${text.slice(x.at + x.length)}` : text), expression);
+    const rest = withoutTests(valuesIn(written).reduce((text, x) => (isChecked(x.name) ? `${text.slice(0, x.at)}${' '.repeat(x.length)}${text.slice(x.at + x.length)}` : text), expression));
     if (use !== 'url') return inputsIn(rest, offset, use);
     return startsOf(rest, written).flatMap((x) => inputsIn(x.text, offset < 0 ? offset : offset + x.at, use));
   };

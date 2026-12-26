@@ -110,6 +110,7 @@ function checkOrigins(code, hit) {
     if (!/["']Origin["']|HTTP_ORIGIN|\brequest\.origin\b|\bHeaders\.Origin\b/i.test(value)) continue;
     const around = code.slice(Math.max(0, m.index - 1500), m.index + 300);
     if (/contains|include\?|equals|match|ends_?with|starts_?with|HasSuffix|HasPrefix|allowed(?!-)|whitelist|\borigin\s*[!=]=\s*["'\w]*(?<!null|nil|"")(?=\W)/i.test(around.replace(/Access-Control-Allow-\w+/gi, ''))) continue;
+    if (/\bif\s*\(?(?!\s*!)[^{};]{0,120}?(?:is_?dev|dev_?mode|development|is_?local|debug)[^{};]{0,120}\{[^{}]*$/i.test(code.slice(Math.max(0, m.index - 600), m.index))) continue; // Only on the computer of a developer
     const withLogin = /Access-Control-Allow-Credentials["']\]?\s*(?:,|=>?|:)\s*["']?true/i.test(code);
     hit(withLogin ? 'cors-any-site-login' : 'cors-any-site', m.index, 'confirmed', 'Every website that asks is allowed');
   }
@@ -143,6 +144,27 @@ function isOneValue(call, before, project) {
   return !project.ask(`ruby model ${on}`, (text) => new RegExp(`\\bclass\\s+(?:\\w+::)*${on}\\s*<\\s*(?:ApplicationRecord|ActiveRecord::Base|\\w*Record)\\b`).test(text));
 }
 
+// XML that belongs to the app: parse(new ClassPathResource("a.xml").getInputStream()), parse(new File("a.xml"))
+const OWN_XML = /\bClassPathResource\s*\(|\bgetResource(?:AsStream)?\s*\(|\bnew\s+File\s*\(\s*"[^"]*"\s*\)|\bPaths?\.(?:get|of)\s*\(\s*"[^"]*"\s*\)/;
+function readsOwnFile(code) {
+  const isOwn = (value, depth = 0) => {
+    if (OWN_XML.test(value)) return true;
+    const name = /^\s*(?:new\s+\w+\s*\(\s*)?(\w+)/.exec(value)?.[1];
+    const set = name && depth < 3 ? new RegExp(`\\b${name}\\s*=\\s*([^;]{1,300});`).exec(code)?.[1] : null;
+    return Boolean(set) && isOwn(set, depth + 1);
+  };
+  const read = [...code.matchAll(/\.(?:parse|createXML(?:Stream|Event)Reader)\s*\(([^;]{1,300}?)\)\s*;/g)];
+  return read.length > 0 && read.every((m) => isOwn(m[1]));
+}
+
+// The code next to a place, up to the ends of the functions before and after it
+function functionAround(code, at) {
+  const before = code.slice(Math.max(0, at - 300), at);
+  const after = code.slice(at, at + 300);
+  const end = after.search(/\n {0,4}\t?\}[ \t]*\r?\n/);
+  return before.slice(Math.max(0, before.search(/\n {0,4}\t?\}[ \t]*\r?\n(?![\s\S]*\n {0,4}\t?\}[ \t]*\r?\n)/))) + (end < 0 ? after : after.slice(0, end));
+}
+
 function checkFile(file, seen, report, project) {
   const code = withoutComments(file.text, file.lang);
   const hit = (rule, index, certainty, note, secrets) => {
@@ -157,7 +179,8 @@ function checkFile(file, seen, report, project) {
     for (const m of code.matchAll(re)) {
       if (rule === 'mass-assignment' && isOneValue(m[0], code.slice(Math.max(0, m.index - 60), m.index), project)) continue;
       if (rule === 'swallowed-error' && /\/\/|\/\*|(?:^|\s)#/.test(file.text.slice(m.index, m.index + m[0].length))) continue; // Someone wrote down why nothing happens here.
-      if (rule === 'weak-hash' && /passw/i.test(code.slice(Math.max(0, m.index - 300), m.index + 300))) hit('fast-password-hash', m.index, 'likely');
+      const near = rule === 'weak-hash' ? functionAround(code, m.index) : '';
+      if (/passw/i.test(near) && !/["'](?:session|token|reset|verify|activate|cookie)\b/i.test(near)) hit('fast-password-hash', m.index, 'likely');
       else if (!(rule === 'weak-hash' && /etag|cache|checksum|gravatar/i.test(code.slice(Math.max(0, m.index - 200), m.index + 200)))) hit(rule, m.index, certainty, note);
       if (++count >= 40) break;
     }
@@ -174,7 +197,7 @@ function checkFile(file, seen, report, project) {
   checkOrigins(code, hit);
   checkWaits(file, code, project, hit);
 
-  if (/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/.test(code) && !/disallow-doctype-decl|SUPPORT_DTD|ACCESS_EXTERNAL_DTD|FEATURE_SECURE_PROCESSING/.test(code)) hit('xxe', code.search(/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/), 'likely', 'External entities are not switched off');
+  if (/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/.test(code) && !/disallow-doctype-decl|SUPPORT_DTD|ACCESS_EXTERNAL_DTD|FEATURE_SECURE_PROCESSING/.test(code) && !readsOwnFile(code)) hit('xxe', code.search(/DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new/), 'likely', 'External entities are not switched off');
   if (file.lang === 'csharp' && /UseDeveloperExceptionPage\(\)/.test(code) && !/IsDevelopment\(\)/.test(code)) hit('error-details-leak', code.search(/UseDeveloperExceptionPage/), 'confirmed', 'The developer error page is always on');
 
   // new Cookie("role", role), Cookies.Append("UserId", id), http.Cookie{Name: "user", Value: name}, cookies[:user_id] = id

@@ -4,7 +4,9 @@ import { Linter } from 'eslint';
 import globals from 'globals';
 import { until } from '../../engine/time.js';
 import { checkNesting, createGuard, TooDeep } from '../guard.js';
+import { closing } from '../text/reading.js';
 import { answersGraphql, numberArguments } from '../project/graphql.js';
+import { NOT_SHOWN } from '../web/examine.js';
 import { browserRules } from './browser.js';
 import { bugRules, labelRules, reactRules } from './bugs.js';
 import { commonRules } from './common.js';
@@ -31,7 +33,7 @@ const LINK_TIME_LIMIT = 60_000;
 const SCHEMA_PACKAGES = ['joi', '@hapi/joi', 'celebrate', 'zod', 'yup', 'ajv', 'express-validator', 'class-validator', 'superstruct', 'valibot', '@sinclair/typebox', 'fastify', 'express-openapi-validator'];
 const KNOWN_GLOBALS = new Set(['browser', 'node', 'nodeBuiltin', 'es2025', 'es2026', 'worker', 'serviceworker', 'jest', 'mocha', 'jasmine', 'vitest', 'jquery', 'webextensions', 'amd', 'commonjs', 'greasemonkey', 'devtools', 'vue', 'bunBuiltin', 'denoBuiltin', 'chai', 'embertest', 'protractor', 'mongo', 'audioWorklet']
   .flatMap((env) => Object.keys(globals[env] ?? {}))
-  .concat('google', 'gtag', 'dataLayer', 'ga', 'fbq', 'FB', 'gapi', 'grecaptcha', 'hcaptcha', 'turnstile', 'Stripe', 'PaystackPop', 'FlutterwaveCheckout', 'paypal', 'Razorpay', 'cy', 'Cypress', 'React', 'ReactDOM', 'Vue', 'axios', '_', 'moment', 'dayjs', 'bootstrap', 'Swal', 'Chart', 'L', 'firebase', 'gsap', 'ScrollTrigger', 'THREE', 'd3', 'io', 'Swiper', 'AOS', 'Popper', 'hljs', 'Prism', 'marked', 'DOMPurify', 'mapboxgl', 'emailjs', 'particlesJS', 'Typed', 'Splide', 'anime', 'p5', 'tf', 'cv', 'faceapi', '__DEV__', '__APP_VERSION__', 'define', 'chrome', 'browser', 'Deno', 'Bun', 'importScripts', 'workbox', 'SpreadsheetApp', 'DriveApp', 'Logger', 'Utilities', 'UrlFetchApp', 'wx', 'uni', 'getApp', 'Page', 'App', 'Component', 'Java', 'ObjC', 'Interceptor', 'webkit', 'Routing', 'Translator'));
+  .concat('google', 'gtag', 'dataLayer', 'ga', 'fbq', 'FB', 'gapi', 'grecaptcha', 'hcaptcha', 'turnstile', 'Stripe', 'PaystackPop', 'FlutterwaveCheckout', 'paypal', 'Razorpay', 'cy', 'Cypress', 'React', 'ReactDOM', 'Vue', 'axios', '_', 'moment', 'dayjs', 'bootstrap', 'Swal', 'Chart', 'L', 'firebase', 'gsap', 'ScrollTrigger', 'THREE', 'd3', 'io', 'Swiper', 'AOS', 'Popper', 'Livewire', 'Alpine', 'htmx', 'hljs', 'Prism', 'marked', 'DOMPurify', 'mapboxgl', 'emailjs', 'particlesJS', 'Typed', 'Splide', 'anime', 'p5', 'tf', 'cv', 'faceapi', '__DEV__', '__APP_VERSION__', 'define', 'chrome', 'browser', 'Deno', 'Bun', 'importScripts', 'workbox', 'SpreadsheetApp', 'DriveApp', 'Logger', 'Utilities', 'UrlFetchApp', 'wx', 'uni', 'getApp', 'Page', 'App', 'Component', 'Java', 'ObjC', 'Interceptor', 'webkit', 'Routing', 'Translator'));
 
 // ESLint calls are synchronous, so the file being read can be shared this way.
 let current = null;
@@ -134,6 +136,13 @@ function verify(code, options, filename, start) {
   }
 }
 
+// import 'autosize' adds autosize(), and import 'TomSelect_remove_button' adds remove_button.
+function addsName({ source, names }, name) {
+  const last = source.split('/').at(-1).replace(/\.\w+$/, '').toLowerCase();
+  return last === name.toLowerCase() || (!names?.length && name.length > 4 && last.endsWith(`_${name.toLowerCase()}`));
+}
+const isNamedLike = (pkg, name) => name.length > 4 && !/^@types\//.test(pkg) && pkg.split('/').at(-1).split(/[-.]/).includes(name.toLowerCase());
+
 const configs = new Map();
 function config(options) {
   const key = JSON.stringify(options);
@@ -143,7 +152,7 @@ function config(options) {
 
 function attempts(file, script) {
   const isTs = script.typescript;
-  const isModule = /^[ \t]*(?:import\s*[\w{*'"]|export\s+(?:default|const|let|var|function|class|async|\{|\*|type|interface|enum|abstract)|import\.meta)/m.test(script.code) || /\bimport\.meta\b/.test(script.code);
+  const isModule = /^[ \t]*(?:import(?:\s+\w|\s*[{*'"])|export\s+(?:default|const|let|var|function|class|async|\{|\*|type|interface|enum|abstract)|import\.meta)/m.test(script.code) || /\bimport\.meta\b/.test(script.code);
   const type = script.isModule || isModule || /\.m[jt]s$/.test(file.path) ? 'module' : /\brequire\(|module\.exports|\bexports\.\w+\s*=/.test(script.code) ? 'commonjs' : 'script';
   const first = { typescript: isTs, jsx: !isTs || /\.tsx$/.test(file.path) || Boolean(script.isPart), sourceType: isTs ? 'module' : type };
   if (isTs) return [first, { ...first, jsx: !first.jsx }];
@@ -169,6 +178,18 @@ function usesUnknownScripts(project) {
 }
 
 // The part of the code that a message is about.
+// while (day <= end) { day.setDate(day.getDate() + 1); }: the call changes the value.
+const ONLY_READS = /^(?:get|to(?=[A-Z])|is|has|includes|indexOf|slice|map|filter|forEach|format|valueOf|diff|clone|join|concat|split|trim|char|startsWith|endsWith|substr|match|replace|test|at$|keys|values|entries|every|some|find|reduce|equals|compare|before|after)/;
+function changesByCall(m, lines) {
+  const text = lines.slice(m.line - 1, m.line + 80).join('\n');
+  const open = text.indexOf('{', m.column - 1);
+  if (open < 0) return false;
+  const end = closing(text, open);
+  const body = text.slice(open, end < 0 ? undefined : end);
+  const from = Math.max(0, text.slice(0, m.column).search(/\b(?:while|for)\b(?!.*\b(?:while|for)\b)/)); // Only the names that the loop looks at
+  return (text.slice(from, open).match(/[A-Za-z_$][\w$]*/g) ?? []).some((name) => [...body.matchAll(new RegExp(`(?<![\\w$.])${name.replaceAll('$', '\\$')}\\.(\\w+)\\(`, 'g'))].some((c) => !ONLY_READS.test(c[1])));
+}
+
 function textOf({ line, column, endLine = line, endColumn = Infinity }, lines) {
   const part = lines.slice(line - 1, endLine);
   const after = part.at(-1).length - (endColumn - 1);
@@ -195,6 +216,10 @@ function isHookOfClass(m, lines) {
 }
 
 const drawsPages = (project) => project.hasPackage('react', 'preact') || project.files.some((f) => /\.[jt]sx$/.test(f.path));
+
+// What a template fills in later: PHP, ERB, Twig and Vue, Blade, Thymeleaf, and Go with its own signs
+const PLACEHOLDER = /<\?|<%|\{\{|\{%|\{!!|\[\[[@$#*~]\{|\[\(\$\{|\[\{\[[^\n]{0,300}?\]\}\]/;
+const BLADE = /(?:^|[^\w.@])@(?:json|js|if|elseif|else|endif|unless|isset|empty|foreach|forelse|for|while|switch|case|auth|guest|can|cannot|env|production|php|lang|include\w*|yield|section|stack|push|once|vite|route)\b/;
 
 export default {
   id: 'code-js',
@@ -261,7 +286,7 @@ export default {
         if (failure) {
           const flow = /@flow\b/.test(script.code.slice(0, 500));
           // A page that a program puts together is only complete once it runs. In PHP, \" and ' . $x . ' and '; echo ' give that away.
-          const templated = script.isPart ? /<\?|<%|\{\{|\{%/.test(script.code) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]|["']\s*;\s*(?:echo|print)\b/.test(script.code)) : /<%|\{%|\{\{[^{}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
+          const templated = script.isPart ? (script.isText && file.isTest) || PLACEHOLDER.test(script.code) || (/\.blade\.php$/.test(file.path) && BLADE.test(script.code)) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]|["']\s*;\s*(?:echo|print)\b/.test(script.code)) : /<%|\{%|\{\{[^{}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
           if (!flow && !templated) found.items.push({ rule: 'syntax-error', file: file.path, line: failure.line, certainty: 'confirmed', note: failure.message.replace(/^Parsing error:\s*/, '').split('\n')[0] });
           continue;
         }
@@ -277,17 +302,22 @@ export default {
           if (m.ruleId === 'no-loss-of-precision' && /^\d*\.\d/.test(lines[m.line - 1]?.slice(m.column - 1) ?? '')) continue; // A fraction such as 0.33333333333333333333 is only rounded.
           if (m.ruleId === 'react-hooks/rules-of-hooks' && /in a class component/.test(m.message) && isHookOfClass(m, lines)) continue;
           if (m.ruleId === 'no-unmodified-loop-condition' && lines.slice(Math.max(0, m.line - 6), m.line + 1).join('\n').split(/\b(?:while|for)\s*\(/).at(-1).includes('&&')) continue; // The other part ends the loop.
+          if (m.ruleId === 'no-unmodified-loop-condition' && changesByCall(m, lines)) continue;
+          if (m.ruleId === 'no-unused-expressions' && /^[!+~-]\s*(?:async\s+)?(?:function\b|\()[\s\S]*\)\s*;?$/.test(textOf(m, lines))) continue; // !function ($) { … }(jQuery)
           // Several steps on one line, such as: i--, ready && start();
           if (m.ruleId === 'no-unused-expressions' && m.line === m.endLine && /,/.test(lines[m.line - 1]) && /\+\+|--|[^=!<>]=(?![=>])|\w\(/.test(lines[m.line - 1].slice(m.column - 1, m.endColumn))) continue;
           // <div tabIndex={0} onClick={…} onKeyDown={…}> does work with the keyboard.
           if (/element-interactions$/.test(m.ruleId) && worksWithKeys(textOf(m, lines))) continue;
+          if (/aria-hidden-on-focusable$/.test(m.ruleId) && NOT_SHOWN.test(/\bclassName=["'{`]+([^"'`}]*)/.exec(textOf(m, lines))?.[1] ?? '')) continue;
           if (/-has-content$/.test(m.ruleId) && lines.slice(m.line - 1, m.line + 25).join('\n').split('>')[0].includes('{...')) continue;
           if (m.ruleId === 'no-unused-vars' && (current.declared.has(`${m.line}:${name}`) || current.declaredRanges.some(([a, b]) => m.line >= a && m.line <= b) || /\.d\.ts$/.test(file.path))) continue;
           const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? (/neither a React function/.test(m.message) ? 'likely' : 'confirmed'), note: noteFor(m.ruleId, m.message) ?? undefined };
+          if (m.ruleId === 'no-import-assign' && new RegExp(`\\bas\\s+[^\\]},=]*\\b${name.replace(/\W/g, '')}\\b`).test(textOf(m, lines))) continue; // [, first as TextNode] = parts;
           if (m.ruleId === 'no-undef') {
             if (autoImports || KNOWN_GLOBALS.has(name) || current.implied.has(name)) continue;
             // importScripts('engine.js') can add any name. So can import 'autosize', which adds one with its own name.
-            if (/\bimportScripts\w*\s*\(/.test(script.code) || fileFacts.imports.some((i) => i.source.split('/').at(-1).replace(/\.\w+$/, '').toLowerCase() === name.toLowerCase())) continue;
+            if (/\bimportScripts\w*\s*\(/.test(script.code) || fileFacts.imports.some((i) => addsName(i, name))) continue;
+            if (project.packages.some((p) => Object.keys(project.dependenciesOf(p)).some((x) => isNamedLike(x, name)))) continue; // "canvas-confetti" adds confetti()
             const isModule = fileFacts.imports.length || /^[ \t]*export\s/m.test(script.code);
             if (!isModule) {
               found.waiting.push({ item, name });

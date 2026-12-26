@@ -83,7 +83,7 @@ export default {
       const changes = /^(PUT|PATCH|DELETE)$/.test(r.method) || ((/^(POST|ALL)$/.test(r.method) || r.isPage) && r.handler.writes) || isLink(r);
 
       if (r.crash) report({ rule: 'async-route-crash', ...where, certainty: 'confirmed', note: name, ...(staysUp ? HANGS : {}) });
-      if (!guarded && !isPublic(r) && !(/^(?:POST|PUT)$/.test(r.method) && SIGN_UP.test(r.path)) && r.handler.known !== false) {
+      if (!guarded && !isPublic(r) && !(/^(?:POST|PUT)$/.test(r.method) && (SIGN_UP.test(r.path) || (r.handler.signsUp && !ADMIN_PATH.test(r.path)))) && r.handler.known !== false) {
         if (changes && withLogin) for (const place of places) report({ rule: 'no-login-check', ...place, certainty: r.reached && !r.central && !r.isDoubtful ? 'likely' : 'potential', note: name, ...r.hint });
         else if (changes) for (const place of places) report({ rule: 'no-login-check', ...place, certainty: 'potential', note: `${name}. The app has no login at all, so anyone who can reach it can change this data`, ...r.hint });
         else if (withLogin && r.method === 'GET' && PRIVATE_PATH.test(words) && !OPEN_BY_DESIGN.test(words) && (r.handler.reads || r.handler.byId)) report({ rule: 'no-login-check', ...where, certainty: 'potential', note: name, ...r.hint });

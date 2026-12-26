@@ -63,6 +63,7 @@ export function checkHabits(app, fn, hit) {
       const name = m[1];
       if (/(?:\b(?:if|elsif|unless|while|until|and|or)|&&|\|\||!)\s*\(*\s*$/.test(text.slice(Math.max(0, m.index - 40), m.index))) continue; // if (user = User.find_by(…))
       const after = text.slice(m.index + m[0].length);
+      if (lang === 'csharp' && after.slice(0, Math.max(0, after.search(/;/))).includes('??')) continue; // ?? new Order()
       const use = new RegExp(`(?<![\\w@.])${name}\\.\\w`).exec(after.slice(Math.max(0, after.search(/[;\n]/))));
       if (!use) continue;
       const between = after.slice(0, Math.max(0, after.search(/[;\n]/)) + use.index);

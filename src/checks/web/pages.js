@@ -5,6 +5,8 @@ import { closer, replaceComments, replaceParts } from '../text/reading.js';
 import { examinePage, parsePage, phonePages, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
+// Templates that make another kind of file: for search engines, news readers or pictures.
+const NO_PAGE = /^(?:OpenSearchDescription|rss|feed|urlset|sitemapindex|svg)$/;
 const IS_MAIL = /(^|\/)(e?mails?|newsletters?|mjml|notifications?)[\w-]*(\/|\.)/i;
 const TRACKERS = [
   [/google-analytics\.com|googletagmanager\.com|\bgtag\(\s*['"]config|react-ga4?['"]|(?<![\w-])G-[A-Z0-9]{8,12}\b|(?<![\w-])UA-\d{6,}-\d/, 'Google Analytics'],
@@ -69,7 +71,7 @@ export default {
     for (const file of pages) {
       const hit = (rule, where, certainty, note) => onPhones.report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note });
       findRawHtml(file, project, report);
-      if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|razor|liquid)$/.test(file.path)) continue;
+      if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|razor|liquid)$/.test(file.path) || NO_PAGE.test(/<([A-Za-z][\w:-]*)/.exec(file.text)?.[1] ?? '')) continue;
       const isTemplate = file.lang !== 'html' || /\{\{|\{%|<%/.test(file.text);
       let source = isTemplate ? withoutTemplateCode(file.text) : file.text;
       if (file.lang === 'vue') source = onlyMarkup(source);
@@ -151,12 +153,26 @@ function findBrokenLinks(page, file, project, hit) {
       return full !== null && (project.paths.has(full) || project.paths.has(`${full}.html`) || project.paths.has(`${full.replace(/\/$/, '')}/index.html`) || project.paths.has(`${full.replace(/\/$/, '')}/index.php`) || [...['.php']].some((e) => project.paths.has(full + e)));
     });
     const isElsewhere = path.startsWith('/') && [...project.paths].some((p) => p.endsWith(path));
-    if (exists || isElsewhere || project.incomplete || project.skippedFolders.some((f) => normalise((file.dir ? `${file.dir}/` : '') + path)?.startsWith(f.path))) continue;
+    if (exists || isElsewhere || project.incomplete || isLeftOut(project, file, path) || BUILT.test(path)) continue;
     const folded = normalise((path.startsWith('/') || !file.dir ? '' : `${file.dir}/`) + path.replace(/^\//, ''))?.toLowerCase();
     const other = [...project.paths].find((p) => p.toLowerCase() === folded);
     if (other) hit('wrong-case-import', el, 'confirmed', `It says "${value}", but the file is "${other.split('/').at(-1)}"`);
     else hit(isPage ? 'broken-link' : /^(script|link)$/.test(el.tag) && !/icon/i.test(el.attrs.rel ?? '') ? 'broken-import' : 'missing-image', el, 'likely', `"${value.slice(0, 80)}" is not in the project`);
   }
+}
+
+// Pages that a build tool made: the files beside them get a new name each time, and are often not kept with the code.
+const BUILT = /^\/?(?:\w+\/)?(?:_app\/immutable|_next\/static|_nuxt|_astro)\/|[.-](?=[\w-]*\d)[\w-]{8,20}\.(?:m?js|css)$/;
+
+// In a folder that was not read, such as vendor/. The page may name it from the folder that the server shows: /static/vendor/x.css
+function isLeftOut(project, file, path) {
+  const full = normalise((file.dir ? `${file.dir}/` : '') + path);
+  const shown = path.replace(/^\//, '');
+  return project.skippedFolders.some((f) => {
+    if (full?.startsWith(f.path)) return true;
+    const parts = f.path.split('/');
+    return path.startsWith('/') && parts.some((_, i) => shown.startsWith(`${parts.slice(i).join('/')}/`));
+  });
 }
 
 function normalise(path) {

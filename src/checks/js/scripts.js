@@ -5,6 +5,10 @@ const WHOLE = new Set(['javascript', 'typescript']);
 const PARTS = new Set(['html', 'vue', 'svelte', 'template', 'php']);
 const START = /<script\b(?![^<>]*\brunat\b)([^>]{0,2000})>/gi; // runat="server" is C#
 
+// Whether a place in a PHP file is between <?php and ?>, so that a script there is only a text or a note.
+const isInPhp = (text, at) => text.lastIndexOf('<?', at) > text.lastIndexOf('?>', at);
+const isNote = (text, at) => /^\s*(?:\*|\/\/|\/\*|#)/.test(text.slice(text.lastIndexOf('\n', at) + 1, at + 1));
+
 export function scriptsIn(file, { quick = false } = {}) {
   if (WHOLE.has(file.lang)) {
     if (/\.d\.[mc]?ts$/.test(file.path)) return quick ? false : [];
@@ -28,6 +32,8 @@ export function scriptsIn(file, { quick = false } = {}) {
     after = end.stop;
     const code = file.text.slice(from, end.index);
     if (!code.trim() || /\bsrc\s*=/i.test(attributes)) continue;
+    const isText = file.lang === 'php' && isInPhp(file.text, m.index);
+    if (isText && isNote(file.text, m.index)) continue;
     const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attributes)?.[1] ?? '';
     if (code.length > 1500 && code.length / code.split('\n').length > 350) continue; // A compressed library, pasted into the page.
     if (type && !/^(module|text\/javascript|application\/javascript|text\/babel|text\/jsx|text\/typescript)$/i.test(type)) continue;
@@ -37,6 +43,7 @@ export function scriptsIn(file, { quick = false } = {}) {
       typescript: /\blang\s*=\s*["']?tsx?/i.test(attributes),
       isModule: type === 'module' || file.lang === 'vue' || file.lang === 'svelte',
       isPart: true,
+      isText,
     });
   }
   return scripts;

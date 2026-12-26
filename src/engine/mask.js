@@ -11,7 +11,7 @@ export const KEY_PATTERNS = [
   { name: 'Anthropic API key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}/g, level: 'critical' },
   { name: 'OpenAI API key', re: /\bsk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}/g, level: 'critical' },
   { name: 'Slack token', re: /\bxox[abeoprs]-[A-Za-z0-9-]{10,}/g, level: 'critical' },
-  { name: 'Slack webhook', re: /https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+/g, level: 'high' },
+  { name: 'Slack webhook', re: /https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]{7,12}\/B[A-Z0-9]{7,12}\/[A-Za-z0-9]{20,30}/g, level: 'high' },
   { name: 'Discord webhook', re: /https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{20,}/g, level: 'high' },
   { name: 'Telegram bot token', re: /\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b/g, level: 'high' },
   { name: 'SendGrid key', re: /\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/g, level: 'critical' },

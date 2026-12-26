@@ -38,7 +38,9 @@ export function readFramework(file, project, hit) {
   if (isRails(file)) readRails(file, hit);
   for (const [lang, pattern, rule, certainty, note, place] of OPEN_TO_ALL) {
     const m = lang === file.lang && (!place || place.test(file.path)) ? pattern.exec(withoutComments(file.text, lang)) : null;
-    if (m) hit(rule, m.index + m[0].search(/\S/), certainty, note);
+    // A page of Laravel or Symfony cannot be opened by itself. It depends on who gets to the address that shows it.
+    const isInside = rule === 'inside-page-open' && lang === 'php' && /(?:^|\/)(?:resources\/views|templates|views)\/|\.blade\.php$/.test(file.path);
+    if (m) hit(rule, m.index + m[0].search(/\S/), isInside ? 'potential' : certainty, isInside ? `${note}. Make sure that only admins can open this page` : note);
   }
 }
 

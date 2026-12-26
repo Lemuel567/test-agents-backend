@@ -128,6 +128,11 @@ test('other systems are recognised by files that lie together', () => {
   };
   for (const [label, paths] of Object.entries(systems)) assert.deepEqual(findCopied([...paths, 'app/index.php']).found.map((f) => f.label), [label]);
   assert.deepEqual(findCopied(['app/index.php', 'app/users.php']).found, []);
+  // Some keep only a part of Drupal in their repository.
+  const drupal = findCopied(['html/authorize.php', 'html/CHANGELOG.txt', 'html/index.php', 'html/modules/system/system.admin.inc', 'html/modules/node/node.module', 'html/sites/all/modules/shop/shop.module']);
+  assert.deepEqual(drupal.found.map((f) => [f.label, f.versionIn.map(([file]) => file)]), [['Drupal', ['html/CHANGELOG.txt']]]);
+  assert.deepEqual([[...drupal.folders], [...drupal.files.keys()].sort()], [['html/modules'], ['html/authorize.php', 'html/index.php']]);
+  assert.deepEqual(findCopied(['authorize.php', 'index.php', 'modules/shop/shop.php']).found, []);
   // What is only there to try something out does not run in the app.
   assert.deepEqual(findCopied(['tests/system/core/CodeIgniter.php', 'tests/system/core/Common.php']).found, []);
 });

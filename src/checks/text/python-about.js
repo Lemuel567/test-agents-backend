@@ -1,5 +1,6 @@
 // What a Python function does, as far as its text says: does it look at who is logged in, does it change something?
 import { hasOtherJob } from '../login-names.js';
+import { signsUp } from '../project/logins.js';
 
 // What FastAPI asks first: Depends(get_current_user), Security(verify_token)
 const ASKS_LOGIN = /user|auth(?!or(?!i[sz]))|token|admin|current|jwt|login|role|permission|api_?key|principal|identity/i;
@@ -10,6 +11,8 @@ const GUARD = /login|auth(?!or(?!i[sz]))|token|jwt|permission|role|admin|protect
 // Asking for the session or answering 401, in a function that the handler calls. Words such as "token" can mean anything there.
 export const ASKS = /\bcurrent_user\b|\bsession\s*(?:\[|\.get\(\s*["'])|\bg\.(?:user|current)|get_jwt|request\.user\b|is_authenticated|\babort\(\s*401|HTTP_401|status_code\s*=\s*401|Unauthori[sz]ed|login_required/i;
 
+// user = session.get('username') … save_comment(user, text, id)
+const SAVES_FOR_SELF = /\b(\w+)\s*=\s*session\.get\([^()\n]*\)[\s\S]*?\b(?:add|create|post|insert|save|store|new|make|submit)\w*\([^()\n]*\b\1\b/i;
 export const text = (value) => /^[rbuf]{0,2}(["'])([\s\S]*)\1$/i.exec(value?.trim() ?? '')?.[2] ?? null;
 export const named = (args, key) => args.find((a) => new RegExp(`^${key}\\s*=`).test(a))?.replace(/^\w+\s*=\s*/, '') ?? null;
 
@@ -23,9 +26,9 @@ export function describe(code, params = '') {
   return {
     auth: signed || /\bcurrent_user\b|\bsession\s*(\[|\.get\(\s*["'])|\bg\.(user|current)|get_jwt|verify_token|get_current|request\.user|is_authenticated|Authorization|check_auth|HTTP_401|PermissionDenied|\b401\b/i.test(code) || /\bcurrent_user\b|CurrentUser/.test(params),
     role: /role|is_admin|is_staff|is_superuser|permission/i.test(code),
-    owner: signed || /current_user|user_id|owner|author|g\.user|request\.(?:env\.user|user|profile|account|member|tenant|team|workspace|customer|org(?:anization)?)\b|get_jwt_identity|session\[/.test(code),
+    owner: signed || /current_user|user_id|owner|author|g\.user|request\.(?:env\.user|user|profile|account|member|tenant|team|workspace|customer|org(?:anization)?)\b|get_jwt_identity|session\[/.test(code) || SAVES_FOR_SELF.test(code),
     byId: /\.(get|get_or_404|filter|filter_by|find_one|execute)\([^)]{0,300}?\b(\w*id|pk)\b|get_object_or_404\([^)]{0,300}?\b(\w*id|pk)\b/i.test(code),
-    writes: WRITES.test(code), asksMethod: /\brequest\.method\b/.test(code),
+    signsUp: signsUp(code), writes: WRITES.test(code), asksMethod: /\brequest\.method\b/.test(code),
     reads: /\.(query|all|filter\w*|execute|select|find\w*|get|get_\w+(?=\()|list_\w+(?=\()|fetch\w*|objects|scalars?)\b|_or_404\(|\b(service|repo\w*|crud|db|dao|manager)\b/i.test(code),
   };
 }

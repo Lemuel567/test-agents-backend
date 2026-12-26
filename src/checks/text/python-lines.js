@@ -19,9 +19,9 @@ export function checkLine(l, { hit, code: around, fn, isWeb, project, route }) {
     }
     const search = /\.(filter|filter_by|get|find_one)\(([^)]{0,400})\)/.exec(code);
     if (search && /\b(password|passwd|pwd)["']?\s*(=|:)\s*(\w|\[|\.|["'])+/.test(search[2])) hit('plain-text-password', line, 'likely', 'The password from the form is compared directly in the database');
-    if (inOrder(code, /select/i, /\bwhere\b/i, /\bpass(word|wd)?\s*=/i) && !project.hashesPasswords) hit('plain-text-password', line, 'likely', 'The password from the form is compared directly in the database');
+    if (inOrder(code, /select/i, /\bwhere\b/i, /\bpass(word|wd)?\s*=/i) && !project.hashesSomehow) hit('plain-text-password', line, 'likely', 'The password from the form is compared directly in the database');
   }
-  if (!project.hashesPasswords) {
+  if (!project.hashesSomehow) {
     const isRecord = /\b(password|passwd)\s*=\s*(password|passwd|request\.form\[["']password["']\]|data\[["']password["']\])\s*[,)]/.test(code) && /^\s*\w+\s*=\s*(models\.)?[A-Z]\w*\(/.test(code);
     if (isRecord || inOrder(code, /\binsert\s+into\s/i, /\bpass(word|wd)?\b/i) || /\bset\s+pass(word|wd)?\s*=/i.test(code)) hit('plain-text-password', line, 'likely', 'The password is saved as it was typed, and nothing in the app hashes passwords');
   }

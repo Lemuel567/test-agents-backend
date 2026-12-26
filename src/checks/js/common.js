@@ -6,10 +6,16 @@ import { slowPart } from '../slow-pattern.js';
 const PASSWORD = /^(user_?|new_?|plain_?|raw_?|stored_?|saved_?|entered_?|input_?|admin_?)?(password|passwd|pwd|pass)$/i;
 const USER_FIELD = /^(user_?name|user|email|login|admin|role)$/i;
 
-export function commonRules({ src, taint, hit, side, file, text }) {
+// Settings of build tools, and scripts that only run on the computers of the developers
+const TOOLS = /(^|\/)(vite|webpack|rollup|jest|vitest|cypress|playwright|babel|eslint|next|nuxt|tailwind|postcss|craco|gulpfile|gruntfile|setupProxy|knexfile|drizzle)[\w.-]*\.\w+$|\.config\.\w+$|(^|\/)environment\.(?:dev|development|local|e2e|test)\.ts$|(^|\/)(scripts?|seeds?|seeders?|migrations?|dev)\//i;
+export const isTool = (path) => TOOLS.test(path);
+// Angular puts environment.prod.ts in the place of environment.ts when it builds the real app.
+const hasOtherSettings = (file, project) => /(^|\/)environment\.ts$/.test(file.path) && ['prod', 'production'].some((name) => project.paths.has(file.path.replace(/\.ts$/, `.${name}.ts`)));
+
+export function commonRules({ src, taint, hit, side, file, text, project }) {
   const { importOf, findVariable, isFixed, taintOf, named } = taint;
   const last = (node) => pathOf(node)?.at(-1) ?? '';
-  const isDevFile = /(^|\/)(vite|webpack|rollup|jest|vitest|cypress|playwright|babel|eslint|next|nuxt|tailwind|postcss|craco|gulpfile|gruntfile|setupProxy|knexfile|drizzle)[\w.-]*\.\w+$|\.config\.\w+$|(^|\/)(scripts?|seeds?|seeders?|migrations?)\//i.test(file.path);
+  const isDevFile = isTool(file.path) || hasOtherSettings(file, project);
 
   function reportSecret(name, value, node) {
     // A signing key is unsafe in code even when it reads like a placeholder, because it is the one in use.
@@ -39,6 +45,7 @@ export function commonRules({ src, taint, hit, side, file, text }) {
     const m = /^(https?|wss?|mongodb|postgres(?:ql)?|mysql|redis|amqp):\/\/(?:[^@/\s]*@)?(localhost|127\.0\.0\.1)(:\d+)?/i.exec(value);
     if (!m || file.isTest || file.isExample || isDevFile || isFallback(node)) return;
     if (/address\(\)\.port/.test(src.getText(node))) return; // A helper that this program starts for itself.
+    if (node.parent.type === 'NewExpression' && node.parent.callee.name === 'URL' && node.parent.arguments[1] === node) return; // Only helps to take another address apart.
     const property = node.parent.type === 'Property' ? keyName(node.parent) : node.parent.type === 'ArrayExpression' ? keyName(node.parent.parent) : null;
     if (/origin/i.test(property ?? '')) {
       if (node.parent.type === 'ArrayExpression' && node.parent.elements.length > 1) return;

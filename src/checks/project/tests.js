@@ -61,7 +61,7 @@ export default {
     if (tests.length && ![...project.paths].some((p) => CI.test(p)) && !project.packages.some((p) => /husky|lefthook|simple-git-hooks/.test(JSON.stringify(p.json)))) report({ rule: 'no-ci', certainty: project.origin === 'github' ? 'confirmed' : 'likely' });
 
     for (const file of tests) {
-      if (/^(javascript|typescript|vue|svelte)$/.test(file.lang)) readJsTests(file, report);
+      if (/^(javascript|typescript|vue|svelte)$/.test(file.lang)) readJsTests(file, report, project);
       else if (file.lang === 'python') readPythonTests(file, report);
       else readOtherTests(file, report);
     }
@@ -100,7 +100,7 @@ function testAfter(text, from, lang) {
   }
   return null;
 }
-const CHECKED = /assert|verif|expect|should|\bcheck\w*\s*\(|\bfail\w*\s*\(|\bthrows?\w*\s*\(|\bthen\w*\s*\(|\bensure|\bmust|\breceived|validate|matches|isEqualTo|\brequire\b|\brefute|\bwont_|raise_error|is_expected|have_|flunk|->(?:see|dontSee|doesnt)|compare|cupaloy|snapshot|screenshot|\bcapture\w*\s*[({]|roborazzi|paparazzi|golden|baselineProfile|benchmark|measure\w*\s*[({]|\bperform\w*\s*\(|\bon(?:View|Node|AllNodes)\w*\s*\(|StepVerifier/i;
+const CHECKED = /assert|verif|expect|should|\bcheck\w*\s*\(|\bfail\w*\s*\(|\bthrows?\w*\s*\(|\bthen\w*\s*\(|\bensure|\bmust|\breceived|didNotReceive|validate|matches|isEqualTo|\brequire\b|\brefute|\bwont_|raise_error|is_expected|have_|flunk|->(?:see|dontSee|doesnt)|compare|cupaloy|snapshot|screenshot|\bcapture\w*\s*[({]|roborazzi|paparazzi|golden|baselineProfile|benchmark|measure\w*\s*[({]|\bperform\w*\s*\(|\bon(?:View|Node|AllNodes)\w*\s*\(|StepVerifier/i;
 // "build_isAccepted", "startDoesNotThrow": the test is right when nothing goes wrong.
 const JUST_RUNS = /accept|not?_?throw|no_?(?:error|exception|crash|panic)|doesnt|does_?not|without_?(?:error|exception|crash)|smoke|starts|loads|compiles|contextLoads/i;
 
@@ -127,10 +127,15 @@ function readOtherTests(file, report) {
   }
 }
 
-function readJsTests(file, report) {
+const ONE_FILE = ['jest', 'vitest', '@jest/globals', 'ts-jest', '@swc/jest', 'jest-preset-angular', 'jest-expo', '@nx/jest', '@nx/vite', 'react-scripts'];
+
+function readJsTests(file, report, project) {
   const text = replaceComments(file.text, /(^|\s)\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
   const at = (index) => file.lineAt(index);
-  for (const m of text.matchAll(/^[ \t]*(?:(?:void|await|return)[ \t]+)?(?:(?:it|test|describe|context|suite)\.only\s*\(|(?:fit|fdescribe)\s*\(\s*["'`])/gm)) report({ rule: 'focused-test', file: file.path, line: at(m.index), certainty: 'confirmed' });
+  const focused = [...text.matchAll(/^[ \t]*(?:(?:void|await|return)[ \t]+)?(?:(?:it|test|describe|context|suite)\.only\s*\(|(?:fit|fdescribe)\s*\(\s*["'`])/gm)];
+  const parts = focused.map((m) => [m.index, closing(text, text.indexOf('(', m.index))]);
+  const leavesOut = !project.hasPackage(...ONE_FILE) || /@playwright\/test|\bcypress\b|['"]mocha['"]/.test(file.text) || [...text.matchAll(JS_TEST)].some((m) => !/\.(?:skip|todo)/.test(m[2] ?? '') && !parts.some(([from, to]) => m.index >= from && (to < 0 || m.index < to)));
+  if (leavesOut) for (const m of focused) report({ rule: 'focused-test', file: file.path, line: at(m.index), certainty: 'confirmed' });
   for (const m of text.matchAll(/^[ \t]*(?:(?:void|await|return)[ \t]+)?(?:(?:it|test|describe|context|suite)\.(?:skip|todo)|xit|xdescribe|xtest)\s*\(\s*["'`]/gm)) report({ rule: 'skipped-test', file: file.path, line: at(m.index), certainty: 'confirmed' });
   // Helper functions that do the checking for the tests.
   const helpers = [...text.matchAll(/(?:function\s+(\w+)|const\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>)/g)].map((m) => m[1] ?? m[2]).filter((name) => {
@@ -159,6 +164,6 @@ function readPythonTests(file, report) {
     let k = i + 1;
     const body = [];
     while (k < lines.length && (!lines[k].trim() || lines[k].length - lines[k].trimStart().length > m[1].length || /^\s*\)/.test(lines[k]))) body.push(lines[k++]);
-    if (!/\bassert\w*|raises|self\.assert|self\.fail|\.(expect|check|should|verify)\w*\(|snapshot|approx|\bcheck_\w+\(|_test\(|warns\(/.test(body.join('\n'))) report({ rule: 'test-no-check', file: file.path, line: i + 1, certainty: 'likely' });
+    if (!/\bassert\w*|raises|self\.assert|self\.fail|\._*(?:assert|expect|check|should|verify|ensure)\w*\(|snapshot|approx|\bcheck_\w+\(|_test\(|warns\(/.test(body.join('\n'))) report({ rule: 'test-no-check', file: file.path, line: i + 1, certainty: 'likely' });
   });
 }

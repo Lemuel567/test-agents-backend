@@ -36,7 +36,7 @@ const PASSES_ON = /^(?:|json|jsonp|send|end|render|redirect|write|html|text|resp
 
 function checkAnswers(fn, project, report) {
   const pattern = ANSWERS[fn.lang];
-  if (!pattern) return;
+  if (!pattern || fn.forAdmins) return; // An admin may pass an invitation on.
   const { bare, text } = fn;
   const isAbout = ABOUT_CODES.test(fn.says);
   const isNest = /^(?:javascript|typescript)$/.test(fn.lang) && !fn.routes.length;

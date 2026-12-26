@@ -7,6 +7,7 @@ import { createFacts } from './facts.js';
 import { Known } from './known.js';
 import { checkFor, cleansFor, COMMON, FORMATS, GO_CONTEXT, GO_FRAMEWORK, handsOn, isHarmless, isOpenStart, packs, PASS, REQUEST_NOTE, shortPath, SOURCES, unpacks, USES } from './names.js';
 import { checkedNames } from './name-lists.js';
+import { hasLookedAt, isPlainPlace } from './path-checks.js';
 import { nameIn } from './python-forms.js';
 import { filledIn, givesData, percentValues } from './python-texts.js';
 import { questionIn } from './searches.js';
@@ -35,6 +36,9 @@ const SENDS_ALL = /\.(?:args|form|forms|values|json|data|GET|POST|query|params|q
 const ASKS_OTHERS = /\breq(?:uest)?\s*=\s*[\w.]*Request\(/; // A request that the app sends itself
 const SKIPPED_NAME = /^(_|err|error|ok|e|ex|exc|exception)$/;
 
+// List<OrderDto>, IEnumerable<OrderDto>, OrderDto[], []OrderDto: what is in the list
+const LIST_OF = /^(?:final\s+)?(?:\w+\.)*(?:I?(?:Enumerable|List|Collection|ReadOnlyList|ReadOnlyCollection|Set|HashSet)|Iterable|Optional|ArrayList|LinkedList|MutableList)<\s*([\w.]+)\??\s*>\??$|^([\w.]+)\??\[\]\??$|^\[\]\*?([\w.]+)$/;
+
 // The functions and classes of the app: who calls whom, what they are given and what they hand back.
 // finder(v, n, around): the app's own functions behind a call, for languages with rules of their own.
 export function createApp(infos, project, finder = null) {
@@ -52,7 +56,7 @@ export function createApp(infos, project, finder = null) {
 
   // The class behind a type, also when the type is an interface that one class of the app fills in.
   const classOf = (type) => {
-    const own = classes.get(simple(type)) ?? [];
+    const own = classes.get(simple(type)) ?? classes.get(simple(LIST_OF.exec(type ?? '')?.slice(1).find(Boolean))) ?? [];
     return own.find((c) => c.fields.size) ?? own[0] ?? null;
   };
   // Whether a class is this type, is built on it, or is what the type is built on.
@@ -125,8 +129,9 @@ export function createApp(infos, project, finder = null) {
     const names = given.get(fn) ?? given.set(fn, new Map()).get(fn);
     const before = names.get(name);
     const isWorse = before?.isObject && !input.isObject; // The value itself instead of an object that holds it.
-    if (before && !isWorse && [...before.safeFor].every((use) => input.safeFor.has(use))) return false;
-    names.set(name, before ? { ...(isWorse ? input : before), safeFor: new Set([...before.safeFor].filter((use) => input.safeFor.has(use))) } : input);
+    const fields = before ? allFields([before, input]) : input.fields;
+    if (before && !isWorse && before.fields?.size === fields?.size && [...before.safeFor].every((use) => input.safeFor.has(use))) return false;
+    names.set(name, before ? { ...(isWorse ? input : before), fields, safeFor: new Set([...before.safeFor].filter((use) => input.safeFor.has(use))) } : input);
     return true;
   }
 
@@ -179,8 +184,10 @@ function anyInput(list) {
   const found = list.filter(Boolean);
   if (found.length < 2 || found.every((x) => x === found[0])) return found[0];
   const keys = found.every((x) => x.keys) ? new Set(found.flatMap((x) => [...x.keys])) : undefined;
-  return { ...(found.find((x) => !x.isObject) ?? found[0]), keys, safeFor: sharedBy(found) };
+  return { ...(found.find((x) => !x.isObject) ?? found[0]), keys, fields: allFields(found), safeFor: sharedBy(found) };
 }
+// new Item { Name = input } and item.setName(input) say nothing about item.Id. No list means that any field can hold input.
+const allFields = (list) => (list.every((x) => x.fields) ? new Set(list.flatMap((x) => [...x.fields])) : undefined);
 const sharedBy = (list) => new Set(USES.filter((use) => list.every((x) => x.safeFor.has(use))));
 const sameText = (list) => either(list.map((x) => x ?? null)) ?? undefined;
 
@@ -217,8 +224,17 @@ export function follow(app, fn, visit, start = null) {
       if (m && m[0].length > best) best = m[0].length;
     }
     if (!best) return lang === 'csharp' ? control(v) : -1;
+    if (lang === 'csharp' && /^\w+\.(?:PostedFile\.)?FileName$/.test(full.slice(0, best)) && !isUpload(v.name)) return -1;
     for (let n = 0; n <= v.steps.length; n++) if (pathOf(v, n).length >= best) return n;
     return -1;
+  };
+  // C#: file.FileName is what the visitor calls the file. row.FileName may be a name in the database.
+  const isUpload = (name) => {
+    const type = typeOf(name);
+    if (type && type !== 'var') return /FormFile|PostedFile|FileUpload|BrowserFile|MultipartFile|^HttpFile/.test(type);
+    const from = new RegExp(`\\b${name.replace(/\W/g, '')}\\s*(?:=(?!=)|\\bin\\b)\\s*([^;{]{0,200})`).exec(text)?.[1]; // var file = …, foreach (var file in …)
+    if (from !== undefined) return /\bFiles?\b|FormFile|PostedFile|[uU]pload/.test(from) || /FormFile|PostedFile|BrowserFile/.test(typeOf(/^\w+/.exec(from)?.[0] ?? ''));
+    return /file|upload|attachment|photo|image|^f$/i.test(name);
   };
   // In a page: request.getAttribute("name"), or @name
   const keptIn = (v) => {
@@ -342,6 +358,7 @@ export function follow(app, fn, visit, start = null) {
       } else if (own && !isOtherKey(own, v.steps[field ? 1 : 0])) list = [{ ...own, name: field ? undefined : v.name }];
     } else if (v.args) list = callOf(v, 0, []);
     for (let n = from + 1; n <= v.steps.length && (list.length || v.steps.slice(n - 1).some((x) => x.args)); n++) list = stepOf(v, n, list);
+    if (list.length && v.kind === 'name' && !isPython && list.some((x) => !x.safeFor.has('file')) && hasLookedAt(app, fn, v)) return add(list, ['file']);
     return list;
   };
 
@@ -359,6 +376,11 @@ export function follow(app, fn, visit, start = null) {
     const step = n === 0 ? v : v.steps[n - 1];
     const path = shortPath(pathOf(v, n), lang);
     if (isPython && givesNumber(step)) return [];
+    const asked = on.length && !step.args.length ? /^(?:get|is)([A-Z]\w*)$/.exec(step.name)?.[1] : null;
+    if (asked && on.some((x) => x.fields)) {
+      on = on.filter((x) => !isOtherField(x, asked));
+      if (on.length && on.every((x) => x.fields?.has(asked.toLowerCase()))) return on.flatMap((x) => partOf(x, asked, v, step.s + step.name.length));
+    }
     const targets = isHarmless(path, lang) && !(isPython && n === 0) ? null : app.find(v, n, fn, typeOf);
     if (!targets || (!targets.length && isHarmless(path, lang))) return [];
     if (targets.length) {
@@ -376,7 +398,10 @@ export function follow(app, fn, visit, start = null) {
     if (isPython && isFormat && v.kind === 'text' && n === 1) return filled(v, '{', step.args);
     let list = isFormat ? [...on, ...formatted(v, step)] : [...on, ...(step.args ?? []).flatMap(inputsIn)];
     if (isPython) list = ownParts(path, step, on, list);
-    if (step.kind === 'new' && !step.isList && list.length && !TEXT_CLASS.test(step.name)) return list.map((x) => ({ ...x, isWhole: false, isObject: true, type: step.name }));
+    if (step.kind === 'new' && !step.isList && list.length && !TEXT_CLASS.test(step.name)) {
+      const fields = step.args.every((a) => a.label) ? new Set(step.args.filter((a) => inputsIn(a).length).map((a) => a.label.toLowerCase())) : undefined;
+      return list.map((x) => ({ ...x, isWhole: false, isObject: true, fields, type: step.name }));
+    }
     if (DECODES.test(path)) return list.map((x) => ({ ...x, safeFor: undone(x.safeFor) })); // Quotes that were taken out before can come back.
     const cleaned = [...cleansFor(path, lang), ...quotesIn(path, step)];
     const change = changeIn(path, v, n);
@@ -477,12 +502,20 @@ export function follow(app, fn, visit, start = null) {
     return list.flatMap((x) => partOf(isUpload && /\b(?:FILES|cleaned_data)\b/.test(x.from) ? { ...x, safeFor: new Set([...x.safeFor, 'file']) } : x, step.name, v, step.s + step.name.length));
   };
 
+  // item.Id, when only item.Name was filled in. A field that the class puts together from others can still hold it.
+  const isOtherField = (x, field) => {
+    if (!x.fields || x.fields.has(field.toLowerCase())) return false;
+    const cls = x.type ? app.classOf(x.type) : null;
+    return !cls || cls.fields.has(field) || cls.fields.has(field[0].toLowerCase() + field.slice(1));
+  };
+
   // One field of an object that was filled from the request.
   const partOf = (x, field, v, end) => {
+    if (isOtherField(x, field)) return [];
     const cls = x.type ? app.classOf(x.type) : null;
     const type = cls?.fields.get(field)?.type ?? cls?.fields.get(field[0].toLowerCase() + field.slice(1))?.type;
     if (type && isNumberType(type)) return [];
-    return [{ ...x, type, isWhole: x.isWhole && Boolean(type && app.classOf(type)), isObject: false, from: x.isWhole ? brief(info.text.slice(v.s, end), 50) : x.from }];
+    return [{ ...x, type, fields: undefined, isWhole: x.isWhole && Boolean(type && app.classOf(type)), isObject: false, from: x.isWhole ? brief(info.text.slice(v.s, end), 50) : x.from }];
   };
 
   const argumentFor = (target, step, index) => {
@@ -588,7 +621,9 @@ export function follow(app, fn, visit, start = null) {
         if (FILLED_BY.test(step.name)) fill(v, step.args, k === 0 && v.kind === 'name' ? [] : inputsOf({ ...v, steps: v.steps.slice(0, k), paths: null }), step.name);
         // list.add(x), text.append(x), user.setName(x)
         const before = inputs.get(holder);
-        if (holder && (isPython ? FILLS_IN_PYTHON : FILLS).test(step.name) && (!before || before.keys)) {
+        const set = holder && !isPython && step.args.length === 1 ? /^set([A-Z]\w*)$/.exec(step.name)?.[1].toLowerCase() : null;
+        if (set && (!before || before.fields)) fillField(holder, set, inputsIn(step.args[0]).find((x) => !checked(x)));
+        else if (holder && (isPython ? FILLS_IN_PYTHON : FILLS).test(step.name) && (!before || before.keys)) {
           const got = step.args.flatMap(inputsIn)[0];
           const key = step.args.length > 1 ? textIn(step.args[0]) : null;
           if (got && !checked(got)) inputs.set(holder, before ? { ...before, keys: key ? new Set([...before.keys, key]) : undefined } : { ...got, name: undefined, keys: key ? new Set([key]) : undefined });
@@ -599,6 +634,16 @@ export function follow(app, fn, visit, start = null) {
         }
       });
     });
+  }
+
+  // One field gets a value: input, or something harmless instead of the input that was there.
+  function fillField(holder, field, input) {
+    const before = inputs.get(holder);
+    const fields = new Set(before?.fields);
+    if (input) fields.add(field);
+    else fields.delete(field);
+    if (!fields.size) inputs.delete(holder);
+    else inputs.set(holder, { ...(before ? (input ? mixed([before, { ...input, fields }]) : before) : input), name: undefined, keys: undefined, type: types.get(holder) ?? before?.type ?? input?.type, fields });
   }
 
   function fill(v, args, on, name = v.name) {
@@ -648,7 +693,12 @@ export function follow(app, fn, visit, start = null) {
       const got = found.find((x) => !checked(x)) ?? null;
       const input = got && mixed(found.filter((x) => !checked(x)));
       const own = isEach ? inputsIn(parts[k]).find((x) => !checked(x)) : input;
-      const before = operator === '+=' || operator === '<<' ? inputs.get(target.name) : null; // text += x still holds what was in it.
+      const known = inputs.get(target.name);
+      if (target.field && operator === '=' && (!known || known.fields)) {
+        fillField(target.name, target.field.toLowerCase(), own);
+        return;
+      }
+      const before = operator === '+=' || operator === '<<' ? known : null; // text += x still holds what was in it.
       if (own && !(checked({ name: target.name }) && target.isPlain)) inputs.set(target.name, { ...(before && !before.keys ? mixed([before, own]) : own), name: undefined, type: own.type ?? (own.isWhole ? type : undefined) });
       else if (target.isPlain && operator !== '+=' && operator !== '<<' && operator !== '||=' && operator !== '??=') inputs.delete(target.name);
       if (target.isPlain) hold(target.name, values[k]);
@@ -786,7 +836,7 @@ export function follow(app, fn, visit, start = null) {
         for (const a of v.args) if (a[0]?.kind === 'name') out.push({ name: a.at(-1).name, isPlain: true });
       } else if (!v.steps.length) out.push({ name: v.name, isPlain: true });
       else if (/^(this|self)$/.test(v.name)) out.push({ name: `this.${v.steps[0].name}`, isPlain: v.steps.length === 1 });
-      else if (!v.steps.some((x) => x.args)) out.push({ name: v.name, isPlain: false, index: v.steps.length === 1 ? v.steps[0].index?.[0] : null });
+      else if (!v.steps.some((x) => x.args)) out.push({ name: v.name, isPlain: false, index: v.steps.length === 1 ? v.steps[0].index?.[0] : null, field: v.steps.length === 1 && !v.steps[0].index ? v.steps[0].name : null });
     }
     return out;
   }
@@ -832,7 +882,7 @@ function splitSeq(seq) {
 
 // Several inputs in one value: it is only safe for what all of them are safe for.
 function mixed(list) {
-  return list.length === 1 ? list[0] : { ...list[0], safeFor: sharedBy(list) };
+  return list.length === 1 ? list[0] : { ...list[0], fields: allFields(list), safeFor: sharedBy(list) };
 }
 
 function lastEnd(info, step) {
@@ -877,7 +927,7 @@ export function entriesOf(app, fn) {
   fn.entries = out;
   const { lang } = fn.info;
   const add = (p) => {
-    if (isNumberType(p.type) || !p.name) return;
+    if (isNumberType(p.type) || !p.name || isPlainPlace(fn, p)) return;
     const cls = app.classOf(p.type);
     if (cls?.kind === 'enum') return;
     out.set(p.name, { from: p.name, safeFor: NONE, type: p.type, isWhole: Boolean(cls) || /Map|Dictionary|Form|JObject|JsonNode/.test(p.type) });
@@ -906,7 +956,7 @@ export function passOn(app, s, env) {
         if (isNumberType(p.type) || target.entries?.has(p.name)) return;
         const arg = env.argumentFor(target, step, index);
         const input = arg && env.inputsIn(arg).find((x) => !env.checked(x));
-        if (input && app.give(target, p.name, { from: input.from, safeFor: input.safeFor, isWhole: input.isWhole, isObject: input.isObject, type: input.type ?? p.type, by: input.by, isPart: input.isPart, isAll: input.isAll, form: input.form, via: input.via ?? { file: info.file.path, line: s.line } })) changed.add(target);
+        if (input && app.give(target, p.name, { from: input.from, safeFor: input.safeFor, isWhole: input.isWhole, isObject: input.isObject, fields: input.fields, type: input.type ?? p.type, by: input.by, isPart: input.isPart, isAll: input.isAll, form: input.form, via: input.via ?? { file: info.file.path, line: s.line } })) changed.add(target);
       });
     }
   });
