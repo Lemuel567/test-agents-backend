@@ -8,13 +8,14 @@ const PLAIN_WORDS = {
   csharp: /^(return|await|throw|in|is|as|if|else|while|for|foreach|switch|case|default|do|try|catch|finally|var|const|static|public|private|protected|internal|using|out|ref|not|and|or|when|yield|lock|async|readonly|break|continue)$/,
   go: /^(return|if|else|for|range|switch|case|default|select|go|defer|var|const|func|type|chan|break|continue|fallthrough)$/,
   ruby: /^(return|if|unless|else|elsif|while|until|for|in|case|when|and|or|not|then|do|begin|rescue|ensure|def|class|module|yield|break|next|redo|retry|alias|undef|defined\?)$/,
+  python: /^(return|await|async|raise|in|is|not|and|or|if|else|elif|while|for|try|except|finally|with|as|lambda|yield|from|import|global|nonlocal|del|pass|break|continue|assert|def|class)$/,
 };
 const RUBY_STOP = /^(if|unless|while|until|rescue|and|or|do|then|in)$/;
 const NUMBER_TYPE = /^(?:u?int(?:8|16|32|64|ptr)?|Integer|[lL]ong|[sS]hort|[bB]yte|float(?:32|64)?|Float|[dD]ouble|[dD]ecimal|bool|[bB]oolean|BigDecimal|BigInteger|UUID|Guid|uuid\.UUID|DateTime\w*|Date|DateOnly|TimeOnly|TimeSpan|Local(?:Date|Time|DateTime)|ZonedDateTime|OffsetDateTime|Instant|Duration|time\.\w+|char|Character|Int|UInt|ULong|ObjectId|primitive\.ObjectID|Locale|Pageable)\??$/;
 export const isNumberType = (type) => NUMBER_TYPE.test(type.replace(/^(?:final|const|\*|Optional<|List<|ActionResult<)+|>+$/g, '').replace(/^.*\.(?=[A-Z])/, ''));
 
 // Puts the words between brackets together, for the values inside a text.
-function grouped(words) {
+export function grouped(words) {
   const top = [];
   const open = [top];
   for (const w of words) {
@@ -32,8 +33,8 @@ function grouped(words) {
 }
 
 // Skips <Type, Other<Type>> after a name. Returns the same place when it is a comparison.
-function skipAngles(items, i) {
-  if (items[i]?.v !== '<' || items[i].t !== 'op') return i;
+function skipAngles(items, i, lang) {
+  if (items[i]?.v !== '<' || items[i].t !== 'op' || lang === 'python') return i;
   let depth = 0;
   for (let k = i; k < items.length && k < i + 60; k++) {
     const w = items[k];
@@ -56,8 +57,15 @@ export function argumentsOf(items, lang) {
     from = to + 1;
     if (own.length) out.push(argumentOf(own, lang));
   };
+  let isWithin = false; // Python: the commas in "for a, b in" and "lambda a, b:" separate no arguments.
   for (let i = 0; i < items.length; i++) {
-    const past = items[i].v === '<' ? skipAngles(items, i) : i;
+    const w = items[i];
+    if (lang === 'python') {
+      if (w.t === 'id' && /^(for|lambda)$/.test(w.v)) isWithin = true;
+      else if (isWithin && ((w.t === 'id' && w.v === 'in') || (w.t === 'op' && w.v === ':'))) isWithin = false;
+      if (isWithin) continue;
+    }
+    const past = w.v === '<' ? skipAngles(items, i, lang) : i;
     if (past > i) i = past - 1;
     else if (items[i].t === 'op' && (items[i].v === ',' || (items[i].v === ';' && items[i].t === 'op'))) push(i);
   }
@@ -72,7 +80,7 @@ function argumentOf(own, lang) {
   if (a.t === 'label') label = a.v;
   else if (b?.t === 'op' && own.length > 2) {
     const name = a.t === 'str' ? plainOf(a) : a.v;
-    if (b.v === ':' && lang !== 'java' && /^(id|str)$/.test(a.t)) label = name;
+    if (b.v === ':' && lang !== 'java' && (a.t === 'str' || (a.t === 'id' && lang !== 'python'))) label = name; // Python: {name: x} says nothing about the key, and list[a:b] has none.
     else if (b.v === '=' && a.t === 'id' && lang !== 'go' && lang !== 'ruby') label = name;
     else if (b.v === '=>' && (lang === 'ruby' || lang === 'php')) label = name;
   }
@@ -93,7 +101,7 @@ export function parse(items, lang) {
   while (i < items.length) {
     const w = items[i];
     if (w.t === 'op') {
-      if (w.v === '@' && items[i + 1]?.t === 'id') i++;
+      if (w.v === '@' && items[i + 1]?.t === 'id' && lang !== 'python') i++;
       const isPrefix = (w.v === '&' || w.v === '*') && (!seq.length || seq.at(-1).op) && lang === 'go';
       if (!isPrefix) seq.push({ op: w.v, s: w.s, steps: NONE });
       else if (w.v === '&') seq.push({ op: 'ref', s: w.s, steps: NONE });
@@ -101,7 +109,7 @@ export function parse(items, lang) {
     } else if (w.t === 'label') {
       seq.push({ op: 'label', name: w.v, s: w.s, steps: NONE });
       i++;
-    } else if (w.t === 'id' && words.test(w.v) && !(lang === 'ruby' && items[i - 1]?.v === '.')) {
+    } else if (w.t === 'id' && (words.test(w.v) || w.isKey) && !(lang === 'ruby' && items[i - 1]?.v === '.')) {
       seq.push({ op: w.v, word: true, s: w.s, steps: NONE });
       i++;
     } else i = value(items, i, seq, lang);
@@ -113,7 +121,7 @@ function value(items, at, seq, lang) {
   let i = at;
   const w = items[i];
   const v = { kind: 'name', name: '', args: null, steps: [], s: w.s, e: w.e };
-  const isNew = w.v === 'new' && w.t === 'id' && lang !== 'ruby' && lang !== 'go' && lang !== 'kotlin' && items.length > i + 1;
+  const isNew = w.v === 'new' && w.t === 'id' && !/^(ruby|go|kotlin|python)$/.test(lang) && items.length > i + 1;
   if (w.t === 'str') {
     v.kind = 'text';
     v.word = w;
@@ -148,7 +156,7 @@ function value(items, at, seq, lang) {
     const name = [];
     while (items[i]?.t === 'id' || (items[i]?.t === 'op' && (items[i].v === '.' || (lang === 'php' && items[i].v === '\\')))) name.push(items[i++].v);
     v.name = name.join('');
-    i = skipAngles(items, i);
+    i = skipAngles(items, i, lang);
     if (items[i]?.v === '?') i++;
     v.args = [];
     while (items[i]?.t === 'group' && (items[i].v !== '(' || !v.called)) { // new String[] { a, b }, new User(a) { Name = b }
@@ -194,7 +202,7 @@ function value(items, at, seq, lang) {
       v.steps.push({ name: '', index: argumentsOf(x.items, lang), s: x.s });
       v.e = x.e;
       i++;
-    } else if (x.t === 'group' && x.v === '(' && (v.steps.length ? v.steps.at(-1).index || v.steps.at(-1).args : v.kind === 'group') && !x.nl && (lang === 'go' || lang === 'kotlin')) {
+    } else if (x.t === 'group' && x.v === '(' && (v.steps.length ? v.steps.at(-1).index || v.steps.at(-1).args : v.kind === 'group') && !x.nl && /^(go|kotlin|python)$/.test(lang)) {
       v.steps.push({ name: '()', args: argumentsOf(x.items, lang), s: x.s });
       v.e = x.e;
       i++;
@@ -210,13 +218,31 @@ function value(items, at, seq, lang) {
       i++;
     } else break;
   }
-  seq.push(v);
+  seq.push(lang === 'python' && v.kind === 'text' && v.steps[0]?.name === 'join' ? joined(v) : v);
   return i;
+}
+
+// Python: "".join(["a", b, "c"]) is "a" + b + "c".
+function joined(v) {
+  const { args } = v.steps[0];
+  const [list] = args ?? [];
+  if (args?.length !== 1 || list.length !== 1 || list[0].kind !== 'group' || list[0].steps.length || list[0].name === '{') return v;
+  const own = list[0].args;
+  if (own.length < 2 || own.length > 100 || v.parts.some((p) => typeof p !== 'string') || own.some((a) => a.label || a.some((x) => x.word || /^\*/.test(x.op ?? '')))) return v;
+  const glue = plainOf(v.word) ? { ...v, steps: [], e: v.word.e, paths: null } : null;
+  const sum = [];
+  for (const a of own) {
+    const plus = { op: '+', s: a.s, steps: NONE };
+    if (sum.length) sum.push(plus, ...(glue ? [glue, plus] : []));
+    if (a.every((x) => x.op === undefined || x.op === '+')) sum.push(...a);
+    else sum.push({ kind: 'group', name: '(', args: [a], steps: [], s: a.s, e: a.e });
+  }
+  return { kind: 'group', name: '(', args: [Object.assign(sum, { label: null, s: own[0].s, e: own.at(-1).e })], steps: v.steps.slice(1), s: v.s, e: v.e };
 }
 
 // The brackets after a name. In Ruby they can be left out: redirect_to params[:url]
 function called(items, at, target, v, lang, seq) {
-  let i = skipAngles(items, at);
+  let i = skipAngles(items, at, lang);
   const x = items[i];
   if (x?.t === 'group' && x.v === '(' && !(x.nl && lang !== 'java' && lang !== 'csharp')) {
     target.args = argumentsOf(x.items, lang);

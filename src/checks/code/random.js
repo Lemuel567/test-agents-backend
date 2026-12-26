@@ -1,6 +1,6 @@
 // Login codes, tokens and cookies that come from an ordinary random generator, also when the number goes through other variables and functions first.
 import { follow } from './follow.js';
-import { FORMATS, HANDS_ON, PASS, shortPath } from './names.js';
+import { FORMATS, handsOn, PASS, shortPath } from './names.js';
 import { holds } from './text.js';
 import { each, pathOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
@@ -12,13 +12,16 @@ const MAKES = {
   csharp: /^new (?:System\.)?Random\(\)\.\w+\(\)|^(?:System\.)?Random\.Shared\.\w+\(\)/,
   go: /^rand\.(?!New)\w+\(\)/,
   ruby: /^(?:Kernel\.)?rand(?:\(\))?$|^(?:Kernel\.)?rand(?:\(\))?\.|^Random\.(?:rand|bytes|hex|alphanumeric)\(\)|^Random\.new(?:\(\))?\.\w+|\.(?:sample|shuffle)(?:\(\))?(?:\.|$)/,
+  python: /^(?:(?:np|numpy)\.)?random\.(?:random|randint|randrange|randbytes|choices?|sample|getrandbits|uniform|triangular|\w+variate|gauss|rand|integers|bytes)\(\)|^(?:randint|randrange|randbytes|getrandbits|normalvariate|choices)\(\)$/,
 };
 const MAY_MAKE = /[rR]andom|\brand\b|\.(?:sample|shuffle)\b/;
 const GENERATOR = /(?<![\w.$])(@?\w+)\s*(?::\s*[\w.]*Random\??\s*)?:?=\s*(?:new\s+)?(?:[\w.]+\.)?(?:Random\(|Random\.new\b|rand\.New\()/g; // Random random = new Random()
+const GENERATOR_IN_PYTHON = /(?:(?<![\w.$])|(?<=\b(?:self|this)\.))(\w+)\s*(?::\s*[\w.]+\s*)?=\s*(?:(?:random\.)?Random|(?:np|numpy)\.random\.(?:default_rng|RandomState))\(/g; // Random.new() is the safe one of another library.
 const FILLS_BYTES = /\.(?:nextBytes|NextBytes|Read)\(\)$/;
 const COLLECTS = /^(?:append|Append|add|Add|push|insert|WriteString|WriteByte|WriteRune|<<)$/;
 const TAKES_ONE = /^(?:charAt|get|elementAt|ElementAt|substring|Substring|at|slice|codePointAt)$/; // LETTERS.charAt(random.nextInt(26))
 const CONVERTS = /^(?:(?:Integer|Long|Short|Float|Double|Math|MathF|Character|Convert|strconv|math|BigInteger|BitConverter|Encoding\.\w+|strings|string|int\d*|uint\d*|float\d+|byte|rune|char|format|sprintf)(?:\.\w+)*|String)\(\)$|(?:Base64|Hex|base64|hex)\w*(?:\.|\(\)\.)(?:\w+(?:\(\))?\.)*\w+\(\)$/;
+const CONVERTS_IN_PYTHON = /^(?:int|hex|oct|bin|abs|round|float|chr|math\.\w+|hashlib\.\w+|uuid\.UUID|(?:base64\.)?\w*b\d\dencode|(?:binascii\.)?hexlify)\(\)$/;
 const COUNTS = /^(?:length|size|count|Length|Count|indices|equals|Equals|equalsIgnoreCase|compareTo|isEmpty|contains|startsWith)$/;
 const MAKES_LIST = /(?:^|\.)(?:List|Array|\w*Array|buildString|map\w*|times|collect|generate|joinToString|new)\(?\)?$/; // List(6) { … }
 
@@ -40,7 +43,7 @@ export function watchRandom(app, fn, hit) {
   const { lang } = info;
   if (!MAKES[lang] || (!(info.mayBeRandom ??= MAY_MAKE.test(info.text)) && !holds(fn, /cookie|session|token|code|pin|otp/i))) return null;
   const makes = lang === 'go' ? goGenerator(info) : MAKES[lang];
-  info.generators ??= new Set([...info.text.matchAll(GENERATOR)].map((m) => m[1].replace(/^@/, '')));
+  info.generators ??= new Set([...info.text.matchAll(lang === 'python' ? GENERATOR_IN_PYTHON : GENERATOR)].map((m) => m[1].replace(/^@/, '')));
   const numbers = new Map(); // Names that hold such a random value → TOLD or NEW
   let env = null;
 
@@ -70,7 +73,7 @@ export function watchRandom(app, fn, hit) {
     if (COUNTS.test(step.name) || args.some((a) => a.some((x) => /ecureRandom/.test(pathOf(x))))) return NO; // sample(8, random: SecureRandom)
     const path = plainPath(v, n);
     if (makes.test(path) || isGenerator(v, n - 1)) return NEW;
-    const given = args.length && (TAKES_ONE.test(step.name) || CONVERTS.test(path) || PASS[lang].test(path) || HANDS_ON.test(path) || FORMATS.test(path)) ? most(args.map(levelOf)) : NO;
+    const given = args.length && (TAKES_ONE.test(step.name) || CONVERTS.test(path) || (lang === 'python' && CONVERTS_IN_PYTHON.test(path)) || PASS[lang].test(path) || handsOn(path, lang) || FORMATS.test(path)) ? most(args.map(levelOf)) : NO;
     if (given) return given;
     if (step.block && MAKES_LIST.test(path) && isRandomBlock(step.block)) return NEW;
     return on || most(env.find(step.args ? v : { ...v, args: n ? v.args : [], steps: n ? v.steps.with(n - 1, { ...step, args: [] }) : v.steps, paths: null }, n).map((target) => givesRandom(app, target)));
@@ -79,6 +82,9 @@ export function watchRandom(app, fn, hit) {
   const isGenerator = (v, n) => v.kind === 'name' && !v.args && (n === 0 ? info.generators.has(v.name.replace(/^@/, '')) : n === 1 && isThis(v) && info.generators.has(v.steps[0].name));
   // List(6) { ('a'..'z').random() }
   const isRandomBlock = (b) => info.statements.slice(b.from, b.to).some((s) => s && levelOf(valuesOf(s, info)));
+
+  // key = random.choice(keys) takes one of several that are there already. random.choice(LETTERS) makes something new.
+  const isPicked = (seq) => lang === 'python' && seq.length === 1 && /\.choice\(\)$/.test(pathOf(seq[0])) && !seq[0].steps.at(-1).args[0]?.some((x) => x.kind === 'text' || /ascii|digit|letter|alpha|char|symbol|number/i.test(pathOf(x)));
 
   const line = (v) => info.file.lineAt(v.s);
   const found = (v, name, what, certainty = 'likely') => hit?.('predictable-token', line(v), certainty, name ? `"${name}" comes from an ordinary random generator` : `${what} comes from an ordinary random generator`);
@@ -95,6 +101,7 @@ export function watchRandom(app, fn, hit) {
     const isSure = isCodeName(fn.name) && !/^(?:is|has|check|verify|validate|save|send)/i.test(fn.name);
     gives.set(fn, isSure ? TOLD : level);
     if (level === TOLD || !(isSure || (MAKES_CODE.test(fn.name) && !NOT_CODE.test(fn.name)))) return;
+    if (!isSure && /cache/i.test(`${info.file.path} ${now.text}`)) return;
     found(back.find((x) => x.op === undefined), null, `What ${fn.name}() gives`, isSure ? 'likely' : 'potential');
   };
 
@@ -104,9 +111,9 @@ export function watchRandom(app, fn, hit) {
     if (!target || target.kind !== 'name') return;
     const last = target.steps.at(-1) ?? target;
     const key = last.index?.[0]?.[0]; // session[:otp] = …
-    const name = (key?.kind === 'text' ? plainOf(key.word) : key?.kind === 'sym' ? key.name.replace(/^:/, '') : last.index ? '' : last.name).replace(/^@/, '');
+    const name = (key?.kind === 'text' ? plainOf(key.word) : key?.kind === 'sym' ? key.name.replace(/^:/, '') : last.index ? textBehind(last.index[0]) : last.name).replace(/^@/, '');
     const isPlain = !target.steps.length || (/^(this|self)$/.test(target.name) && target.steps.length === 1);
-    const level = levelOf(right);
+    const level = isPicked(right) ? NO : levelOf(right);
     if (!level) {
       if (isPlain && (op === '=' || op === ':=')) numbers.delete(name);
       return;
@@ -116,6 +123,14 @@ export function watchRandom(app, fn, hit) {
     if (level === NEW && isCodeName(name)) found(target, name);
     else if (level === NEW && isCookie) found(target, null, `The "${name}" cookie`);
     numbers.set(isPlain ? name : target.name.replace(/^@/, ''), isCodeName(name) || isCookie ? TOLD : level);
+  }
+
+  // name = "remember_me", and then session[name] = …
+  function textBehind(seq) {
+    const [v] = seq ?? [];
+    if (lang !== 'python' || seq?.length !== 1) return '';
+    if (v.kind === 'text') return plainOf(v.word);
+    return v.kind === 'name' && !v.args && !v.steps.length ? new RegExp(`(?<![\\w.])${v.name}\\s*=\\s*[rbfu]{0,2}["']([\\w-]+)`).exec(env.text)?.[1] ?? '' : '';
   }
 
   function isNew(seq) {
@@ -135,6 +150,11 @@ export function watchRandom(app, fn, hit) {
       if (added) numbers.set(v.name, added);
       const label = args[0][0]?.kind === 'text' ? plainOf(args[0][0].word) : '';
       const value = args[1];
+      if (lang === 'python' && /(?:^|\.)set_(?:signed_)?cookie\(\)$/.test(path)) {
+        const name = textBehind(args.find((a) => a.label === 'key') ?? args[0]);
+        if (!NOT_CODE.test(name) && isNew(args.find((a) => a.label === 'value') ?? value)) found(v, null, name ? `The "${name}" cookie` : 'The value of the cookie');
+        continue;
+      }
       if (/^(?:new )?(?:Http)?Cookie\(\)$|^ResponseCookie\.from\(\)$|(?:^|\.)Cookies\.Append\(\)$/.test(path)) {
         if (isNew(value)) found(v, null, label ? `The "${label}" cookie` : 'The value of the cookie');
       } else if (/^new http\.Cookie\(\)$/.test(path)) {

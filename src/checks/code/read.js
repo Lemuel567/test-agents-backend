@@ -1,4 +1,6 @@
-// Reads Java, Kotlin, C#, Go and Ruby as statements, functions and classes. It is not a full compiler: what it does not know, it passes over.
+// Reads Java, Kotlin, C#, Go, Ruby and Python as statements, functions and classes. It is not a full compiler: what it does not know, it passes over.
+import { changedFields, globalNames } from './name-lists.js';
+import { pythonField, pythonHead, pythonParams, pythonStatements } from './read-python.js';
 import { checkDepth, plainOf, wordsOf } from './words.js';
 
 export const FLOW_LANGS = ['java', 'kotlin', 'csharp', 'go', 'ruby'];
@@ -10,7 +12,8 @@ const RUBY_MIDDLE = /^(else|elsif|when|in|rescue|ensure)$/;
 
 // { file, lang, statements, functions, classes }. A statement knows its words, and the range of statements in its blocks.
 export function readCode(file, lang = file.lang, text = file.text) {
-  const statements = lang === 'ruby' ? rubyStatements(wordsOf(text, lang)) : braceStatements(wordsOf(text, lang), lang);
+  const words = wordsOf(text, lang);
+  const statements = lang === 'python' ? pythonStatements(words, text) : lang === 'ruby' ? rubyStatements(words) : braceStatements(words, lang);
   const info = { file, lang, text, statements, functions: [], classes: [], package: '', imports: [] };
   statements.forEach((s, index) => {
     s.items = trimmed(s.items);
@@ -313,6 +316,7 @@ function splitAt(items, sign) {
 }
 
 function paramsOf(items, lang) {
+  if (lang === 'python') return pythonParams(items);
   const parts = splitAt(items, ',');
   if (lang === 'go') {
     const out = [];
@@ -348,16 +352,17 @@ function collect(info) {
     const cls = stack.findLast((x) => x.kind === 'class')?.item ?? null;
     const outer = stack.findLast((x) => x.kind === 'function')?.item ?? null;
     const inClass = stack.at(-1)?.kind === 'class';
-    const { notes, rest } = noted(s.items);
+    const { notes, rest } = lang === 'python' ? { notes: [], rest: s.items } : noted(s.items);
     s.notes = notes;
     if (!stack.length && /^(package|import|using|require|require_relative|namespace)$/.test(rest[0]?.v ?? '')) {
       if (/^(package|namespace)$/.test(rest[0].v)) info.package = rest.slice(1).filter((w) => w.t !== 'block').map((w) => w.v).join('');
       else info.imports.push({ name: rest.slice(1).map((w) => (w.t === 'str' ? plainOf(w) : w.t === 'group' ? w.items.map((x) => (x.t === 'str' ? plainOf(x) : x.v)).join(' ') : w.v)).join(''), line: s.line });
       if (!rest.some((w) => w.t === 'block')) continue;
     }
-    const found = lang === 'php' ? phpHead(rest) : lang === 'ruby' ? rubyHead(rest) : lang === 'go' ? goHead(rest) : lang === 'kotlin' ? kotlinHead(rest) : javaHead(rest, lang, { cls, inClass, outer });
+    const found = lang === 'python' ? pythonHead(rest) : lang === 'php' ? phpHead(rest) : lang === 'ruby' ? rubyHead(rest) : lang === 'go' ? goHead(rest) : lang === 'kotlin' ? kotlinHead(rest) : javaHead(rest, lang, { cls, inClass, outer });
     if (!found) {
       if (inClass && cls) fieldOf(info, cls, rest, notes, s);
+      else if (!stack.length && lang === 'python') constantOf(info, rest);
       continue;
     }
     const block = found.block ?? s.items.findLast((w) => w.t === 'block');
@@ -371,6 +376,7 @@ function collect(info) {
     } else {
       const fn = { name: found.name, owner: found.owner ?? cls?.name ?? '', cls, params: paramsOf(found.params ?? [], lang), type: found.type ?? '', notes, line: s.line, info, head: s, inner: Boolean(outer), isStatic: found.isStatic, isPublic: found.isPublic, result: found.result ?? null, ...range };
       if (found.result && !block) fn.from = fn.to = i; // One value, no block.
+      if (lang === 'python' && inClass && /^(self|cls)$/.test(fn.params[0]?.name)) fn.params.shift(); // Nobody who calls it writes this one.
       fn.endLine = info.file.lineAt(block ? Math.max(block.s, block.e - 1) : s.end);
       info.functions.push(fn);
       cls?.methods.push(fn);
@@ -378,6 +384,16 @@ function collect(info) {
       stack.push({ kind: 'function', item: fn, to: range.to });
     }
   }
+}
+
+const isPlainValue = (items) => /^(str|num|group)$/.test(items?.[0]?.t);
+
+// Python: TABLE = "orders", outside of every function. It is only certain when no other line changes it.
+function constantOf(info, items) {
+  const own = pythonField(items);
+  if (!own?.value) return;
+  const constants = (info.constants ??= new Map());
+  constants.set(own.name, { ...own, isFixed: !constants.has(own.name) && isPlainValue(own.value) && !(info.globals ??= globalNames(info.text)).has(own.name) });
 }
 
 function phpHead(items) {
@@ -505,6 +521,12 @@ function rubyHead(items) {
 // private final UserService users; public string Name { get; set; } val name: String
 function fieldOf(info, cls, items, notes, s) {
   const { lang } = info;
+  if (lang === 'python') {
+    const own = pythonField(items);
+    const changed = (info.changedFields ??= changedFields(info.text));
+    if (own) cls.fields.set(own.name, { ...own, notes, line: s.line, isFixed: isPlainValue(own.value) && !['self', 'cls', cls.name].some((name) => changed.has(`${name}.${own.name}`)) });
+    return;
+  }
   if (lang === 'ruby' || lang === 'go' || lang === 'php') return;
   const parts = splitAt(items.filter((w) => w.t !== 'block'), '=');
   const left = (parts[0] ?? []).filter((w) => !HEAD.test(w.v) && !/^(va[lr]|event)$/.test(w.v));

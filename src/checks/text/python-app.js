@@ -1,5 +1,6 @@
 // Looks names up in a Python app: which function, class or method of the app a piece of code means.
 import { pythonFinder } from '../project/python-links.js';
+import { makersIn } from '../code/name-lists.js';
 import { functionsIn, importsIn, logicalLines, plain } from './python-code.js';
 import { callsIn } from './reading.js';
 
@@ -15,13 +16,15 @@ export function readPython(file) {
   const { lines, unclosed } = logicalLines(file.text);
   const { functions, classes } = functionsIn(lines);
   const tools = AI_TOOLS.test(file.text) ? toolsIn(file.text) : null;
+  const hasBare = HAS_BARE.test(file.text);
+  const hasQuestions = /\bgraphene\b|\bstrawberry\b|\bariadne\b/.test(file.text);
   for (const fn of functions) {
     const body = lines.slice(fn.start + 1, fn.end);
     const inner = functions.filter((f) => f.start > fn.start && f.end <= fn.end);
     fn.code = body.map((l) => l.code).join('\n');
     fn.own = body.filter((l) => !inner.some((f) => l.line >= f.line && l.line < (lines[f.end]?.line ?? Infinity)));
-    fn.route = fn.decorators.map((d) => ROUTE.exec(d) ?? (HAS_BARE.test(file.text) ? BARE_ROUTE.exec(d) : null)).find(Boolean) ?? null;
-    fn.entry = fn.route ? valuesInAddress(fn) : tools?.(fn) ? valuesForTool(fn) : /\bgraphene\b|\bstrawberry\b|\bariadne\b/.test(file.text) ? valuesInQuestion(fn, file.text) : new Map();
+    fn.route = fn.decorators.map((d) => ROUTE.exec(d) ?? (hasBare ? BARE_ROUTE.exec(d) : null)).find(Boolean) ?? null;
+    fn.entry = fn.route ? valuesInAddress(fn) : tools?.(fn) ? valuesForTool(fn) : hasQuestions ? valuesInQuestion(fn, file.text) : new Map();
   }
   return { file, path: file.path, lines, unclosed, functions, classes };
 }
@@ -79,6 +82,21 @@ export function createPythonApp(project, files) {
     for (const fn of info.functions) byName.set(fn.name, [...(byName.get(fn.name) ?? []), { info, fn }]);
   }
 
+  // Values that can only be one of a list, or that have to match a pattern, are no input.
+  for (const info of files.values()) for (const fn of info.functions) for (const p of fn.entry.size ? fn.params : []) {
+    const [, name, type = ''] = /^(\w+)\s*(?::\s*([^=]+))?/.exec(p) ?? [];
+    if (fn.entry.has(name) && (/\b(?:pattern|regex)\s*=\s*r?["']/.test(p) || isChoice(info, type))) fn.entry.delete(name);
+  }
+  function isChoice(info, type) {
+    const name = type.match(/[\w.]+/g)?.find((x) => !/^(?:(?:typing\.)?(?:Optional|Annotated|Union|List|Sequence|Set|Final)|list|set|tuple|None)$/.test(x));
+    if (!name || /^(?:typing\.)?Literal$/.test(name)) return Boolean(name);
+    if (classNamed(info, name)?.cls.bases.some((b) => /Enum$/.test(b))) return true;
+    let own = info;
+    let alias = name;
+    for (let n = 0, target; n < 5 && own && (target = own.imports.get(alias)); n++) [own, alias] = [files.get(target.path), target.name ?? alias]; // It can go through several files.
+    return Boolean(own) && new RegExp(`^(?:type[ \\t]+)?${plain(alias)}[ \\t]*(?::[^=\\n]+)?=[ \\t]*(?:\\w+\\.)?(?:Literal\\[|Annotated\\[\\s*(?:int|float|bool|UUID)\\b|(?:Str|Int)?Enum\\()`, 'm').test(own.file.text);
+  }
+
   // "Class.method", "function" or a name that this file only passes on.
   function inFile(path, names, depth = 0) {
     const info = files.get(path);
@@ -128,52 +146,74 @@ export function createPythonApp(project, files) {
   }
 
   const typeOf = (fn, variable) => {
-    const p = fn?.params.find((x) => new RegExp(`^${plain(variable)}\\s*[:=]`).test(x)) ?? '';
+    const p = fn?.params.find((x) => x.startsWith(variable) && /^\s*[:=]/.test(x.slice(variable.length))) ?? '';
     return /^\w+\s*:\s*(?:Annotated\[\s*)?["']?([\w.]+)/.exec(p)?.[1] ?? /Depends\(\s*([\w.]+)/.exec(p)?.[1] ?? null;
   };
 
   // The class behind a variable or a field: repo = UserRepo(), or def __init__(self, repo: UserRepo): self.repo = repo
-  function classBehind(info, fn, variable) {
+  // There can be several when a function of the app picks one: repo = make_repo()
+  function classesBehind(info, fn, variable) {
     const typed = classNamed(info, typeOf(fn, variable));
-    if (typed) return typed;
-    for (const m of info.file.text.matchAll(new RegExp(`(?:^|[\\s;])${plain(variable)}\\s*(?::\\s*([\\w.]+)\\s*)?=\\s*([\\w.]+)\\s*(\\()?`, 'gm'))) {
-      const found = classNamed(info, m[1]) ?? classNamed(info, m[3] ? m[2] : typeOf(fn.owner?.methods.get('__init__'), m[2]));
-      if (found) return found;
+    if (typed) return [typed];
+    for (const { type, value, isCall } of (info.makers ??= makersIn(info.file.text)).get(variable) ?? []) {
+      const found = classNamed(info, type) ?? classNamed(info, isCall ? value : typeOf(fn.owner?.methods.get('__init__'), value));
+      if (found) return [found];
+      const maker = isCall && fn ? resolve(info, fn, value) : null;
+      const made = maker && maker.fn !== fn && maker.fn.name !== '__init__' ? madeBy(maker) : [];
+      if (made.length) return made;
     }
-    return null;
+    return [];
+  }
+  // def make_repo(): return UserRepo()
+  function madeBy({ info, fn }) {
+    const names = new Set([...fn.code.matchAll(/^[ \t]*return[ \t]+([\w.]+)\(/gm)].map((m) => m[1]));
+    return [...names].map((name) => classNamed(info, name)).filter(Boolean).slice(0, 4);
+  }
+  const methodsOf = (kinds, name) => kinds.map((k) => methodOf(k.info, k.cls, name)).filter(Boolean);
+
+  // Methods of the same name in classes that can stand in for each other: they share a base class, or stand in one file.
+  function alike(list) {
+    if (list.length > 4 || list.some((x) => !x.fn.owner || x.fn.params.length !== list[0].fn.params.length)) return [];
+    const [first] = list;
+    const isShared = first.fn.owner.bases.some((b) => b !== 'object' && list.every((x) => x.fn.owner.bases.includes(b)));
+    return isShared || list.every((x) => x.info === first.info) ? list : [];
   }
 
   const known = new Map(); // Function → name → what it means there
-  function resolve(info, fn, name) {
+  const resolve = (info, fn, name) => resolveAll(info, fn, name)[0] ?? null;
+  function resolveAll(info, fn, name) {
     if (!known.has(fn)) known.set(fn, new Map());
     const names = known.get(fn);
-    if (!names.has(name)) names.set(name, lookUp(info, fn, name));
+    if (!names.has(name)) {
+      names.set(name, []); // Also stops names that explain each other: file = file.open()
+      names.set(name, lookUp(info, fn, name));
+    }
     return names.get(name);
   }
 
   function lookUp(info, fn, name) {
     const parts = name.split('.');
     if (/^(self|cls|super)$/.test(parts[0])) {
-      if (parts.length === 2 && fn.owner) return methodOf(info, fn.owner, parts[1]);
-      const kind = parts.length === 3 ? classBehind(info, fn, parts.slice(0, 2).join('.')) : null;
-      if (kind) return methodOf(kind.info, kind.cls, parts[2]);
+      if (parts.length === 2 && fn.owner) return [methodOf(info, fn.owner, parts[1])].filter(Boolean);
+      const kinds = parts.length === 3 ? classesBehind(info, fn, parts.slice(0, 2).join('.')) : [];
+      if (kinds.length) return methodsOf(kinds, parts[2]);
     } else {
       const nested = parts.length === 1 && info.functions.find((f) => f.isNested && f.name === name && f.start > fn.start && f.end <= fn.end);
-      if (nested) return { info, fn: nested };
+      if (nested) return [{ info, fn: nested }];
       for (let n = parts.length; n > 0; n--) {
         const target = info.imports.get(parts.slice(0, n).join('.'));
-        if (target) return inFile(target.path, [target.name, ...parts.slice(n)].filter(Boolean));
+        if (target) return [inFile(target.path, [target.name, ...parts.slice(n)].filter(Boolean))].filter(Boolean);
       }
       const local = inFile(info.path, parts);
-      if (local) return local;
-      const kind = parts.length === 2 ? classBehind(info, fn, parts[0]) : null;
-      if (kind) return methodOf(kind.info, kind.cls, parts[1]);
+      if (local) return [local];
+      const kinds = parts.length === 2 ? classesBehind(info, fn, parts[0]) : [];
+      if (kinds.length) return methodsOf(kinds, parts[1]);
     }
     // user_repo.find_by_mail(…), when only one function in the whole app has that name.
     const last = parts.at(-1);
     const only = parts.length > 1 && last.length > 5 && !COMMON_NAME.test(last) && !info.outside.has(parts[0]) ? byName.get(last) : null;
-    return only?.length === 1 ? only[0] : null;
+    return only?.length === 1 ? only : only ? alike(only) : [];
   }
 
-  return { files, find, inFile, classNamed, methodOf, resolve };
+  return { files, find, inFile, classNamed, classesBehind, methodOf, resolve, resolveAll };
 }

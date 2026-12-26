@@ -1,8 +1,11 @@
-// Splits Java, Kotlin, C#, Go and Ruby code (and the PHP of Laravel's address lists) into words, signs and texts. Values inside a text, as in "id = #{id}", are split as well.
+// Splits Java, Kotlin, C#, Go, Ruby and Python code (and the PHP of Laravel's address lists) into words, signs and texts. Values inside a text, as in "id = #{id}", are split as well.
 import { TooDeep } from '../guard.js';
 
 const SIGNS = ['?->', '...', '<=>', '===', '||=', '&&=', '??=', '<<=', '**=', '?.', '&.', '!!', '?:', '::', '->', '=>', ':=', '==', '!=', '<=', '>=', '&&', '||', '??', '++', '--', '+=', '-=', '*=', '/=', '%=', '|=', '&=', '^=', '=~', '!~', '<<', '**', '..', '<-'];
 const ONLY = { '?->': 'php', '&.': 'ruby', '=~': 'ruby', '!~': 'ruby', '<=>': 'ruby', '===': 'ruby kotlin', '**': 'ruby', '**=': 'ruby', '||=': 'ruby', '&&=': 'ruby', '?:': 'kotlin', '!!': 'kotlin', '<-': 'go', ':=': 'go', '?.': 'kotlin csharp', '??': 'csharp', '??=': 'csharp' };
+const PYTHON_SIGNS = ['...', '**=', '//=', '<<=', '>>=', ':=', '==', '!=', '<=', '>=', '->', '+=', '-=', '*=', '/=', '%=', '|=', '&=', '^=', '@=', '<<', '>>', '**', '//'];
+const PYTHON_TEXT = /([rbuftRBUFT]{0,2})("""|'''|"|')/y; // r"…", f'…', """…"""
+const NUMBER_FORMAT = /[bcdeEfFgGnoxX%,]$/; // {price:.2f} can only be a number.
 const WORD = /[A-Za-z_$\u0080-\uffff][\w$\u0080-\uffff]*/y;
 const RUBY_WORD = /(?:@@?|\$)?[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*(?:[?!](?![=~]))?/y;
 const NUMBER = /0[xXbB][\da-fA-F_]+[uUlL]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[a-zA-Z]*/y;
@@ -25,11 +28,13 @@ const RUBY_START = /^(if|unless|when|and|or|not|return|while|until|in|then|do|el
 // Every word is { t, v, s, e, nl, sp }: kind, value, start, end, on a new line, after a space. A text also has `parts`: plain text and lists of words.
 export function wordsOf(text, lang, start = 0, stop = text.length, inHole = 0) {
   checkDepth(inHole);
-  const signs = SIGNS.filter((x) => !ONLY[x] || ONLY[x].split(' ').includes(lang));
+  const isPython = lang === 'python';
+  const signs = isPython ? PYTHON_SIGNS : SIGNS.filter((x) => !ONLY[x] || ONLY[x].split(' ').includes(lang));
   const out = [];
   const waiting = []; // Ruby texts that begin on the next line: <<~SQL
   let i = start;
   let depth = 0;
+  let around = 0; // Python: ( and [ that are open inside a text
   let nl = true;
   let sp = true;
   const add = (t, v, end, more) => {
@@ -61,7 +66,30 @@ export function wordsOf(text, lang, start = 0, stop = text.length, inHole = 0) {
       continue;
     }
     // Comments
-    if (lang === 'ruby') {
+    if (isPython) {
+      if (c === '#') {
+        while (i < stop && text[i] !== '\n') i++;
+        continue;
+      }
+      const goesOn = c === '\\' && /^\r?\n/.exec(text.slice(i + 1, i + 3)); // The statement goes on in the next line.
+      if (goesOn) {
+        i += 1 + goesOn[0].length;
+        sp = true;
+        continue;
+      }
+      const isAtFormat = inHole && !depth && !around && (c === ':' || (c === '!' && text[i + 1] !== '='));
+      if (isAtFormat) return readFormat();
+      if (/["'rbuftRBUFT]/.test(c)) {
+        PYTHON_TEXT.lastIndex = i;
+        const open = PYTHON_TEXT.exec(text);
+        if (open) {
+          const isLong = open[2].length === 3;
+          const { end, parts } = readText(i + open[0].length, open[2], { holes: /[ft]/i.test(open[1]) ? '{' : null, lines: isLong });
+          add('str', open[2][0], end, { parts });
+          continue;
+        }
+      }
+    } else if (lang === 'ruby') {
       if (c === '#') {
         while (i < stop && text[i] !== '\n') i++;
         continue;
@@ -173,10 +201,24 @@ export function wordsOf(text, lang, start = 0, stop = text.length, inHole = 0) {
     if (inHole && c === '}' && depth === 0) return { words: out, end: i };
     if (c === '{') depth++;
     if (c === '}') depth--;
+    if (isPython && inHole) around += /[([]/.test(c) ? 1 : /[)\]]/.test(c) ? -1 : 0;
     const sign = signs.find((x) => text.startsWith(x, i)) ?? c;
     add('op', sign, i + sign.length);
   }
   return inHole ? { words: out, end: i } : out;
+
+  // The end of a value inside a Python text: {name!r}, {price:.2f}, {name:>{width}}
+  function readFormat() {
+    let k = i;
+    let level = 0;
+    while (k < stop && (level || text[k] !== '}')) {
+      if (text[k] === '{') level++;
+      else if (text[k] === '}') level--;
+      k++;
+    }
+    const isNumber = NUMBER_FORMAT.test(text.slice(i, k)) && text[i] === ':';
+    return { words: isNumber ? [{ t: 'num', v: '0', s: start, e: i, nl: false, sp: false }] : out, end: k };
+  }
 
   // Reads up to the end sign. Returns where the text ends, and its parts.
   function readText(from, endSign, { holes = null, verbatim = false, open = null, oneLine = false, lines = false } = {}) {
@@ -192,7 +234,7 @@ export function wordsOf(text, lang, start = 0, stop = text.length, inHole = 0) {
           continue;
         }
         k += endSign.length;
-        while (endSign === '"""' && text[k] === '"') k++;
+        while (endSign === '"""' && text[k] === '"' && !isPython) k++;
         parts.push(plain);
         return { end: k, parts };
       }
@@ -226,13 +268,17 @@ export function wordsOf(text, lang, start = 0, stop = text.length, inHole = 0) {
             continue;
           }
         } else {
-          const inside = wordsOf(text, lang, k + (holes === '{' ? 1 : 2), stop, inHole + 1);
+          const lineEnd = isPython && !lines ? text.indexOf('\n', k) : -1; // A value that is never closed only costs one line.
+          const inside = wordsOf(text, lang, k + (holes === '{' ? 1 : 2), lineEnd < 0 ? stop : Math.min(stop, lineEnd), inHole + 1);
           parts.push(plain, inside.words);
           plain = '';
           k = inside.end + 1;
-          continue;
+          if (!isPython || text[inside.end] === '}') continue;
+          parts.push('');
+          return { end: inside.end, parts };
         }
       }
+      if (isPython && holes && c === '}' && text[k + 1] === '}') k++;
       plain += c;
       k++;
     }

@@ -2,16 +2,17 @@
 import { either } from './constants.js';
 import { parse, pathOf, valuesOf } from './trees.js';
 
-const LEADS = { java: /^(if|switch|for|while|do|try)$/, csharp: /^(if|switch|for|foreach|while|do|try)$/, kotlin: /^(if|when|for|while|do|try)$/, go: /^(if|switch|select|for)$/, ruby: /(?!)/ };
-const GIVES_VALUE = { java: /^switch$/, kotlin: /^(if|when|try)$/, csharp: /(?!)/, go: /(?!)/, ruby: /(?!)/ }; // name = if (a) b else c
-const ENDS = { java: /^(return|throw)$/, csharp: /^(return|throw|goto)$/, kotlin: /^(return|throw)$/, go: /^(return|goto)$/, ruby: /^(return|raise|fail)$/ };
-const LEAVES = { java: /^(break|continue|yield)$/, csharp: /^(break|continue)$/, kotlin: /^(break|continue)$/, go: /^(break|continue)$/, ruby: /^(break|next)$/ };
-const ENDS_ALL = /^(?:panic|os\.Exit|log\.Fatal\w*|System\.exit|Environment\.Exit|exitProcess|abort|exit)\(\)$/;
+const LEADS = { java: /^(if|switch|for|while|do|try)$/, csharp: /^(if|switch|for|foreach|while|do|try)$/, kotlin: /^(if|when|for|while|do|try)$/, go: /^(if|switch|select|for)$/, ruby: /(?!)/, python: /^(if|match|for|while|try)$/ };
+const GIVES_VALUE = { java: /^switch$/, kotlin: /^(if|when|try)$/, csharp: /(?!)/, go: /(?!)/, ruby: /(?!)/, python: /(?!)/ }; // name = if (a) b else c
+const ENDS = { java: /^(return|throw)$/, csharp: /^(return|throw|goto)$/, kotlin: /^(return|throw)$/, go: /^(return|goto)$/, ruby: /^(return|raise|fail)$/, python: /^(return|raise)$/ };
+const LEAVES = { java: /^(break|continue|yield)$/, csharp: /^(break|continue)$/, kotlin: /^(break|continue)$/, go: /^(break|continue)$/, ruby: /^(break|next)$/, python: /^(break|continue)$/ };
+const ENDS_ALL = /^(?:panic|os\.Exit|log\.Fatal\w*|System\.exit|Environment\.Exit|exitProcess|abort|exit|quit|sys\.exit|os\._exit|flask\.abort)\(\)$/;
 const CONSTANT = /^[A-Z]\w*(?:\.[A-Z]\w*)+$/; // Sort.Newest
-const RUNS_ONCE = /^(synchronized|using|lock|unsafe|checked|unchecked|fixed)$/;
+const RUNS_ONCE = /^(synchronized|using|lock|unsafe|checked|unchecked|fixed|with)$/;
 const RUBY_BLOCK = /^(if|unless|case|begin|while|until|for)$/;
 // Names that get another value: x = 1, x += 1, x++, list.add(x)
-const CHANGES = /(?<![\w$])([A-Za-z_$][\w$]*)(?:\[[^\]\n]*\])?\s*(?:=(?![=~>])|[-+*/%&|^:]=|\+\+|--|<<|\.(?:add|remove|push|pop|append|put|set|clear|insert|shift|unshift|delete|store|Add|Remove|Insert|Clear)\w*!?\s*\()|(?:\+\+|--)([A-Za-z_$][\w$]*)/g;
+const CHANGES = /(?<![\w$])([A-Za-z_$][\w$]*)(?:\[[^\]\n]*\])?\s*(?:=(?![=~>])|(?:[-+*/%&|^:]|\/\/|\*\*)=|\+\+|--|<<|\.(?:add|remove|push|pop|append|put|set|clear|insert|shift|unshift|delete|store|Add|Remove|Insert|Clear|extend|update|sort|reverse)\w*!?\s*\()|(?:\+\+|--)([A-Za-z_$][\w$]*)/g;
+const CHANGES_SEVERAL = /^[ \t]*([\w(][\w \t,()*]*,[\w \t,()*]*)=(?!=)|\bfor[ \t]+([\w \t,()*]+?)[ \t]+in\b|\bdel[ \t]+([\w, \t]+)/gm; // Python: a, b = 1, 2
 
 const IS = { op: '==', s: 0, steps: [] };
 
@@ -40,7 +41,8 @@ export const nextOf = ({ statements }, i) => (statements[i].next ??= blocksIn(st
 // tools: visit(s) sees every statement once, with what is known before it. learn(values) takes in what they do. decide(values) says whether a
 // condition is always true or always false. narrow(values, holds) takes in what a condition says about names. settle(name): it is a fixed text now.
 // unsettle(names): these change again. valueOf(values): { inputs, fixed } of a branch that is a value, as in name = if (a) b else c.
-export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle, valueOf }) {
+// inside(s): a function that is written inside this one begins here. It is followed on its own, with what is known at this point.
+export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle, valueOf, inside }) {
   const { info } = fn;
   const { statements, lang } = info;
   const own = fn.list ? new Set(fn.list) : null;
@@ -96,6 +98,7 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
     if (!first) return { next: after(i), ends: false };
     if (items.length === 1 && first.t === 'block') return { next: after(i), ends: !range(first.from, first.to) };
     if (lang === 'ruby') return { next: after(i), ends: ruby(s, items, see) };
+    if (lang === 'python' && isWord(first, /^(def|class)$/)) return { next: after(i), ends: apart(s, items, see) };
     let k = first.t === 'id' && items[1]?.v === ':' && isWord(items[2], LEADS[lang]) ? 2 : 0; // outer: for (…)
     if (isWord(items[k], /^await$/)) k++;
     if (isWord(items[k], LEADS[lang])) {
@@ -139,10 +142,19 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
   function lead(s, items, i, to, see, label) {
     switch (items[0].v) {
       case 'if': return ifs(s, items, i, to, see);
-      case 'switch': case 'when': case 'select': return cases(s, items, i, to, see);
+      case 'switch': case 'when': case 'select': case 'match': return cases(s, items, i, to, see);
       case 'try': return tries(s, items, i, to, see);
       default: return loop(s, items, i, to, see, label);
     }
+  }
+
+  // Python: a function inside this one, or a class with functions.
+  function apart(s, items, see) {
+    see();
+    const block = items.at(-1);
+    if (items[0].v === 'def') inside(s);
+    else if (block.t === 'block') for (let k = block.from; k < block.to; k = after(k)) if (isWord(statements[k].items[0], /^def$/)) inside(statements[k]);
+    return false;
   }
 
   // Code without branches of its own. The blocks in it are functions that may run or not: list.forEach(x -> { … })
@@ -153,6 +165,7 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
     const [first] = items;
     const last = items.at(-1);
     if (isWord(first, RUNS_ONCE) && last.t === 'block') return !range(last.from, last.to);
+    if (lang === 'python' && isWord(first, /^assert$/)) narrow(valuesIn(s, splitAt(items.slice(1))[0] ?? []), true);
     maybe(blocksIn(items));
     if (isWord(first, ENDS[lang])) return true;
     if (isWord(first, LEAVES[lang]) && (first.v !== 'yield' || (items.length > 1 && items[1].t !== 'op'))) {
@@ -248,7 +261,7 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
       }
       cut(own, rest, at > first).forEach((p, n) => pieces.push(piece(own, p, at, n ? null : () => meetHead(first, at), look)));
       const next = after(at);
-      if (lang === 'kotlin' || next >= to || !isWord(statements[next]?.items[0], /^else$/)) return { next, ends: choose(pieces) };
+      if (lang === 'kotlin' || next >= to || !isWord(statements[next]?.items[0], /^(else|elif)$/) || (lang === 'python' && isWord(rest[0], /^else$/))) return { next, ends: choose(pieces) };
       at = next;
       own = statements[at];
       rest = own.items;
@@ -258,6 +271,7 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
 
   // if (a) b else if (c) { d } else e → [{ cond, body }, …]
   function cut(s, items, isHead) {
+    if (lang === 'python') return [isWord(items[0], /^else$/) ? { isElse: true, body: items.slice(-1) } : { cond: items.slice(1, -1), body: items.slice(-1) }];
     const out = [];
     let from = 0;
     for (let n = 1; n <= items.length; n++) {
@@ -302,8 +316,8 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
     }
     const head = own.slice(at > i ? 0 : 1, own.indexOf(block));
     const subject = head[0]?.t === 'group' ? head[0].items : head;
-    const parts = lang === 'kotlin' ? whenParts(block) : caseParts(block);
-    return { next: after(at), ends: pick(statements[at], subject, parts, lang !== 'kotlin', items[0].v === 'select') };
+    const parts = lang === 'kotlin' ? whenParts(block) : lang === 'python' ? matchParts(block) : caseParts(block);
+    return { next: after(at), ends: pick(statements[at], subject, parts, lang !== 'kotlin' && lang !== 'python', items[0].v === 'select') };
   }
 
   // case 1: case 2: x = a; break; default: … → [{ labels, isDefault, isArrow, run }]
@@ -361,9 +375,34 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
     return out;
   }
 
-  const splitAt = (items) => {
+  // Python: case 'a' | 'b': …, case [x, *rest] if x: …, case _: …
+  function matchParts(block) {
+    const out = [];
+    for (let k = block.from; k < block.to; k = after(k)) {
+      const s = statements[k];
+      const body = s.items.at(-1);
+      if (s.items[0]?.v !== 'case' || body.t !== 'block') continue;
+      const guard = s.items.findIndex((w) => isWord(w, /^if$/));
+      const labels = splitAt(s.items.slice(1, guard < 0 ? -1 : guard), '|');
+      const isAny = labels.some((l) => l.length === 1 && l[0].t === 'id' && !/^(None|True|False)$/.test(l[0].v)); // _ or a name that takes the value
+      out.push({
+        labels: isAny ? [] : labels,
+        isDefault: isAny && guard < 0,
+        isOpen: guard >= 0, // Nobody knows whether it holds.
+        isArrow: true,
+        run: () => {
+          visit(s);
+          return range(body.from, body.to);
+        },
+        ends: () => [],
+      });
+    }
+    return out;
+  }
+
+  const splitAt = (items, sign = ',') => {
     const out = [[]];
-    for (const w of items) if (w.t === 'op' && w.v === ',') out.push([]); else out.at(-1).push(w);
+    for (const w of items) if (w.t === 'op' && w.v === sign) out.push([]); else out.at(-1).push(w);
     return out.filter((x) => x.length);
   };
 
@@ -412,17 +451,17 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
 
   // The part that always runs when the value never changes: its place, -1 for none of them, and null when it is not certain.
   function chosenOf(s, about, parts) {
-    const answers = parts.map((c) => c.labels.map((label) => decide([...about, IS, ...valuesIn(s, label)])));
-    const first = answers.findIndex((list) => list.some((x) => x !== false));
-    if (first < 0) return parts.findIndex((c) => c.isDefault);
-    return answers[first].includes(true) ? first : null;
+    const answers = parts.map((c) => (c.isOpen && !c.labels.length ? [undefined] : c.labels.map((label) => decide([...about, IS, ...valuesIn(s, label)]))));
+    const at = answers.findIndex((list) => list.some((x) => x !== false));
+    if (at < 0) return parts.findIndex((c) => c.isDefault);
+    return answers[at].includes(true) && !parts[at].isOpen ? at : null;
   }
 
   // --- for, while, do ---
   function loop(s, items, i, to, see, label) {
     const at = headOf(i, to);
     const isDo = items[0].v === 'do';
-    const isGo = lang === 'go';
+    const isGo = lang === 'go' || lang === 'python'; // No brackets around what the loop goes through
     const own = at > i ? statements[at] : s;
     const all = at > i ? own.items : items;
     const block = all.findLastIndex((w) => w.t === 'block');
@@ -453,7 +492,9 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
     const isBlock = part.t === 'block';
     const last = isBlock ? part.e : Math.max(part.end, ...blocksIn(part.items).map((b) => b.e));
     const names = new Set();
-    for (const m of info.text.slice(isBlock ? part.s : first.items[0].s, last).matchAll(CHANGES)) names.add(m[1] ?? m[2]);
+    const text = info.text.slice(isBlock ? part.s : first.items[0].s, last);
+    for (const m of text.matchAll(CHANGES)) names.add(m[1] ?? m[2]);
+    if (lang === 'python') for (const m of text.matchAll(CHANGES_SEVERAL)) for (const name of (m[1] ?? m[2] ?? m[3]).match(/[A-Za-z_]\w*/g) ?? []) names.add(name);
     part.changes = names;
     return names;
   }
@@ -466,14 +507,16 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
         see();
         learn(valuesIn(s, items.slice(0, -1))); // try (InputStream in = open(name))
       },
-      run: () => !code(s, items.slice(-1), i, 0, see).ends,
+      run: () => !code(s, items.slice(-1), i, 0, see).ends && runElse(),
       ends: () => endsOf(s, items.slice(-1)),
     }];
+    let runElse = () => true; // Python: what runs when nothing went wrong
     let next = after(i);
-    while (next < to && isWord(statements[next].items[0], /^(catch|finally)$/)) {
+    while (next < to && isWord(statements[next].items[0], lang === 'python' ? /^(except|else|finally)$/ : /^(catch|finally)$/)) {
       const own = statements[next];
       const block = own.items.findLast((w) => w.t === 'block');
-      parts.push({ word: own.items[0].v, before: () => visit(own), run: () => !block || range(block.from, block.to), ends: () => (block ? lastIn(block, info) : []) });
+      if (own.items[0].v === 'else') runElse = () => { visit(own); return !block || range(block.from, block.to); };
+      else parts.push({ word: own.items[0].v, before: () => visit(own), run: () => !block || range(block.from, block.to), ends: () => (block ? lastIn(block, info) : []) });
       next = after(next);
     }
     return { next, ends: !attempt(parts) };
@@ -588,6 +631,7 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
 // The values that can come out of "if (a) b else c", "when", "switch" and "case". Null when the values are not a choice.
 export function resultsOf(seq, info) {
   const { lang } = info;
+  if (lang === 'python') return null; // See splitChoice().
   const at = seq.findIndex((x) => x.word && /^(if|unless|when|switch|case|try|begin)$/.test(x.op));
   if (at < 0) return null;
   const word = seq[at].op;

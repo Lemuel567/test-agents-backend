@@ -32,7 +32,7 @@ export default {
   async run({ project, report }) {
     for (const file of project.files) {
       if (!usable(file)) continue;
-      const look = FLOW_LANGS.includes(file.lang) ? [] : [ // For those see code/sinks.js
+      const look = FLOW_LANGS.includes(file.lang) || file.lang === 'python' ? [] : [ // For those see code/sinks.js
         [LDAP.test(file.text) && !CLEANS_LDAP.test(file.text), LDAP_TEXT, LDAP_SPOT, 'ldap-injection'],
         [XPATH.test(file.text) && !CLEANS_XPATH.test(file.text) && !ROBOT.test(file.text), XPATH_TEXT, XPATH_SPOT, 'xpath-injection'],
       ].filter(([isUsed]) => isUsed);

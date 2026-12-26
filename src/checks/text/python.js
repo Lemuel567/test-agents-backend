@@ -1,12 +1,13 @@
-// Flaws in Python code. python-input.js works out which values a visitor can choose.
+// Flaws in Python code. code/python-flow.js follows what visitors send. Here are the checks that look at one line, or at one function.
 import { createGuard } from '../guard.js';
 import { PERSON_NAME } from '../names.js';
 import { isDefaultSecret, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
+import { wordsIn } from '../code/name-lists.js';
+import { followPython } from '../code/python-flow.js';
 import { createPythonApp, readPython } from './python-app.js';
-import { followInput, traceInput } from './python-input.js';
+import { checkLine } from './python-lines.js';
 import { pythonRoutes } from './python-routes.js';
-import { checkSinks } from './python-sinks.js';
-import { brief, callsIn, CODE_WORD, SECRET_WORD } from './reading.js';
+import { brief, callsIn, SECRET_WORD } from './reading.js';
 
 export default {
   id: 'code-python',
@@ -18,7 +19,6 @@ export default {
 
   async run({ project, report, note }) {
     const guard = createGuard();
-    const usesMongo = /\b(pymongo|flask_pymongo|motor|mongoengine)\b/.test(project.codeText);
     const files = new Map();
     for (const file of project.files) {
       if (file.lang !== 'python') continue;
@@ -30,8 +30,9 @@ export default {
     const app = createPythonApp(project, files);
     project.pythonRoutes = pythonRoutes(app, project);
     project.pythonFiles = files;
-    const trace = traceInput(app);
-    for (const info of files.values()) guard.run(info.file.path, () => checkFile(info, trace, project, usesMongo, report));
+    const isWhole = followPython(project, app, guard, report);
+    for (const info of files.values()) guard.run(info.file.path, () => checkFile(info, project, report));
+    if (!isWhole) note('The Python code was too large to follow every value in the time there was. Some flaws may be missing.');
     guard.tell(note);
   },
 };
@@ -46,7 +47,7 @@ function asksCookies(info, line) {
   return 'potential';
 }
 
-function checkFile(info, trace, project, usesMongo, report) {
+function checkFile(info, project, report) {
   const { file, lines, functions } = info;
   const hit = (rule, line, certainty, note, secrets) => report({ rule, file: file.path, line, certainty, note, secrets });
 
@@ -55,7 +56,6 @@ function checkFile(info, trace, project, usesMongo, report) {
   const isSettings = /(^|\/)(settings|config|base|production|prod)[\w-]*\.py$|\/settings\//.test(file.path) && !/(dev|local|test)[\w-]*\.py$/.test(file.path);
 
   // --- One line at a time ---
-  const constants = new Map();
   for (const l of lines) {
     const { code, line } = l;
     const flat = code.trim();
@@ -63,10 +63,8 @@ function checkFile(info, trace, project, usesMongo, report) {
     if (assignment) {
       const name = /\[["']([\w-]+)["']\]$/.exec(assignment[1])?.[1] ?? assignment[1].split('.').at(-1);
       const literal = /^[rbu]?(["'])([^"'\n]*)\1\s*$/i.exec(assignment[2]);
-      if (l.indent === 0 && literal) constants.set(name, literal[2]);
       if (literal && /^(secret_?key|jwt_?secret(_key)?|app_?secret|session_?secret|token_?secret)$/i.test(name) && literal[2].length > 2 && !/^\$|\{\{/.test(literal[2]) && !file.isExample) hit('hardcoded-secret', line, 'confirmed', `The value of "${name}" is written out`, [literal[2]]);
       else if (literal && SECRET_FIELD.test(name) && looksLikeSecret(literal[2], name)) hit('hardcoded-secret', line, 'likely', `The value of "${name}" is written out`, [literal[2]]);
-      if (CODE_WORD.test(name) && !/name$|type$|length|count/i.test(name) && /\brandom\.(random|randint|randrange|choices?|sample|getrandbits)\(/.test(assignment[2]) && !/SystemRandom|secrets\./.test(assignment[2])) hit('predictable-token', line, 'likely', `"${name}" comes from the random module`);
       if (name === 'DEBUG' && /^True\b/.test(assignment[2]) && isSettings) hit('debug-mode-on', line, 'confirmed', 'DEBUG = True');
       if (name === 'ALLOWED_HOSTS' && /["']\*["']/.test(assignment[2])) hit('any-host-allowed', line, 'confirmed');
       if (/^(CORS_ALLOW_ALL_ORIGINS|CORS_ORIGIN_ALLOW_ALL)$/.test(name) && /^True/.test(assignment[2])) hit(/CORS_ALLOW_CREDENTIALS\s*=\s*True/.test(file.text) ? 'cors-any-site-login' : 'cors-any-site', line, 'confirmed');
@@ -104,7 +102,7 @@ function checkFile(info, trace, project, usesMongo, report) {
       if (/token|jwt|sess|auth|login/i.test(name) && !/csrf/i.test(name)) {
         const missing = ['httponly', 'secure'].filter((k) => !new RegExp(`\\b${k}\\s*=\\s*(True|\\w*(?!False))`).test(c.inside) || new RegExp(`\\b${k}\\s*=\\s*False`).test(c.inside));
         if (missing.length) hit('weak-login-cookie', line, 'confirmed', `The "${name}" cookie has no ${missing.join(', ')}`);
-      }
+      } else if (/\bsecure\s*=\s*False\b/.test(c.inside)) hit('cookie-not-secure', line, 'confirmed', name ? `The "${name}" cookie` : undefined);
       const value = (c.args[1] ?? '').replace(/^value\s*=\s*/, '');
       if (!name || /^(["'])\1$|^None$|^$/.test(value)) continue;
       if (/^(user_?)?(password|passwd|pwd)$/i.test(name)) {
@@ -141,7 +139,7 @@ function checkFile(info, trace, project, usesMongo, report) {
     if (next.indent > lines[i].indent && /^\s*(pass|\.\.\.)\s*$/.test(next.code) && (!after || after.indent <= lines[i].indent) && broad) hit('swallowed-error', lines[i].line, 'confirmed');
   }
 
-  // --- Each function, following values from the request ---
+  // --- Each function ---
   for (const fn of functions) {
     const { own, code, route } = fn;
     for (const p of fn.params) if (/=\s*(\[\s*\]|\{\s*\}|list\(\)|dict\(\)|set\(\))\s*$/.test(p)) hit('mutable-default', fn.line, 'confirmed', `${brief(p)} in ${fn.name}()`);
@@ -152,17 +150,14 @@ function checkFile(info, trace, project, usesMongo, report) {
     const length = (lines[fn.end - 1]?.line ?? fn.line) - fn.line;
     if (length > 150) hit('long-function', fn.line, 'confirmed', `${fn.name}() is about ${length} lines long`);
 
-    followInput(fn, trace.given.get(fn) ?? [], (l, { taintOf, isChecked }) => {
-      checkSinks(l, taintOf, isChecked, { hit, code, file, usesMongo, constants, fn, isWeb, project, route });
-    }, trace.answerOf(info, fn));
+    for (const l of own) checkLine(l, { hit, code, fn, isWeb, project, route });
     checkLoops(own, hit);
     if (route || fn.params.slice(0, 2).some((p) => /^_?request\b/.test(p))) checkView(own, hit);
   }
 
-  // Code outside functions: only the checks that need no request.
+  // Code outside functions
   const outside = lines.filter((l, i) => !functions.some((f) => i > f.start && i < f.end));
-  const none = () => null;
-  for (const l of outside) checkSinks(l, none, () => false, { hit, code: '', file, usesMongo, constants, fn: null, isWeb, project });
+  for (const l of outside) checkLine(l, { hit, code: '', fn: null, isWeb, project });
 }
 
 // Functions that answer visitors: values kept for everybody, and records that may not be there.
@@ -224,7 +219,7 @@ function checkUnreachable(lines, hit) {
 
 function checkImports(file, lines, hit) {
   if (file.name === '__init__.py' || /__all__/.test(file.text)) return;
-  const rest = lines.filter((l) => !/^\s*(from\s+[\w.]+\s+)?import\s/.test(l.code)).map((l) => l.code).join('\n');
+  const rest = wordsIn(lines.filter((l) => !/^\s*(from\s+[\w.]+\s+)?import\s/.test(l.code)).map((l) => l.code).join('\n'));
   for (const l of lines) {
     const m = /^(?:from\s+([\w.]+)\s+)?import\s+(.+)$/.exec(l.code.trim());
     if (!m || m[1] === '__future__' || m[2].includes('*') || l.indent > 0) continue;
@@ -232,7 +227,7 @@ function checkImports(file, lines, hit) {
     for (const part of m[2].replace(/[()]/g, '').split(',')) {
       const [, name, alias] = /^\s*([\w.]+)(?:\s+as\s+(\w+))?\s*$/.exec(part) ?? [];
       const used = alias ?? name?.split('.')[0];
-      if (used && !new RegExp(`(?<![\\w])${used}\\b`).test(rest)) hit('unused-code', l.line, /signals|models|admin|routes|tasks/.test(part) ? 'potential' : 'confirmed', `"${used}" is never used`);
+      if (used && !rest.has(used)) hit('unused-code', l.line, /signals|models|admin|routes|tasks/.test(part) ? 'potential' : 'confirmed', `"${used}" is never used`);
     }
   }
 }

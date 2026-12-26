@@ -1,8 +1,11 @@
-// Where input does harm in Java, Kotlin, C#, Go and Ruby: queries, commands, files, pages, addresses and code.
-import { LDAP, LDAP_SPOT, LDAP_TEXT, ROBOT, TYPED, XPATH, XPATH_SPOT, XPATH_TEXT } from '../text/lookups.js';
+// Where input does harm in Java, Kotlin, C#, Go, Ruby and Python: queries, commands, files, pages, addresses and code.
+import { TYPED } from '../text/lookups.js';
 import { brief, sureOfPage, VALUE_SPOT } from '../text/reading.js';
 import { checkAlgorithm } from './algorithms.js';
-import { FORMATS, looksLikeQuery, shortPath } from './names.js';
+import { checkFor, cleansFor, FORMATS, looksLikeQuery, shortPath } from './names.js';
+import { createPythonHarm } from './python-harm.js';
+import { filledIn, percentValues } from './python-texts.js';
+import { searchesIn } from './searches.js';
 import { holds } from './text.js';
 import { each, isNumberType, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
@@ -10,17 +13,9 @@ import { plainOf } from './words.js';
 const SHELLS = /["'`](?:\/(?:usr\/)?bin\/)?(?:sh|bash|zsh|ash|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)["'`]/i;
 const TAG = /<\/?[a-z!][^>]*>?/i;
 const NOT_PAGE = /application\/(?:json|xml|pdf|octet-stream)|text\/(?:plain|csv|xml)|MediaType\.(?:APPLICATION_JSON|TEXT_PLAIN)|\.json\b.{0,300}Content-Disposition/i;
-const OWN_ADDRESS = /refer+er|UrlReferrer|\.(?:url|fullpath|original_url|path|Path|URL\.String\(\)|URL\.Path|RequestURI|getRequestURI\(\)|getRequestURL\(\)|getServletPath\(\)|GetDisplayUrl\(\)|GetEncodedUrl\(\)|RawUrl|Url)$/i;
+const OWN_ADDRESS = /refer+er|UrlReferrer|\.(?:url|full_?path|original_url|path|Path|URL\.String\(\)|URL\.Path|RequestURI|getRequestURI\(\)|getRequestURL\(\)|getServletPath\(\)|GetDisplayUrl\(\)|GetEncodedUrl\(\)|RawUrl|Url)$/i;
 const JVM = { java: true, kotlin: true };
 
-// Whether a file path is checked in the function that uses it.
-const PATH_CHECKED = {
-  java: /getCanonical|toRealPath|\.normalize\(\)|\.startsWith\(|getFileName\(\)|FilenameUtils\.getName|\.contains\(\s*"\.\."|cleanPath|isValid\w*\(/,
-  csharp: /GetFullPath|GetFileName\w*\(|\.StartsWith\(|IndexOfAny|GetInvalid\w+Chars|\.Contains\(\s*"\.\."/,
-  go: /(?:filepath|path)\.(?:Base|Clean|Rel|IsLocal|Abs|EvalSymlinks)\(|strings\.(?:Contains|HasPrefix)\(|fs\.ValidPath|os\.OpenRoot/,
-  ruby: /basename|expand_path|start_with\?|realpath|cleanpath|include\?\(\s*['"]\.\./,
-};
-PATH_CHECKED.kotlin = PATH_CHECKED.java;
 
 // [call, which argument holds the path]
 const FILES = {
@@ -28,6 +23,7 @@ const FILES = {
   csharp: [[/(?:^|\.)File\.(?:Read\w+|Open\w*|Delete|Copy|Move|Write\w+|Append\w+|Create\w*)\(\)$|^new (?:System\.IO\.)?(?:FileStream|StreamReader|StreamWriter|FileInfo|DirectoryInfo)\(\)$|(?:^|\.)Directory\.\w+\(\)$|(?:^|\.)PhysicalFile\(\)$|\.(?:WriteFile|TransmitFile|SaveAs)\(\)$/, 0]],
   go: [[/^(?:os|ioutil)\.(?:Open|OpenFile|Create|ReadFile|WriteFile|Remove|RemoveAll|ReadDir|Mkdir\w*|Rename)\(\)$/, 0], [/^http\.ServeFile\(\)$/, 2], [/^(?:c|ctx|gc)\.(?:File|FileAttachment|SendFile|Download|Attachment)\(\)$/, 0], [/\.(?:SaveUploadedFile|SaveFile)\(\)$/, 1]],
   ruby: [[/^(?:File|IO|Dir|FileUtils|Pathname|CSV)\.(?:open|read|readlines|new|delete|unlink|write|binread|binwrite|foreach|rm\w*|cp|mv|mkdir\w*|glob|entries|children)\(\)$|^(?:send_file|open|load|require|require_relative)\(\)$/, 'all']],
+  python: [[/^(?:(?:io|codecs|aiofiles|gzip|bz2|builtins)\.)?open\(\)$|^(?:flask\.)?send_file\(\)$|^(?:FileResponse|FileSystemStorage)\(\)$|^os\.(?:remove|unlink|listdir|rename|open|scandir|walk|rmdir|makedirs|mkdir)\(\)$|^shutil\.(?:copy|copy2|copyfile|copytree|move|rmtree|make_archive|unpack_archive|chown)\(\)$|^(?:zipfile\.)?ZipFile\(\)$|^tarfile\.open\(\)$/, 0]],
 };
 FILES.kotlin = [...FILES.java, [/^(?:File|FileInputStream|FileReader)\(\)$/, 'all']];
 
@@ -36,24 +32,29 @@ const REDIRECTS = {
   csharp: [[/(?:^|\.)(?:Redirect|RedirectPermanent|RedirectPreserveMethod\w*)\(\)$|^new RedirectResult\(\)$/, 0]],
   go: [[/^http\.Redirect\(\)$/, 2], [/^(?:c|ctx|gc|ec)\.Redirect\(\)$/, 'all']],
   ruby: [[/^(?:redirect_to|redirect)\(\)$/, 0]],
+  python: [[/^(?:flask\.|bottle\.|shortcuts\.)?redirect\(\)$|^(?:http\.)?HttpResponse(?:Permanent)?Redirect\(\)$|(?:^|\.)RedirectResponse\(\)$|^self\.redirect\(\)$|^web\.HTTP(?:Found|SeeOther|MovedPermanently|TemporaryRedirect)\(\)$/, 0]],
 };
 REDIRECTS.kotlin = REDIRECTS.java;
-const REDIRECT_CHECKED = /[iI]s_?(?:Local|Relative|Safe|Allowed|Valid|Internal|Trusted)\w*(?:Url|URL|Path|Redirect|Host|Link)\w*\(|IsLocalUrl|LocalRedirect|getHost\(\)|\.Host\b|\.host\b|startsWith\(\s*"\/|StartsWith\(\s*"\/|HasPrefix\([^)]*"\/|start_with\?\(?\s*['"]\/|url_from|only_path|url\.Parse/;
 
 const ADDRESSES = {
   java: [[/^new (?:java\.net\.)?UR[LI]\(\)$|^URI\.create\(\)$/, 0, /open(?:Stream|Connection)|getContent\(|ImageIO|HttpClient|HttpRequest|restTemplate|IOUtils|copyURLToFile|readFrom/], [/(?:^|\.)(?:getForObject|getForEntity|postForObject|postForEntity|exchange)\(\)$|^Jsoup\.connect\(\)$|^new Http(?:Get|Post|Put|Delete)\(\)$|(?:^|\.)uri\(\)$/, 0], [/\.url\(\)$/, 0, /okhttp|Request\.Builder/]],
   csharp: [[/\.(?:GetAsync|GetStringAsync|GetStreamAsync|GetByteArrayAsync|PostAsync|PutAsync|DownloadString\w*|DownloadData\w*|DownloadFile\w*|OpenRead\w*|UploadString\w*|GetFromJsonAsync|PostAsJsonAsync)\(\)$|(?:^|\.)WebRequest\.Create\w*\(\)$/, 0], [/^new HttpRequestMessage\(\)$/, 1]],
   go: [[/^http\.(?:Get|Post|PostForm|Head)\(\)$|(?:^|\.)\w*[cC]lient\.(?:Get|Post|Head|PostForm)\(\)$/, 0], [/^http\.NewRequest\(\)$/, 1], [/^http\.NewRequestWithContext\(\)$/, 2]],
   ruby: [[/^Net\.HTTP\.\w+\(\)$|^URI\.open\(\)$|^(?:HTTParty|Faraday|RestClient|Excon|Typhoeus|HTTP|OpenURI|Down)\.\w+\(\)$/, 0]],
+  python: [
+    [/^(?:requests|httpx)\.(?:get|post|put|patch|delete|head|options|stream)\(\)$|^(?:urllib\d?\.)?(?:request\.)?(?:urlopen|urlretrieve)\(\)$|^urllib\d?\.(?:request\.)?Request\(\)$|^httpx\.(?:Async)?Client\(\)\.(?:get|post|put|patch|delete|head)\(\)$|^requests\.[sS]ession\(\)\.(?:get|post|put|patch|delete|head)\(\)$/, 0],
+    [/^(?:self\.)?_?(?:session|client)\.(?:get|post|put|patch|delete|head)\(\)$/, 0, /httpx|aiohttp|requests/],
+    [/^(?:requests|httpx)\.request\(\)$/, 1], [/^(?:self\.)?_?(?:session|client)\.request\(\)$/, 1, /httpx|aiohttp|requests/],
+  ],
 };
 ADDRESSES.kotlin = [...ADDRESSES.java, [/^\w*[cC]lient\.(?:get|post|request)\(\)$/, 0], [/^URL\(\)$/, 0, /readText|open(?:Stream|Connection)|readBytes/]];
-const ADDRESS_CHECKED = /[aA]llowed|ALLOWED|[wW]hitelist|WHITELIST|getHost\(\)|\.Host\b|\.host\b|isPrivate|IsPrivate|isLoopback|IsLoopback/;
 
 const QUERIES = {
   java: [[/\.(?:executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch|prepareStatement|prepareCall|createQuery|createNativeQuery|createSQLQuery|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|query|update|batchUpdate|rawQuery|execSQL)\(\)$/, 0]],
   csharp: [[/^new (?:[\w.]+\.)?\w*(?:Sql|SQL|Sqlite|SQLite|MySql|Npgsql|Oracle|OleDb|Odbc)\w*(?:Command|Adapter)\(\)$|^(?!new ).*\.(?:FromSqlRaw|ExecuteSqlRaw\w*|SqlQueryRaw|ExecuteSqlCommand\w*|SqlQuery|Query|QueryAsync|QueryFirst\w*|QuerySingle\w*|Execute|ExecuteAsync|ExecuteScalar\w*|ExecuteReader\w*)\(\)$|^SqlHelper\.\w+\(\)$/, 0]],
   go: [[/\.(?:Query|QueryRow|Queryx|QueryRowx|Exec|MustExec|Prepare|Raw|Where|Order|Having|Joins|Group)\(\)$/, 0], [/\.(?:Query|QueryRow|Exec|Prepare)Context\(\)$/, 1]],
   ruby: [[/\.(?:where|not|find_by_sql|order|reorder|having|joins|group|pluck|exists\?|select|from|execute|exec_query|select_all|select_rows|select_value|select_one|count_by_sql|delete_all|update_all|destroy_all|find_by|calculate|sum|average|minimum|maximum|lock)\(\)$|^(?:where|order|find_by_sql|joins|having|group|select)\(\)$/, 0]],
+  python: [[/\.(?:execute|executemany|executescript|execute_sql|raw|exec_driver_sql)\(\)$|^(?:(?:sqlalchemy|sa|db)\.)?(?:text|literal_column)\(\)$|^RawSQL\(\)$|(?:^|\.)read_sql(?:_query)?\(\)$|^(?:psycopg\d?\.)?sql\.SQL\(\)$/, 0]],
 };
 QUERIES.kotlin = QUERIES.java;
 const SAFE_QUERY = /(?:FromSqlInterpolated|ExecuteSqlInterpolated\w*|FromSql|ExecuteSql(?:Async)?|SqlQuery)\(\)$/; // C#: these turn {x} into a parameter.
@@ -63,6 +64,7 @@ const RUNS_CODE = {
   csharp: [[/^CSharpScript\.\w+\(\)$|^(?:System\.)?Activator\.CreateInstance\(\)$|^Type\.GetType\(\)$|^Assembly\.Load\w*\(\)$/, 0, 'code-from-input'], [/Razor\w*(?:\.\w+)*\.(?:Parse|RunCompile|Compile\w*)\(\)$/, 0, 'template-injection']],
   go: [[/^template\.New\(\)(?:\.\w+\(\))*\.Parse\(\)$|^template\.Must\(\)$/, 0, 'template-injection'], [/\.(?:RunString|RunScript|Eval|DoString|Run)\(\)$/, 0, 'code-from-input', /dop251\/goja|robertkrimen\/otto|gopher-lua|traefik\/yaegi|v8go/]],
   ruby: [[/^(?:eval|instance_eval|class_eval|module_eval)\(\)$|\.(?:instance_eval|class_eval|module_eval|eval)\(\)$|\.(?:send|public_send|__send__|const_get)\(\)$|^(?:send|public_send)\(\)$/, 0, 'code-from-input'], [/^ERB\.new\(\)$|^(?:Slim|Haml|Liquid)\.\w+\.(?:new|parse)\(\)$/, 0, 'template-injection']],
+  python: [[/^(?:flask\.)?render_template_string\(\)$|^(?:jinja2\.|template\.|mako\.template\.)?Template\(\)$|(?:^|\.)from_string\(\)$/, 0, 'template-injection', /^(?![\s\S]*(?:\bfrom\s+string\s+import\b[^\n]*\bTemplate\b|\b\w*Sandbox\w*Environment\b))/]],
 };
 RUNS_CODE.kotlin = RUNS_CODE.java;
 
@@ -73,6 +75,7 @@ const TEXT_SEARCHES = {
   csharp: [[/(?:^|\.)BsonDocument\.Parse\(\)$|^new JsonFilterDefinition\w*\(\)$/, 0]],
   go: [[/^bson\.UnmarshalExtJSON\(\)$/, 0]],
   ruby: [],
+  python: [],
 };
 const USES_MONGO = /mongo|bson|BasicDBObject|\bBasicQuery\b/i;
 
@@ -87,20 +90,18 @@ READS_OBJECTS.kotlin = READS_OBJECTS.java;
 
 const SESSION_ENTRY = /(?:^|\.)(?:\w*[sS]ession|getSession\(\))\.(?:setAttribute|putValue|SetString|SetInt32|Set)\(\)$/;
 
-const SEARCHES_IN_TEXT = [
-  { needs: LDAP, shape: LDAP_TEXT, spot: LDAP_SPOT, rule: 'ldap-injection' },
-  { needs: XPATH, shape: XPATH_TEXT, spot: XPATH_SPOT, rule: 'xpath-injection' },
-];
-const searchesIn = (info) => (info.searches ??= SEARCHES_IN_TEXT.filter((x) => x.needs.test(info.text) && (x.needs === LDAP || !ROBOT.test(info.text))));
-
 const isLooseText = (v) => v.kind === 'text' || v.kind === 'num' || v.kind === 'sym' || v.kind === 'block';
 const isFixed = (v) => isLooseText(v) ? !v.parts?.some((p) => typeof p !== 'string') : v.kind === 'name' && /^[A-Z][A-Z0-9_]+$/.test(v.steps.at(-1)?.name ?? v.name);
+// Python: settings.X, app.config["X"], os.environ["X"]. And calls whose result only changes when their values do.
+const OWN_SETTING = /^(?:self\.)?(?:settings|config|conf|(?:current_)?app\.config|os\.environ|environ|os\.getenv\(\)|os\.path\.dirname\(\)|sys\.(?:executable|prefix|argv)|tempfile\.\w+\(\)|__file__|os\.getcwd\(\)|os\.getpid\(\)|(?:datetime\.)*(?:now|today|utcnow)\(\)|time\.\w+\(\)|True|False|None)(?![\w(])/;
+const SAME_FOR_SAME = /^(?:_|(?:\w+\.)?(?:n|p|np|lazy_|u)?gettext(?:_lazy|_noop)?|str|repr|format|bytes|dict|list|tuple|sorted|""\.format|""\.join|(?:os\.)?path\.\w+|(?:pathlib\.)?Path|shlex\.(?:quote|join|split)|dedent|textwrap\.dedent|compile|ast\.\w+)\(\)(?:\.\w+\(\))*$/;
 
 export function checkSinks(s, env, hit) {
   const { info, lang, fn, text, inputsIn, checked } = env;
   const seq = valuesOf(s, info);
   const line = (v) => info.file.lineAt(v.s);
   const bad = (list, use) => inputsIn(list).find((x) => !x.safeFor.has(use) && !checked(x));
+  const python = lang === 'python' ? createPythonHarm({ env, hit, line, bad, upTo, changes, command, path: (from, v) => pathPart(from, v) }) : null;
   const pick = (args, which) => (which === 'all' ? args.filter((a) => !a.label) : [args.filter((a) => !a.label)[which]]).filter(Boolean);
 
   queries(seq, null);
@@ -124,7 +125,7 @@ export function checkSinks(s, env, hit) {
       if (t.op !== undefined) continue;
       if (t.kind === 'text') {
         const plain = plainOf(t.word, '1');
-        if (looksLikeQuery(plain)) built(t, list, k, step, v);
+        if (looksLikeQuery(plain) || (python && isPiece(plain, v, step))) built(t, list, k, step, v);
         else for (const look of searchesIn(info)) if (look.shape.test(plain)) searches(look, t, holesOf(t, list, k, step, v));
       }
       for (const a of t.args ?? []) queries(a, t, t, t);
@@ -134,6 +135,11 @@ export function checkSinks(s, env, hit) {
         for (const a of x.index ?? []) queries(a, t);
       });
     }
+  }
+
+  // SQLAlchemy: text("name = '%s'") is a part of a query.
+  function isPiece(plain, v, step) {
+    return step === v && v?.name === 'text' && /\b\w+\s*(?:=|<|>|\blike\b|\bin\b)/i.test(plain) && /\bfrom\s+sqlalchemy[\w.]*\s+import\b[^\n]*\btext\b/.test(info.text);
   }
 
   // The values that become part of a text, each with the text in front of it.
@@ -150,6 +156,11 @@ export function checkSinks(s, env, hit) {
       else holes.push({ seq: [next], before: plain });
     }
     if (list[k + 1]?.op === '%' && lang === 'ruby') holes.push({ seq: list.slice(k + 2), before: plain.split(/%[sd]/)[0] });
+    if (python) {
+      const own = t.steps[0]?.name === 'format' ? t.steps[0].args : null;
+      const filled = own ? filledIn(plain, '{', own) : list[k + 1]?.op === '%' && list[k + 2] ? filledIn(plain, '%', percentValues([list[k + 2]])) : [];
+      return [...holes, ...filled.filter((p) => !p.isNumber).map((p) => ({ seq: p.seq, before: p.before ?? plain }))];
+    }
     if (FORMATS.test(path)) {
       const spots = plain.split(/%[-\d.]*[svdq]|\{\d+[^}]{0,40}\}/);
       const others = step.args.filter((a) => a !== list && !(a.length === 1 && a[0].kind === 'text' && a[0] === t));
@@ -167,26 +178,31 @@ export function checkSinks(s, env, hit) {
 
   function searches({ rule, spot }, t, all) {
     const holes = all.filter((h) => spot.test(h.before));
-    const found = holes.map((h) => inputsIn(h.seq).find((x) => !x.safeFor.has('search') && !checked(x))).find(Boolean);
+    const found = holes.map((h) => inputsIn(h.seq).find((x) => !x.safeFor.has('search') && !staysIn(h, x, 'search') && !checked(x))).find(Boolean);
     if (found) hit(rule, line(t), 'likely', `${env.name(found)} becomes part of the question`);
     else {
-      const weak = holes.find((h) => changes(h.seq) && !isCleaned(h.seq, 'search') && TYPED.test(textOfAll(h.seq)));
+      const weak = holes.find((h) => changes(h.seq) && !isCleaned(h.seq, 'search', h) && TYPED.test(textOfAll(h.seq)));
       if (weak) hit(rule, line(t), 'potential', `${brief(textOfAll(weak.seq))} becomes part of the question`);
     }
   }
   function textOfAll(list) {
     return info.text.slice(list.find((x) => x.op === undefined).s, list.findLast((x) => x.op === undefined).e);
   }
-  // Input, but made harmless for this use
-  function isCleaned(list, use) {
+  // Made harmless for this use
+  function isCleaned(list, use, hole = null) {
     const own = inputsIn(list);
-    return own.length > 0 && own.every((x) => x.safeFor.has(use));
+    if (own.length) return own.every((x) => x.safeFor.has(use) || (hole && staysIn(hole, x, use)));
+    return list.every((x) => x.op !== undefined || isLooseText(x) || cleansFor(pathOf(x), lang).includes(use));
+  }
+  // Between quotes, a value without quotes stays a value.
+  function staysIn(hole, input, use) {
+    return (input.safeFor.has('quoted') || (use === 'sql' && input.safeFor.has('doubled'))) && /['"]%?\s*$/.test(hole.before);
   }
 
   function built(t, list, k, step, v) {
     const holes = holesOf(t, list, k, step, v);
     if (!holes.length) return;
-    const found = holes.map((h) => inputsIn(h.seq).find((x) => !x.safeFor.has('sql') && !checked(x))).find(Boolean);
+    const found = holes.map((h) => inputsIn(h.seq).find((x) => !x.safeFor.has('sql') && !staysIn(h, x, 'sql') && !checked(x))).find(Boolean);
     if (found) hit('sql-injection', line(t), 'likely', `${env.name(found)} goes into the query`);
     else {
       const weak = holes.find((h) => VALUE_SPOT.test(h.before) && changes(h.seq) && !isCleaned(h.seq, 'sql'));
@@ -198,9 +214,16 @@ export function checkSinks(s, env, hit) {
   function changes(list) {
     return list.some((x) => {
       if (x.op !== undefined || isFixed(x) || env.fixedOf([x])) return false;
+      if (python) {
+        const path = pathOf(x);
+        if (OWN_SETTING.test(path) || /^(?:int|float|len|bool|round|abs)\(\)$/.test(path)) return false;
+        if (x.kind === 'text') return x.parts.some((p) => typeof p !== 'string' && changes(p)) || x.steps.some((step) => step.args?.some(changes));
+        if (x.kind === 'group' && !x.steps.length) return x.args.some(changes);
+        if (SAME_FOR_SAME.test(path)) return [x, ...x.steps].some((step) => step.args?.some(changes));
+      }
       if (x.cast && isNumberType(x.cast)) return false;
       if (x.kind === 'name' && !x.args && !x.steps.length && isNumberType(env.typeOf(x.name))) return false;
-      if (/(?:^|\.)(?:join|Join|repeat|placeholders?|size|length|\w+Name|\w*TABLE\w*|quote\w*|sanitize\w*|to_i|toString\(\)\.length)(?:\(\))?$|^(?:this\.)?\w*(?:[tT]able|[cC]olumns?|[sS]chema|[lL]imit|[oO]ffset|[pP]refix)\w*$/.test(pathOf(x))) return false;
+      if (/(?:^|\.)(?:join|Join|repeat|\w*[pP]laceholders?|size|length|\w+Name|\w*TABLE\w*|quote\w*|sanitize\w*|to_i|toString\(\)\.length)(?:\(\))?$|^(?:this\.)?\w*(?:[tT]able|[cC]olumns?|[sS]chema|[lL]imit|[oO]ffset|[pP]refix)\w*$/.test(pathOf(x))) return false;
       const known = x.kind === 'name' && !x.args && !x.steps.length ? new RegExp(`\\b${x.name.replace(/\W/g, '')}\\s*=\\s*(?:["'?][^"'\\n]*["']|\\d[\\d_]*(?:\\.\\w+)*|(?:Time|Date|DateTime)\\.(?:now|current|today)(?:\\.\\w+)*)\\s*[;\\n]`).test(text) : false; // Also 90.days.ago
       return !known;
     });
@@ -217,6 +240,7 @@ export function checkSinks(s, env, hit) {
       }
       return;
     }
+    if (python) python.call(path, step, v, n);
     if (!args.length && !/html_safe|constantize/.test(path)) return;
     const own = () => env.find(v, n).length > 0;
     for (const [re, which] of QUERIES[lang]) {
@@ -232,25 +256,25 @@ export function checkSinks(s, env, hit) {
       const isWhole = lang === 'ruby' && /(?:where|find_by|exists\?|not)\(\)$/.test(path) && arg.length === 1 && arg[0].kind === 'name';
       hit('sql-injection', line(v), isPlain || isWhole ? 'potential' : 'likely', `${env.name(from)} goes into the query`);
     }
-    commands(path, args, v, own);
+    if (!python) commands(path, args, v, own);
     if (JVM[lang]) checkAlgorithm(path, args, v, env, hit);
     if (SEARCHES.test(path) && /mongo|bson/i.test(info.text)) { // Mongo: { "name": { "$ne": "" } } sent in place of a name
       const from = args.map((a) => bad(a, 'code')).find((x) => x?.isWhole && !x.isObject && /^(?:primitive\.|bson\.)[MD]$|^map\[|^interface|^Map<|Document$|^JObject$/.test(x.type ?? ''));
       if (from) hit('nosql-injection', line(v), 'likely', `${env.name(from)} goes into the search as it was sent`);
     }
-    if (USES_MONGO.test(info.text)) for (const [re, which] of TEXT_SEARCHES[lang]) {
+    if (TEXT_SEARCHES[lang].length && (info.usesMongo ??= USES_MONGO.test(info.text))) for (const [re, which] of TEXT_SEARCHES[lang]) {
       const from = re.test(path) ? pick(args, which).map((a) => bad(a, 'code')).find(Boolean) : null;
       if (from) hit('nosql-injection', line(v), 'likely', `${env.name(from)} becomes part of the search`);
     }
     for (const [re, which] of FILES[lang]) {
       if (!re.test(path) || own()) continue;
       const from = pick(args, which).map((a) => bad(a, 'file')).find((x) => x && !/\b(?:Body|InputStream|getInputStream\(\)|getReader\(\)|body|raw_post)$/.test(x.from) && !/Stream$/.test(x.type ?? ''));
-      if (from && !holds(fn, PATH_CHECKED[lang])) hit('path-traversal', line(v), 'likely', `${env.name(from)} is part of the file path`);
+      pathPart(from, v);
     }
     if (lang === 'ruby' && path === 'render()') {
       const file = args.find((a) => /^(file|template|partial|action)$/.test(a.label ?? '')) ?? (args[0] && !args[0].label ? args[0] : null);
       const from = file && bad(file, 'file');
-      if (from && !holds(fn, PATH_CHECKED.ruby)) hit('path-traversal', line(v), 'likely', `${env.name(from)} decides which file is shown`);
+      if (from && !holds(fn, checkFor('file', lang))) hit('path-traversal', line(v), 'likely', `${env.name(from)} decides which file is shown`);
       const inline = args.find((a) => a.label === 'inline');
       const part = inline && bad(inline, 'code');
       if (part) hit('template-injection', line(v), 'likely', `${env.name(part)} becomes part of the template`);
@@ -260,16 +284,16 @@ export function checkSinks(s, env, hit) {
     for (const [re, which] of REDIRECTS[lang]) {
       if (!re.test(path) || own()) continue;
       const from = pick(args, which).map((a) => bad(a, 'url')).find((x) => x && !OWN_ADDRESS.test(x.from));
-      if (from && !from.isWhole && !holds(fn, REDIRECT_CHECKED)) hit('open-redirect', line(v), 'likely', `${env.name(from)} decides where visitors are sent`);
+      if (from && !from.isWhole && !holds(fn, checkFor('url', lang))) hit('open-redirect', line(v), 'likely', `${env.name(from)} decides where visitors are sent`);
     }
     if (JVM[lang] && /\.(?:setHeader|addHeader)\(\)$/.test(path) && args[0]?.[0]?.kind === 'text' && /^location$/i.test(plainOf(args[0][0].word)) && args[1]) {
       const from = bad(args[1], 'url');
-      if (from && !holds(fn, REDIRECT_CHECKED)) hit('open-redirect', line(v), 'likely', `${env.name(from)} decides where visitors are sent`);
+      if (from && !holds(fn, checkFor('url', lang))) hit('open-redirect', line(v), 'likely', `${env.name(from)} decides where visitors are sent`);
     }
     for (const [re, which, needs] of ADDRESSES[lang]) {
       if (!re.test(path) || (needs && !holds(fn, needs)) || own()) continue;
       const from = pick(args, which).map((a) => bad(a, 'link')).find(Boolean);
-      if (from && !from.isWhole && !OWN_ADDRESS.test(from.from) && !holds(fn, ADDRESS_CHECKED)) hit('ssrf', line(v), 'likely', `${env.name(from)} decides which address is opened`);
+      if (from && !from.isWhole && !OWN_ADDRESS.test(from.from) && !holds(fn, checkFor('link', lang))) hit('ssrf', line(v), from.by ? 'potential' : 'likely', `${env.name(from)} decides which address is opened`);
     }
     for (const [re, which, rule, needs] of RUNS_CODE[lang]) {
       if (!re.test(path) || (needs && !needs.test(info.text)) || own()) continue;
@@ -282,6 +306,10 @@ export function checkSinks(s, env, hit) {
     }
     if (SESSION_ENTRY.test(path) && args.length === 2 && !own()) sessionEntry(args[0], v);
     pages(path, args, v);
+  }
+
+  function pathPart(from, v) {
+    if (from && !holds(fn, checkFor('file', lang))) hit('path-traversal', line(v), from.by ? 'potential' : 'likely', `${env.name(from)} is part of the file path`);
   }
 
   function sessionEntry(name, v) {
@@ -310,14 +338,14 @@ export function checkSinks(s, env, hit) {
     } else if (/^(?:Kernel\.)?(?:system|exec|spawn)\(\)$|^(?:IO\.popen|Open3\.\w+|Process\.spawn|PTY\.spawn)\(\)$/.test(path)) command(v, args, path);
   }
 
-  function command(v, all, path) {
+  function command(v, all, path, isShell = null) {
     const args = all.filter((a) => !a.label || /^(Arguments|FileName)$/.test(a.label));
     if (!args.length) return;
     const listed = args.length === 1 && args[0].length === 1 && ((args[0][0].kind === 'group' && args[0][0].name !== '(') || (args[0][0].kind === 'new' && args[0][0].isList) || /^(?:Arrays\.asList|List\.of|listOf|arrayOf)\(\)$/.test(pathOf(args[0][0]))) ? args[0][0].args ?? args[0][0].steps[0].args : null;
     const places = args.length === 1 && !listed ? env.placesOf(args[0]) : null; // List<String> command, filled one by one
     const words = listed ?? places ?? args;
     const badIn = (word) => (places ? word.inputs.find((x) => !x.safeFor.has('shell')) : bad(word, 'shell'));
-    const usesShell = holds(fn, SHELLS);
+    const usesShell = isShell || holds(fn, SHELLS);
     const from = words.map(badIn).find(Boolean);
     if (from) {
       const first = badIn(words[0]);
@@ -325,14 +353,15 @@ export function checkSinks(s, env, hit) {
       if (words.length > 1 && !first && !usesShell && lang !== 'csharp') return;
       hit('command-injection', line(v), usesShell || first || lang !== 'csharp' ? 'likely' : 'potential', `${env.name(from)} goes into the command`);
     } else if (!places && (words.length === 1 || usesShell)) {
-      const weak = words.find((a) => (a.length > 1 || a[0]?.parts?.length > 1) && changes(a.flatMap((x) => (x.parts ? x.parts.filter((p) => typeof p !== 'string').flat() : [x]))));
+      if (python && !isShell) return;
+      const weak = words.find((a) => (python || a.length > 1 || a[0]?.parts?.length > 1) && changes(python ? a : a.flatMap((x) => (x.parts ? x.parts.filter((p) => typeof p !== 'string').flat() : [x]))));
       if (weak && !/^new /.test(path)) hit('command-string-building', line(v), 'potential', `${brief(info.text.slice(weak.s ?? v.s, weak.e ?? v.e))} is run as a command`);
     }
   }
 
   // --- Pages ---
   function pages(path, args, v) {
-    if (holds(fn, NOT_PAGE)) return;
+    if (python || holds(fn, NOT_PAGE)) return;
     if (JVM[lang]) {
       const isPage = /\.getWriter\(\)\.(?:print\w*|write|append|format)\(\)$|^(?:out|writer|pw|printWriter)\.(?:print\w*|write|append|format)\(\)$/.test(path);
       if (isPage && /HttpServlet|HttpServletResponse|JspWriter/.test(info.text)) page(v, args.map((seq) => ({ seq })), /text\/html/.test(info.text) || holds(fn, TAG) ? null : 'potential');
@@ -365,7 +394,7 @@ export function checkSinks(s, env, hit) {
     const target = list.slice(0, at).findLast((x) => x.op === undefined);
     const right = list.slice(at + 1);
     const field = target?.steps.at(-1)?.name;
-    if (/^(?:Http\w+\.(?:Current\.)?)?[sS]ession\[\]$/.test(pathOf(target ?? right[0])) && list[at].op === '=') sessionEntry(target.steps.at(-1).index[0], target);
+    if ((python ? /^(?:flask\.|bottle\.|self\.)?(?:_?request\.)?session\[\]$/ : /^(?:Http\w+\.(?:Current\.)?)?[sS]ession\[\]$/).test(pathOf(target ?? right[0])) && list[at].op === '=') sessionEntry(target.steps.at(-1).index[0], target);
     if (!field || target.steps.at(-1).args) return;
     if (lang === 'csharp') {
       if (field === 'CommandText') {
@@ -383,10 +412,14 @@ export function checkSinks(s, env, hit) {
   function answered() {
     const back = env.answerIn(s);
     if (!back) return;
+    if (python) {
+      if (back.length) python.answered(back);
+      return;
+    }
     const first = back.find((x) => x.op === undefined);
     if (JVM[lang] && first?.kind === 'text' && /^(?:redirect|forward):(?:https?:\/\/)?$/.test(plainOf(first.word)) && back.length > 1) {
       const from = inputsIn(back.slice(back.indexOf(first) + 2)).find((x) => !x.safeFor.has('file') && !checked(x) && !OWN_ADDRESS.test(x.from));
-      if (from && !holds(fn, REDIRECT_CHECKED)) hit('open-redirect', line(first), 'likely', `${env.name(from)} decides where visitors are sent`);
+      if (from && !holds(fn, checkFor('url', lang))) hit('open-redirect', line(first), 'likely', `${env.name(from)} decides where visitors are sent`);
       return;
     }
     if (!fn.route || holds(fn, NOT_PAGE) || NOT_PAGE.test(noteText(fn))) return;

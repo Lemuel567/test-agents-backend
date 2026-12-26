@@ -37,6 +37,8 @@ const CASES = [
   ['ldap-injection', 'C#', 'a search in a directory', `var searcher = new DirectorySearcher();\nsearcher.Filter = $"(&(objectClass=user)(sAMAccountName={q}))";\nreturn Json(searcher.FindOne());`, `var searcher = new DirectorySearcher();\nsearcher.Filter = $"(&(objectClass=user)(sAMAccountName={Encoder.LdapFilterEncode(q)}))";\nreturn Json(searcher.FindOne());`],
   ['ldap-injection', 'Go', 'a search in a directory', `req := ldap.NewSearchRequest("ou=people", 2, 0, 0, 0, false, fmt.Sprintf("(uid=%s)", q), nil, nil)\nshow(w, req)`, `req := ldap.NewSearchRequest("ou=people", 2, 0, 0, 0, false, fmt.Sprintf("(uid=%s)", ldap.EscapeFilter(q)), nil, nil)\nshow(w, req)`],
   ['xpath-injection', 'Java', 'a search in an XML file', `String name = n > 3 ? q : "all";\n${XPATH}`, `String name = n > 3 ? "some" : "all";\n${XPATH}`],
+  ['xpath-injection', 'Java', 'quotes that are written twice', `String name = q.replace("'", "''");\n${XPATH}`, `String name = q.replace("'", "");\n${XPATH}`],
+  ['xpath-injection', 'Java', 'a value with quotes is turned away', `String name = q;\nif (name.contains(" ")) return null;\n${XPATH}`, `String name = q;\nif (name.contains("'")) return null;\n${XPATH}`],
   ['xpath-injection', 'C#', 'a search in an XML file', `var name = q;\nvar node = document.SelectSingleNode("//user[name='" + name + "']");\nreturn Json(node);`, `var name = "all";\nvar node = document.SelectSingleNode("//user[name='" + name + "']");\nreturn Json(node);`],
   ['session-entry-from-input', 'Java', 'the name of a session entry', 'session.setAttribute(q, "1");\nreturn "ok";', 'session.setAttribute("lang", q);\nreturn "ok";'],
   ['session-entry-from-input', 'Java', 'the name of a session entry, the old way', 'String key = q;\nrequest.getSession().putValue(key, "1");\nreturn "ok";', 'String key = q;\nif (!LANGS.contains(key)) return "no";\nrequest.getSession().putValue(key, "1");\nreturn "ok";', '  private static final List<String> LANGS = List.of("en", "de");'],
@@ -71,3 +73,13 @@ for (const [rule, language, about, flawed, clean, more = ''] of CASES) {
     assert.deepEqual(good.filter((h) => h.rule === rule || (rule === 'sql-injection' && /^sql/.test(h.rule))).map((h) => `${h.rule}: ${h.note}`), []);
   });
 }
+
+test('a query is only half safe when quotes are taken out or written twice', async () => {
+  const found = async (line) => (await runCheck(check, makeProject(APPS.Java(`${line}\n${SQL}`), { pkg: null }))).filter((h) => /^sql/.test(h.rule)).map((h) => `${h.rule} ${h.certainty}`);
+  assert.deepEqual(await found(`String name = q.replaceAll("'", "''");`), ['sql-string-building likely']);
+  assert.deepEqual(await found(`String name = q.replace("'", "");`), ['sql-string-building likely']);
+  assert.deepEqual(await found(`String name = java.net.URLDecoder.decode(q, "UTF-8").replace("'", "");`), ['sql-string-building likely']);
+  // A backslash can be sent by the visitor too, and decoding brings quotes back.
+  assert.deepEqual(await found(`String name = q.replaceAll("'", "\\\\\\\\'");`), ['sql-injection likely']);
+  assert.deepEqual(await found(`String name = java.net.URLDecoder.decode(q.replace("'", ""), "UTF-8");`), ['sql-injection likely']);
+});
