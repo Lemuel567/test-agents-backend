@@ -1,5 +1,5 @@
 // Data that is trusted without protection: weak encryption, cookies that say who someone is, and copies that change every object.
-import { calleeName, codeOf, enclosingFunction, functionName, getProp, isTrue, pathOf, propName, receiverOf, staticString, unwrap, walk } from './ast.js';
+import { calleeName, codeOf, enclosingFunction, getProp, isTrue, pathOf, propName, receiverOf, staticString, unwrap } from './ast.js';
 import { isWeakCipher, unsignedCookie } from '../secret-shapes.js';
 
 const GUARDED = /__proto__|['"]constructor['"]|['"]prototype['"]|Object\.create\(\s*null\s*\)|new Map\(/;
@@ -70,23 +70,6 @@ export function integrityRules({ src, taint, hit, side, file, project }) {
     if (input) hit('prototype-pollution', node, 'likely', `${named(input)} goes into ${name}() of an old lodash`);
   }
 
-  // function merge(target, source) { for (const key in source) target[key] = … merge(target[key], source[key]) }
-  function checkCopy(fn) {
-    const [target, source] = fn.params.map((p) => (p.type === 'AssignmentPattern' ? p.left : p));
-    if (target?.type !== 'Identifier' || source?.type !== 'Identifier' || fn.body.type !== 'BlockStatement') return;
-    const name = functionName(fn);
-    const code = codeOf(src, fn);
-    if (!name || GUARDED.test(code) || !new RegExp(`\\b${name.replace(/\$/g, '\\$&')}\\(\\s*${target.name}\\s*\\[`).test(code)) return;
-    let isCopied = false;
-    walk(fn.body, (n) => {
-      if (n.type === 'AssignmentExpression' && n.left.type === 'MemberExpression' && n.left.computed && unwrap(n.left.object).name === target.name && unwrap(n.left.property).type === 'Identifier') isCopied = true;
-      return !isCopied;
-    });
-    if (!isCopied) return;
-    const input = taintOf(source);
-    hit('prototype-pollution', fn, input ? 'likely' : 'potential', input ? `${named(input)} is copied key by key, also a key called "__proto__"` : `${name}() also copies a key called "__proto__"`);
-  }
-
   return {
     'CallExpression'(node) {
       const name = calleeName(node);
@@ -95,9 +78,6 @@ export function integrityRules({ src, taint, hit, side, file, project }) {
       checkWho(node, name);
       checkLodash(node, name);
     },
-    'FunctionDeclaration': checkCopy,
-    'FunctionExpression': checkCopy,
-    'ArrowFunctionExpression': checkCopy,
     // settings[req.body.group][req.body.key] = value
     'AssignmentExpression'(node) {
       const left = unwrap(node.left);

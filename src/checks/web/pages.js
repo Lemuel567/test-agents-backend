@@ -45,6 +45,8 @@ const FREEMARKER_CLEANS = /<#escape\b|output_format\s*=|<#outputformat\b|<#autoe
 const OWN_TEXT = /^[\w.@]+\(\s*(?:"[^"]*"|'[^']*')\s*\)$/;
 // {{ price|floatformat|safe }}: filters that leave nothing dangerous.
 const CLEANED = /\|\s*(?:e|bleach\w*|striptags|int|float\w*|length|urlencode|date|time\w*|number_format|intcomma|slugify)\b/;
+// {{ _('Set to <b>0</b> (off)')|safe }}: the app's own text. Values with a name, as in _('%(n)s days', n=days), are cleaned while they are put in.
+const isTranslated = (value) => /^(?:_|\w*gettext)\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(?:,\s*\w+\s*=(?!=)[^()]*)?\)$/s.test(value);
 // Input that a template reads by itself: {{ request.args.q|safe }}, {!! request('q') !!}
 const OWN_INPUT = /\brequest\.(?:args|form|values|GET|POST|cookies|query|params|get\(|query_params)|\breq\.(?:query|body|params)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b|\brequest\(\s*["']|\bRequest(?:::(?:input|get|query)|\.(?:Query|Form|QueryString|Params)\b)|\bapp\.request\b|\$\{\s*param\b|\bparams\[/;
 
@@ -113,7 +115,7 @@ function findRawHtml(file, project, report) {
     if (!name.test(file.path)) continue;
     for (const m of file.text.matchAll(pattern)) {
       const value = (m[1] ?? m[2] ?? m[3] ?? '').trim();
-      if (!value || CLEANED.test(value) || /sanitize|purify|escape|JSON|csrf|asset|url\(|icon|svg|i18n|translate|\bt\(|csp|nonce|messages?\.\w*html/i.test(value)) continue;
+      if (!value || CLEANED.test(value) || isTranslated(value) || /sanitize|purify|escape|JSON|csrf|asset|url\(|icon|svg|i18n|translate|\bt\(|csp|nonce|messages?\.\w*html/i.test(value)) continue;
       if (NOT_CLEANED.test(file.path) && (!TYPED.test(value) || (file.path.endsWith('.ftl') && OWN_TEXT.test(value)))) continue;
       const shown = value.replace(/\s+/g, ' ').slice(0, 60);
       const line = file.lineAt(m.index);

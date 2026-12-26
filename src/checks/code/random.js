@@ -23,6 +23,7 @@ const TAKES_ONE = /^(?:charAt|get|elementAt|ElementAt|substring|Substring|at|sli
 const CONVERTS = /^(?:(?:Integer|Long|Short|Float|Double|Math|MathF|Character|Convert|strconv|math|BigInteger|BitConverter|Encoding\.\w+|strings|string|int\d*|uint\d*|float\d+|byte|rune|char|format|sprintf)(?:\.\w+)*|String)\(\)$|(?:Base64|Hex|base64|hex)\w*(?:\.|\(\)\.)(?:\w+(?:\(\))?\.)*\w+\(\)$/;
 const CONVERTS_IN_PYTHON = /^(?:int|hex|oct|bin|abs|round|float|chr|math\.\w+|hashlib\.\w+|uuid\.UUID|(?:base64\.)?\w*b\d\dencode|(?:binascii\.)?hexlify)\(\)$/;
 const COUNTS = /^(?:length|size|count|Length|Count|indices|equals|Equals|equalsIgnoreCase|compareTo|isEmpty|contains|startsWith)$/;
+const MAPS = /^(?:Select|SelectMany|map|mapToObj|mapToInt|flatMap|generate|Generate|times|Aggregate)$/; // Enumerable.Range(0, 32).Select(_ => LETTERS[random.Next(26)])
 const MAKES_LIST = /(?:^|\.)(?:List|Array|\w*Array|buildString|map\w*|times|collect|generate|joinToString|new)\(?\)?$/; // List(6) { … }
 
 const CODE = /token|secret|passw|otp(?![a-z])|(?:^|_)pin(?![a-z])|[a-z]P(?:in|IN)(?![a-z])|pin_?code|session_?(?:id|key)|api_?key|(?:reset|verif\w*|auth\w*|login|access|activation|confirm\w*|security|recovery|one_?time)_?code|nonce|(?<!re)salt|remember_?me|csrf/i;
@@ -73,7 +74,7 @@ export function watchRandom(app, fn, hit) {
     if (COUNTS.test(step.name) || args.some((a) => a.some((x) => /ecureRandom/.test(pathOf(x))))) return NO; // sample(8, random: SecureRandom)
     const path = plainPath(v, n);
     if (makes.test(path) || isGenerator(v, n - 1)) return NEW;
-    const given = args.length && (TAKES_ONE.test(step.name) || CONVERTS.test(path) || (lang === 'python' && CONVERTS_IN_PYTHON.test(path)) || PASS[lang].test(path) || handsOn(path, lang) || FORMATS.test(path)) ? most(args.map(levelOf)) : NO;
+    const given = args.length && (TAKES_ONE.test(step.name) || MAPS.test(step.name) || CONVERTS.test(path) || (lang === 'python' && CONVERTS_IN_PYTHON.test(path)) || PASS[lang].test(path) || handsOn(path, lang) || FORMATS.test(path)) ? most(args.map(levelOf)) : NO;
     if (given) return given;
     if (step.block && MAKES_LIST.test(path) && isRandomBlock(step.block)) return NEW;
     return on || most(env.find(step.args ? v : { ...v, args: n ? v.args : [], steps: n ? v.steps.with(n - 1, { ...step, args: [] }) : v.steps, paths: null }, n).map((target) => givesRandom(app, target)));

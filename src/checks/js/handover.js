@@ -109,6 +109,7 @@ export function createLinks(project, facts) {
   }
 
   return {
+    locate,
     // answers: what a function of another file gives back. Undefined when it is not known, null when it is nothing from outside.
     of: (path) => ({
       given: given.get(path),

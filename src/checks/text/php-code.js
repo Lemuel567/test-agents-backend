@@ -19,7 +19,7 @@ function phpOnly(text) {
 }
 
 // "Hello $name", "{$user['name']}", "{$this->input->post('name')}"
-export const IN_TEXT = /^(?:\{\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+(?:\([^(){}"]{0,80}\))?)*\}|(?:\{\s*)?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+)*(?:\s*\})?)/;
+export const IN_TEXT = /^(?:\{\$\w+(?:\[(?:['"]?[\w-]+['"]?|['"]{0,2})\]|->\w+(?:\([^(){}"]{0,80}\))?)*\}|(?:\{\s*)?\$\w+(?:\[(?:['"]?[\w-]+['"]?|['"]{0,2})\]|->\w+)*(?:\s*\})?)/;
 
 // Splits code into statements, without comments. `bare` has plain text blanked but keeps variables inside double quotes.
 function statements(text) {
@@ -153,4 +153,11 @@ export function readPhp(file) {
     info.functions.set(i, { info, objects, name: fn[1], owner: owner?.name ?? null, params, start: i, end: endOf(i) });
   }
   return info;
+}
+
+// Where the command begins in "if ($ok) echo $name;" and "else echo $name;"
+export function afterCondition(bare) {
+  const at = /^\s*(?:else\b\s*)?/i.exec(bare)[0].length;
+  const word = /^(?:elseif|if|foreach|for|while)\s*(?=\()/i.exec(bare.slice(at, at + 60));
+  return (word ? closing(bare, at + word[0].length) + 1 : 0) || at;
 }

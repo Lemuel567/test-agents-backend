@@ -1,7 +1,8 @@
 // Follows what visitors send through PHP code: into variables, through the app's own functions, and into the files it includes.
 import { IN_TEXT, isQuoted } from './php-code.js';
 import { BLANK_SOURCE, checksIn, RAW_INPUT, SOURCE, TO_NUMBER, TO_TEXT, valuesIn } from './php-sources.js';
-import { brief, callsIn, closing, named } from './reading.js';
+import { changeBy, takenBy, usesAfter } from '../cleaned.js';
+import { brief, callsIn, closing, named, splitArguments, textOf } from './reading.js';
 
 // What a database gives back is not what the visitor sent.
 const LOOKS_UP = /^(?:mysqli?_(?:query|fetch\w*|num_rows|result|prepare|stmt_\w+|store_result|use_result)|pg_(?:query\w*|fetch\w*|num_rows|prepare|execute)|sqlsrv_\w+|sqlite_\w+|oci_\w+|odbc_\w+|file_exists|is_file)$|(?:->|::)(?:query|prepare|execute|fetch\w*|find\w*|first\w*|get_where|where\w*|select\w*|count\w*|exists|paginate|pluck|rowCount|num_rows|result\w*|row\w*|getRow\w*|getResult\w*|getOne\w*|get_by\w*|get_(?:row|results|var)|has|is[A-Z_]\w*)$/;
@@ -11,7 +12,7 @@ const NUMBER = /^(intval|floatval|abs|count|strlen|sizeof|round|floor|ceil|boolv
 const SAFE = {
   sql: /(^|->|::)(mysqli_real_escape_string|real_escape_string|escape_string|quote|esc_sql|prepare|pg_escape_\w+|mysql_real_escape_string|addslashes|sqlite_escape_string|escapeString|escape|escape_str|escape_like_str|escapeLikeString|escapeLikeStr)$/,
   html: /^(htmlspecialchars|htmlentities|strip_tags|e|esc|html_escape|esc_html|esc_attr|esc_url|esc_textarea|wp_kses\w*|json_encode|urlencode|rawurlencode|h|nl2br_safe|sanitize_\w+|clean\w*|xss_clean|view|route|url|site_url|base_url|asset|form_\w+|set_value)$|(?:->|::)(?:xss_clean|escape\w*|sanitize\w*|purify|render\w*|generateUrl|make)$/i,
-  file: /^(basename|realpath|pathinfo|preg_replace|urlencode|rawurlencode|http_build_query)$/,
+  file: /^(basename|realpath|pathinfo|urlencode|rawurlencode|http_build_query)$/,
   url: /^(urlencode|rawurlencode|http_build_query|route|url|site_url|base_url|path|action|to_route)$|(?:->|::)(?:generate\w*|route|action|current|previous|urlFor|path)$/,
   shell: /^(escapeshellarg|escapeshellcmd)$/,
   mail: /^(str_i?replace|preg_replace|urlencode|rawurlencode|mb_encode_mimeheader|sanitize_\w+)$/i,
@@ -23,6 +24,37 @@ const ASSIGNMENT = /^\s*(?:if\s*\(\s*|return\s+)?\$(\w+)(?:\[[^\]]*\])?\s*(\.?=)
 export function assignmentIn(s) {
   const m = ASSIGNMENT.exec(s.bare);
   return m && { name: m[1], operator: m[2], value: m[3], written: s.code.slice(s.code.length - m[3].length) };
+}
+
+// Takes out the calls that leave nothing dangerous for a use: preg_replace('/[^a-z0-9]/i', '', $name)
+function withoutCleaned(bare, codeAt, use) {
+  let text = bare;
+  for (const call of callsIn(bare, /^(?:str_i?replace|preg_replace)$/)) {
+    const words = wordsAfter(codeAt(call.index).slice(0, call.end - call.index));
+    if (usesAfter(words).includes(use) || (use === 'sql' && words.has("no'") && words.has('no"'))) text = `${text.slice(0, call.index)}${' '.repeat(call.end - call.index)}${text.slice(call.end)}`;
+  }
+  return text;
+}
+
+function wordsAfter(written) {
+  const m = /^(str_i?replace|preg_replace)\s*\(([\s\S]*)\)\s*$/.exec(written.trim());
+  if (!m) return new Set();
+  const [what, by, inside] = splitArguments(m[2]);
+  const list = (arg) => {
+    const all = /^(?:array\s*\(|\[)([\s\S]*)[)\]]$/.exec(arg?.trim() ?? '');
+    return (all ? splitArguments(all[1]) : [arg ?? '']).map((x) => textOf(x, 'php'));
+  };
+  const [from, to] = [list(what), list(by)];
+  let words = /^\s*(?:str_i?replace|preg_replace)\s*\(/.test(inside ?? '') ? wordsAfter(inside) : new Set();
+  if (to.includes(null)) return words;
+  for (const [i, x] of from.entries()) {
+    const instead = to.length > 1 ? to[i] ?? '' : to[0];
+    const pattern = x !== null && m[1] === 'preg_replace' ? /^\s*([/#~@%|!{])([\s\S]*)[/#~@%|!}]([a-zA-Z]*)$/.exec(x) : null;
+    if (x === null || (m[1] === 'preg_replace' && !pattern)) return new Set();
+    const change = changeBy(pattern ? { pattern: pattern[2], flags: pattern[3], by: instead } : { text: x, by: instead });
+    if (change) words = takenBy(change, words);
+  }
+  return words;
 }
 
 // $this->order_model->get() and $orderModel->get() mean the class Order_model or OrderModel. load->model('Order_model', 'orders') gives it another name.
@@ -219,6 +251,7 @@ export function followPhp(info, app, visit, alone = null) {
     const codeAt = (index) => (offset < 0 ? expression.slice(index) : s.code.slice(offset + index));
     // An address without quotes cannot end a text such as '$id' or '" . $id . "'.
     const isInQuotes = (index) => offset >= 0 && isQuoted(s, offset + index);
+    if (/_i?replace\(/.test(expression) && offset >= 0) expression = withoutCleaned(expression, codeAt, use);
     const tame = app.isTame ? expression.replace(/\{?\$(\w+)\}?/g, (m, name, index) => (tainted.get(name)?.isTame && isInQuotes(index) ? ' '.repeat(m.length) : m)) : expression;
     let text = tame.includes('filter_input(') ? tame.replace(/\bfilter_input\(([^()]*)\)/g, (m, inside, index) => {
       const [, kind, , name] = RAW_INPUT.exec(codeAt(index).slice(13, m.length - 1)) ?? [];

@@ -4,7 +4,6 @@ export const SQL_CASE = /\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|REPL
 // Text just before a value, as in "... WHERE id = " or "... LIKE '%".
 export const VALUE_SPOT = /(?:=|<|>|\blike|\bin\s*\(|\bvalues\s*\(|\bbetween|\band|,)\s*['"]?%?\s*$/i;
 export const SECRET_WORD = /^(password|passwd|pwd|pass|token|access_?token|refresh_?token|auth_?token|secret|otp|pin|cvv|card_?number|credit_?card|ssn|api_?key|private_?key|jwt)$/i;
-export const CODE_WORD = /token|secret|passw|\botp|otp$|\bpin\b|pin_?code|session_?id|api_?key|reset_?code|verif\w*code|auth_?code|nonce|salt/i;
 
 // Cookies and headers come from someone's own browser. A page that shows them is hard to use against other people.
 export const sureOfPage = (from) => (/\$_COOKIE|\bcookies\b|\bheaders\b|HTTP_(?!REFERER)|user_agent/i.test(from) ? 'potential' : 'likely');
@@ -210,4 +209,14 @@ export function named(input, path) {
 export function brief(text, max = 40) {
   const one = text.replace(/\s+/g, ' ').trim();
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+// The text that a literal stands for, or null when it is something else.
+export function textOf(arg, lang) {
+  const m = /^(?:[rRbuf@$]{0,2})(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|`((?:\\[\s\S]|[^`\\$])*)`)$/.exec(arg.trim());
+  if (!m) return null;
+  const inner = m[1] ?? m[2] ?? m[3];
+  if (/^[rR]/.test(arg.trim()) || (lang === 'go' && m[3] !== undefined)) return inner;
+  if (lang === 'php' && m[2] !== undefined) return inner.replace(/\\(['\\])/g, '$1');
+  return inner.replace(/\\([nrt'"`\\/])/g, (_, c) => ({ n: '\n', r: '\r', t: '\t' })[c] ?? c);
 }

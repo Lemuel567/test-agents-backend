@@ -3,6 +3,9 @@ import js from './js/index.js';
 import python from './text/python.js';
 import php from './text/php.js';
 import others from './text/others.js';
+import archives from './text/archives.js';
+import filters from './text/filters.js';
+import patterns from './text/patterns.js';
 import lookups from './text/lookups.js';
 import unread from './text/unread.js';
 import phone from './phone/index.js';
@@ -42,6 +45,9 @@ export const CODE_CHECKS = [
   { check: others, step: 'Reading the other program code', share: 3, shares: true },
   { check: unread, step: 'Counting the code', share: 1, shares: true },
   { check: lookups, step: 'Reading the lookups in directories and XML files', share: 1, shares: true },
+  { check: archives, step: 'Looking at how archives are unpacked', share: 1 },
+  { check: filters, step: 'Looking at how dangerous text is filtered', share: 1 },
+  { check: patterns, step: 'Looking for patterns that can freeze the app', share: 1 },
   { check: phone, step: 'Reading the phone app', share: 2, shares: true },
   { check: structure, step: 'Following how the files fit together', share: 3, shares: true },
   { check: api, step: 'Mapping the server addresses', share: 3, shares: true },

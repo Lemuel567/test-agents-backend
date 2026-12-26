@@ -7,10 +7,11 @@ import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
 import { isDefaultSecret, isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { fixedLogins } from './fixed-login.js';
-import { isQuoted, readPhp } from './php-code.js';
+import { afterCondition, isQuoted, readPhp } from './php-code.js';
 import { checkPhpHabits } from './php-habits.js';
 import { assignmentIn, createPhpApp, endOfPart, followPhp, passOn, USES } from './php-input.js';
-import { brief, callsIn, closing, CODE_WORD, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
+import { checkRandomCodes } from './php-random.js';
+import { brief, callsIn, closing, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
 
 const PASSWORD = /pass(word|wd|_word)?|pwd|passwort|motdepasse/i;
 const TAG = /<[a-z][^<>]*>/i;
@@ -47,6 +48,7 @@ export default {
       waiting = changed;
     }
     for (const hits of results.values()) hits.forEach(report);
+    guard.run(infos[0]?.file.path, () => checkRandomCodes(infos, app, report));
     checkForms(infos.map((info) => info.file), report);
     guard.tell(note);
   },
@@ -96,13 +98,6 @@ function savesWholeForm(bare, list, i) {
     const isTable = /^\$\w*builder->/i.test(c.name) || (/->\s*$/.test(before.slice(-20)) && /(?:->|::)table\(/.test(before));
     return isTable && c.args.some(isWhole);
   });
-}
-
-// Where the command begins in "if ($ok) echo $name;" and "else echo $name;"
-function afterCondition(bare) {
-  const at = /^\s*(?:else\b\s*)?/i.exec(bare)[0].length;
-  const word = /^(?:elseif|if|foreach|for|while)\s*(?=\()/i.exec(bare.slice(at, at + 60));
-  return (word ? closing(bare, at + word[0].length) + 1 : 0) || at;
 }
 
 function checkFile(info, app, project, changed) {
@@ -256,9 +251,16 @@ function checkFile(info, app, project, changed) {
       if (from) hit('sql-injection', line, 'likely', `${from} goes into the query`);
     }
 
+    // $_SESSION[$_POST['name']] = …
+    const entry = /^\s*\$_SESSION\s*(?=\[)/.exec(bare);
+    if (entry) {
+      const end = closing(bare, entry[0].length);
+      const key = bare.slice(entry[0].length + 1, Math.max(0, end));
+      const from = end > 0 && /^\s*=(?!=)/.test(bare.slice(end + 1)) ? taintOf(key, 'code') : null;
+      if (from && !checked(key)) hit('session-entry-from-input', line, 'likely', `${from} decides which entry is written`);
+    }
     const a = assignmentIn(s);
     if (a) {
-      if (CODE_WORD.test(a.name) && /\b(rand|mt_rand|uniqid|lcg_value|str_shuffle)\s*\(/.test(a.value)) hit('predictable-token', line, 'likely', `"$${a.name}" comes from ${/\b(rand|mt_rand|uniqid|lcg_value|str_shuffle)/.exec(a.value)[1]}()`);
       const literal = /^(["'])([^"'$]*)\1\s*;?\s*$/.exec(a.written);
       if (literal && SECRET_FIELD.test(a.name) && looksLikeSecret(literal[2], a.name)) hit('hardcoded-secret', line, 'likely', `The value of "$${a.name}" is written out`, [literal[2]]);
       const from = taintOf(a.value, 'html');
@@ -282,7 +284,7 @@ function checkFile(info, app, project, changed) {
   return hits;
 }
 
-const HOLE = /\{\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+(?:\([^(){}"]{0,80}\))?)*\}|\{?\$\w+(?:\[['"]?[\w-]*['"]?\]|->\w+(?:\(\))?)*\}?/g;
+const HOLE = /\{\$\w+(?:\[(?:['"]?[\w-]+['"]?|['"]{0,2})\]|->\w+(?:\([^(){}"]{0,80}\))?)*\}|\{?\$\w+(?:\[(?:['"]?[\w-]+['"]?|['"]{0,2})\]|->\w+(?:\(\))?)*\}?/g;
 
 // The values inside a text or joined to it with dots: { expression, before, at }.
 function holesOf(s, k) {
@@ -367,7 +369,9 @@ function checkExit(list, i, hit) {
 function checkCookie(c, code, line, whole, project, hit) {
   const name = /^["']([\w-]+)["']$/.exec(c.args[0] ?? '')?.[1] ?? '';
   const value = c.args[1] ?? '';
+  const isOpen = c.args[5] === 'false' || /["']secure["']\s*=>\s*false\b/i.test(code);
   if (/token|sess|auth|login|user|remember/i.test(c.args[0] ?? '') && !/httponly/i.test(code) && c.args[6] !== 'true') hit('weak-login-cookie', line, 'confirmed', `${brief(c.args[0])} can be read by scripts`);
+  else if (isOpen) hit('cookie-not-secure', line, 'confirmed', name ? `The "${name}" cookie` : undefined);
   if (/^(["'])\1$|^$|^null$/i.test(value)) return; // The cookie is taken away.
   if (PASSWORD.test(name)) {
     hit('password-in-browser-storage', line, 'confirmed', `The "${name}" cookie holds it`);

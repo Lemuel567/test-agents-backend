@@ -23,6 +23,9 @@ const route = (body) => `const router = require('express').Router();\nconst Comm
 test('a field that happens to be called "body" is not the whole request', async () => {
   assert.ok(!rulesOf(await run({ 'a.js': route('await Comment.create(req.body.comment.body);') })).includes('mass-assignment'));
   assert.ok(rulesOf(await run({ 'a.js': route('await Comment.create(req.body);') })).includes('mass-assignment'));
+  assert.ok(rulesOf(await run({ 'a.js': route('await new Comment(req.body).save();') })).includes('mass-assignment'));
+  // These open a connection or build a message. Nothing is saved.
+  for (const code of ['const client = new PgClient(req.body);', 'const client = await ClientFactory.create(req.body);', 'const mail = new WelcomeEmail(req.body);']) assert.ok(!rulesOf(await run({ 'a.js': route(code) })).includes('mass-assignment'), code);
 });
 
 test("authorize('admin') is a check, although it contains the word author", async () => {

@@ -138,7 +138,7 @@ function checkLength(fn, report) {
 }
 
 // --- Codes that can be left out ---
-const LEFT = /((?:await\s+)?[$@]?[A-Za-z_][\w$]*(?:\??(?:\.|->|::)[A-Za-z_]\w*(?:\([^()]*\))?|\[[^[\]]{1,60}\]|\((?:[^()]|\([^()]*\)){0,80}\))*)\s*$/;
+const LEFT = /((?:await\s+)?[$@]?[A-Za-z_][\w$]*(?:\??(?:\.|->|::)[A-Za-z_]\w*|\[[^[\]]{1,60}\]|\([^()]*\)|\((?=[^()]*\()(?:[^()]|\([^()]*\)){0,80}\))*)\s*$/;
 const RIGHT = /^\s*([$@]?[A-Za-z_][\w$]*(?:\??(?:\.|->|::)[A-Za-z_]\w*(?:\([^()]*\))?|\[[^[\]]{1,60}\]|\((?:[^()]|\([^()]*\)){0,80}\))*)/;
 // Who has the stored code. A record of the code itself only exists when a code was made.
 const HAS_ACCOUNT = /user|account|customer|member|admin|student|person|patient|client|employee|session|driver|vendor|seller|doctor|teacher|owner|profile/i;

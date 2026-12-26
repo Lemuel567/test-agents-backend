@@ -108,7 +108,7 @@ function createSent(fn) {
     const m = direct.exec(e);
     if (m && !around(e, m.index + 1).every((a) => a.call === undefined || CARRIES.test(a.call))) return null;
     if (m) return { bySchema: BY_SCHEMA.test(e), inAddress: IN_ADDRESS.test(e) && !(lang === 'ruby'), isText };
-    const own = /^(?:await\s+|[(!&*]|new\s+|(?:String|Number|parseInt|int|str|bool|trim|strtolower|mb_strtolower|intval|Boolean|BigInt|Convert\.\w+|Enum\.Parse<?\w*>?|Role\.valueOf|\w+\.valueOf)\()*[$@]?(\w+)\s*([.\[(?]|->|::)?/.exec(e);
+    const own = /^(?:await\s+|[(!&*]|new\s+|(?:String|Number|parseInt|int|str|bool|trim|strtolower|mb_strtolower|intval|Boolean|BigInt|Convert\.\w+|Enum\.Parse<?\w*>?|(?!Convert)\w+\.valueOf)\()*[$@]?(\w+)\s*([.\[(?]|->|::)?/.exec(e);
     if (!own) return null;
     const [, name, more] = own;
     if (more === '(') return null;

@@ -13,6 +13,12 @@ export default {
     why: 'Git put markers here because two versions clashed. The file will not work until someone picks the right one.',
     fix: 'Keep the version you want and delete the lines that start with <<<<<<<, ======= and >>>>>>>.',
   },
+  'replaced-with-itself': {
+    field: 'reliability', severity: 'medium',
+    title: 'A replacement that changes nothing',
+    why: 'The text is replaced with exactly the same text. Whoever wrote this wanted to change or clean something, and that does not happen.',
+    fix: 'Write what should stand there instead. To keep a sign from ending a text, it often has to be written twice or with a backslash before it.',
+  },
   'broken-import': {
     field: 'reliability', severity: 'high',
     title: 'Code loads a file that does not exist',

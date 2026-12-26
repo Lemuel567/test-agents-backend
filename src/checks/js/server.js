@@ -1,15 +1,18 @@
 // Flaws in code that runs on a server.
 import { keepHandOver } from '../hand-over.js';
+import { isEnough, isHalfway } from './signs.js';
 import { ancestor, calleeName, enclosingFunction, getProp, hasSpread, isFalse, isFunction, isTrue, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
 
 const SQL = /^\s*\(?\s*(?:select\b[\s\S]*?\bfrom\b|insert\s+(?:ignore\s+)?into\b|update\b[\s\S]*?\bset\b|delete\s+from\b|replace\s+into\b|(?:create|drop|alter|truncate)\s+(?:table|database|user|index|view)\b|with\s+\w+\s+as\s*\()/i;
 const SQL_CASE = /\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|REPLACE|TRUNCATE|WITH)\b|=|\bwhere\b|\bvalues\s*\(|\*/;
 const RAW_SQL = /^(whereRaw|orderByRaw|havingRaw|groupByRaw|joinRaw|fromRaw|raw|literal|\$queryRawUnsafe|\$executeRawUnsafe)$/;
 const FRAGMENT = /^(placeholders?|columns?|cols|fields?|set(clause|s|str)?|where\w*|conditions?|clauses?|order\w*|sort\w*|direction|dir|limit|offset|table\w*|schema|joins?|filters?|sql|query|updates?|keys|prefix|suffix)$/i;
-const FILE_CALLS = /^(readFile|readFileSync|createReadStream|writeFile|writeFileSync|createWriteStream|appendFile|appendFileSync|unlink|unlinkSync|rm|rmSync|readdir|readdirSync|copyFile|copyFileSync|rename|renameSync|remove|outputFile|readJson|readJSON)$/;
+const FILE_CALLS = /^(open|openSync|opendir|opendirSync|mkdir|mkdirSync|mkdirp|mkdirpSync|ensureDir|ensureDirSync|ensureFile|ensureFileSync|cp|cpSync|copy|copySync|move|moveSync|symlink|symlinkSync|link|linkSync|truncate|truncateSync|chmod|chmodSync|rmdir|rmdirSync|outputFileSync|outputJson|outputJSON|writeJson|writeJSON|readJsonSync|removeSync|emptyDir|readFile|readFileSync|createReadStream|writeFile|writeFileSync|createWriteStream|appendFile|appendFileSync|unlink|unlinkSync|rm|rmSync|readdir|readdirSync|copyFile|copyFileSync|rename|renameSync|remove|outputFile|readJson|readJSON)$/;
 const HTTP_CLIENTS = /^(axios|got|request|node-fetch|needle|superagent|undici|http|https|cross-fetch|ky|phin|follow-redirects)$/;
 const MONGO_CALLS = /^(find|findOne|findOneAndUpdate|findOneAndDelete|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|count|countDocuments|exists|replaceOne|where)$/;
 const WRITE_CALLS = /^(create|insertMany|insert|insertOne|update|updateOne|updateMany|findByIdAndUpdate|findOneAndUpdate|upsert|build|bulkCreate|save|merge)$/;
+// new PgClient(settings), MailFactory.create(data): nothing goes into a table. A Client alone can be a customer.
+const NOT_SAVED = /\w(?:Client|Connection|Factory|Builder|Provider|Adapter|Driver|Validator|Parser|Handler|Helper|Utils?|Email|Mail|Mailer|Exception|Command|Query|Response|Request|Strategy|Renderer|Dto|DTO)$/;
 const PASSWORD = /^(user_?|new_?|plain_?|raw_?)?(password|passwd|pwd|pass)$/i;
 const LOGIN_COOKIE = /(^|[_.-])(token|jwt|sess(ion)?(id)?|sid|auth|access|refresh|login|remember)/i;
 const SECRET_NAME = /^(password|passwd|pwd|pass|passphrase|token|accesstoken|refreshtoken|authtoken|idtoken|secret|otp|pin|cvv|cvc|cardnumber|creditcard|ssn|apikey|privatekey|jwt|secretkey)$/i;
@@ -18,7 +21,8 @@ const BLOCKING = /^(readFileSync|writeFileSync|appendFileSync|execSync|execFileS
 const ERROR_NAME = /^(e|err|error|ex|exception)$/i;
 
 export function serverRules({ src, taint, hit, file, project, text }) {
-  const { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest, named } = taint;
+  const { taintOf, isFixed, isChecked, isClean, wordsOf, pieces, importOf, findVariable, isRequest, named } = taint;
+  const textBefore = (parts, i) => parts.slice(0, i).map((p) => p.text ?? 'x').join('');
   const usesMongo = project.hasPackage('mongoose', 'mongodb', 'monk', '@nestjs/mongoose', 'mongojs') || /require\(['"](mongoose|mongodb)|from ['"](mongoose|mongodb)/.test(text);
   const queryIsText = (project.majorVersion('express', file.path) ?? 4) >= 5;
   const cleansMongo = project.hasPackage('express-mongo-sanitize', 'mongo-sanitize');
@@ -73,9 +77,12 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       const before = parts[i - 1]?.text ?? '';
       const after = parts[i + 1]?.text ?? '';
       if (/[$:@]$/.test(before)) continue; // Numbered placeholders such as $1.
+      const words = wordsOf(p.node);
+      if (isEnough(words, 'query', before)) continue;
       const t = taintOf(p.node);
       if (t && !isChecked(p.node)) {
-        hit('sql-injection', node, 'likely', `${named(t)} goes into the query`);
+        const isHalf = isHalfway(words, before);
+        hit('sql-injection', node, isHalf ? 'potential' : 'likely', `${named(t)} goes into the query${isHalf ? '. Its quotes are made harmless by hand, and that is not enough in every database' : ''}`);
         return;
       }
       const last = pathOf(p.node)?.at(-1) ?? calleeName(p.node) ?? '';
@@ -145,6 +152,16 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     };
     const found = look(filter);
     if (found) hit('nosql-injection', call, 'likely', `${named(found.t)} goes into the search unchecked`);
+  }
+
+  // Whether the app stops looking at who is on the other side of an encrypted connection.
+  function checkCertificates(key, value, node) {
+    if (/^(?:rejectUnauthorized|strictSSL)$/.test(key ?? '') && isFalse(value)) return void hit('tls-check-off', node, 'confirmed');
+    const fn = key === 'checkServerIdentity' ? unwrap(value) : null;
+    if (!isFunction(fn)) return;
+    const answers = fn.body.type === 'BlockStatement' ? fn.body.body : [fn.body];
+    const isEmpty = (n) => n.type === 'Literal' || n.name === 'undefined' || (n.type === 'UnaryExpression' && n.operator === 'void') || (n.type === 'ReturnStatement' && (!n.argument || isEmpty(n.argument)));
+    if (answers.every(isEmpty)) hit('tls-check-off', node, 'confirmed', 'The name in the certificate is not compared');
   }
 
   // req.body or req.query itself, not one of its fields, even one that is called "body".
@@ -253,9 +270,13 @@ export function serverRules({ src, taint, hit, file, project, text }) {
 
   function checkCookie(call, name) {
     const cookieName = staticString(call.arguments[0]) ?? '';
-    if (name !== 'cookie' || !isResponse(receiverOf(call)) || !LOGIN_COOKIE.test(cookieName) || /csrf|xsrf/i.test(cookieName)) return;
+    if (name !== 'cookie' || !isResponse(receiverOf(call))) return;
     const given = call.arguments[2];
     const o = objectOf(given);
+    if (!LOGIN_COOKIE.test(cookieName) || /csrf|xsrf/i.test(cookieName)) {
+      if (isFalse(getProp(o, 'secure')?.value)) hit('cookie-not-secure', call, 'confirmed', cookieName ? `The "${cookieName}" cookie` : undefined);
+      return;
+    }
     if ((given && !o) || hasSpread(o)) return;
     const missing = [];
     if (!getProp(o, 'httpOnly') || isFalse(getProp(o, 'httpOnly').value)) missing.push('httpOnly');
@@ -333,18 +354,23 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     const from = importOf(call.callee);
     const isFs = from && /^(fs|fs\/promises|fs-extra|graceful-fs)$/.test(from.module) && FILE_CALLS.test(name);
     const sends = /^(sendFile|download|sendfile)$/.test(name) && isResponse(receiverOf(call));
-    if (!isFs && !sends) return;
-    if (sends && getProp(call.arguments[1], 'root')) return;
-    const t = taintOf(call.arguments[0]);
-    if (t && !t.clean.includes('path') && !isChecked(call.arguments[0], 'path')) hit('path-traversal', call, t.by ? 'potential' : 'likely', `${named(t)} is part of the file path`);
+    const isSend = from?.module === 'send' && /^(?:\*|default)$/.test(from.name); // send(req, path, { root })
+    if (!isFs && !sends && !isSend) return;
+    if ((sends || isSend) && getProp(call.arguments[isSend ? 2 : 1], 'root')) return;
+    const file = call.arguments[isSend ? 1 : 0];
+    const t = taintOf(file);
+    if (t && !isClean(file, 'path') && !isChecked(file, 'path')) hit('path-traversal', call, t.by ? 'potential' : 'likely', `${named(t)} is part of the file path`);
   }
 
   function checkOutgoing(call, name) {
     const from = importOf(call.callee);
-    const isClient = (name === 'fetch' && !receiverOf(call)) || (from && HTTP_CLIENTS.test(from.module)) || (name === 'goto' && /page/i.test(lastName(receiverOf(call))));
+    const connects = from?.module === 'net' || from?.module === 'tls' ? /^(?:connect|createConnection)$/.test(name) : false;
+    const visits = /^(?:goto|navigate)$/.test(name) && /page/i.test(lastName(receiverOf(call)));
+    const isClient = (name === 'fetch' && !receiverOf(call)) || (from && HTTP_CLIENTS.test(from.module)) || visits || connects;
     if (!isClient) return;
-    let address = unwrap(call.arguments[0]);
-    if (address?.type === 'ObjectExpression') address = getProp(address, 'url')?.value ?? getProp(address, 'uri')?.value;
+    let address = unwrap(connects && call.arguments.length > 1 && !objectOf(call.arguments[0]) ? call.arguments[1] : call.arguments[0]);
+    const options = objectOf(address);
+    if (options) address = ['url', 'uri', 'hostname', 'host'].map((k) => getProp(options, k)?.value).find((v) => v && taintOf(v)) ?? null;
     if (!address) return;
     const parts = pieces(address);
     const at = parts.findIndex((p) => p.node && taintOf(p.node));
@@ -380,9 +406,9 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     const arg = unwrap(call.arguments[0]);
     if (!arg || arg.type === 'ObjectExpression') return;
     const parts = pieces(arg);
-    for (const p of parts) {
+    for (const [i, p] of parts.entries()) {
       const t = p.node && taintOf(p.node);
-      if (!t || t.kind === 'message' || isChecked(p.node)) continue;
+      if (!t || t.kind === 'message' || isChecked(p.node) || isClean(p.node, 'page', textBefore(parts, i))) continue;
       const alone = parts.length === 1;
       if (alone && (t.kind === 'body' || /(^|\.)(query|params|headers|cookies)$/.test(t.from))) continue;
       hit('xss-from-input', call, /^(cookie|header)$/.test(t.kind) ? 'potential' : 'likely', `${named(t)} is written into the page`); // Others cannot set someone's cookies or headers.
@@ -489,11 +515,18 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     'BinaryExpression[operator="+"]': checkSql,
     'AssignmentExpression'(node) {
       checkSqlAppend(node);
-      if (pathOf(node.left)?.join('.') === 'process.env.NODE_TLS_REJECT_UNAUTHORIZED' && /^['"]?0/.test(src.getText(node.right))) hit('tls-check-off', node, 'confirmed', 'Switched off for the whole app');
+      const left = unwrap(node.left);
+      if (pathOf(left)?.join('.') === 'process.env.NODE_TLS_REJECT_UNAUTHORIZED' && /^['"]?0/.test(src.getText(node.right))) hit('tls-check-off', node, 'confirmed', 'Switched off for the whole app');
+      if (left.type === 'MemberExpression') checkCertificates(propName(left), node.right, node);
+      // req.session[req.body.name] = …
+      if (left.type === 'MemberExpression' && left.computed && !propName(left) && /^(?:req|request|ctx|c)\.session$/.test(pathOf(left.object)?.join('.') ?? '')) {
+        const t = taintOf(left.property);
+        if (t && !isChecked(left.property)) hit('session-entry-from-input', node, 'likely', `${named(t)} decides which entry is written`);
+      }
     },
     'Property'(node) {
       const key = keyName(node);
-      if (key === 'rejectUnauthorized' && isFalse(node.value)) hit('tls-check-off', node, 'confirmed');
+      checkCertificates(key, node.value, node);
       if (key === '$regex') {
         const t = taintOf(node.value);
         if (t && !isChecked(node.value)) hit('regex-from-input', node, 'likely', `${named(t)} is used as the pattern`);
@@ -513,7 +546,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
         if (t && !isChecked(node.arguments[0])) hit('regex-from-input', node, 'likely', `${named(t)} is used as the pattern`);
       } else if (name === 'SAXParser' || name === 'DOMParser') return;
       else if (/^[A-Z]/.test(name ?? '') && !/^(URL|URLSearchParams|FormData|Response|Request|NextResponse|Headers|Blob|Buffer|Error|\w*Error|Date|Set|Map|Promise|Array|Object|Function|String|Number)$/.test(name)) {
-        checkMassAssignment(node, node.arguments.slice(0, 1), `new ${name}`);
+        if (!NOT_SAVED.test(name)) checkMassAssignment(node, node.arguments.slice(0, 1), `new ${name}`);
         checkStoredPassword(node, node.arguments.slice(0, 1));
       }
     },
@@ -534,11 +567,13 @@ export function serverRules({ src, taint, hit, file, project, text }) {
         const parts = pieces(node.arguments[0]);
         const list = unwrap(node.arguments[1]);
         const all = usesShell && list?.type === 'ArrayExpression' ? [...parts, ...list.elements.map((e) => ({ node: e }))] : parts;
-        const bad = all.find((p) => p.node && taintOf(p.node) && !isChecked(p.node));
+        const isHarmless = (p) => isFixed(p.node) || isClean(p.node, 'command', textBefore(all, all.indexOf(p)));
+        const bad = all.find((p) => p.node && taintOf(p.node) && !isChecked(p.node) && !isHarmless(p));
+        const open = all.find((p) => p.node && !isHarmless(p));
         const input = bad ? taintOf(bad.node) : null;
         if (input?.by && all.length === 1) hit('ai-can-run-code', node, 'likely', `${named(input)} is run as a command`);
         else if (input) hit('command-injection', node, 'likely', `${named(input)} goes into the command`);
-        else if (usesShell && all.some((p) => p.node && !isFixed(p.node))) hit('command-string-building', node, 'potential', `${shorten(src.getText(all.find((p) => p.node && !isFixed(p.node)).node), 40)} is joined into the command`);
+        else if (usesShell && open) hit('command-string-building', node, 'potential', `${shorten(src.getText(open.node), 40)} is joined into the command`);
       }
       if (module === 'vm' && /^(runInNewContext|runInThisContext|runInContext|Script|compileFunction)$/.test(name) && !isFixed(node.arguments[0])) {
         const t = taintOf(node.arguments[0]);
@@ -600,7 +635,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       checkLoadAll(node, name);
 
       if (/^(create|insert|insertOne|save|add|build|push)$/.test(name) && on) checkStoredPassword(node, node.arguments);
-      if (WRITE_CALLS.test(name) && on && (/^[A-Z]/.test(lastName(on)) || /prisma|db|knex|model|repo|collection/i.test(src.getText(on).slice(0, 60)))) checkMassAssignment(node, node.arguments, name);
+      if (WRITE_CALLS.test(name) && on && !NOT_SAVED.test(lastName(on)) && (/^[A-Z]/.test(lastName(on)) || /prisma|db|knex|model|repo|collection/i.test(src.getText(on).slice(0, 60)))) checkMassAssignment(node, node.arguments, name);
       if (name === 'assign' && on?.name === 'Object' && unwrap(node.arguments[0])?.type === 'Identifier' && isWholeBody(node.arguments[1])) hit('mass-assignment', node, project.hasPowerFields ? 'likely' : 'potential', 'Every field of the request is copied over');
 
       if (BLOCKING.test(name) && handler(node)) hit('blocking-call', node, 'confirmed', `${name}() runs while a request is being answered`);

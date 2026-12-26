@@ -83,6 +83,7 @@ const RAW = [
   ['a.hbs', '{{{comment.text}}}', '{{comment.text}}{{{body}}}'],
   ['a.njk', '{{ comment.text | safe }}', '{{ comment.text }}'],
   ['a.html', '{{ comment.text|linebreaks|safe }}', '{{ price|floatformat:2|safe }}{{ note|escape|linebreaks|safe }}'],
+  ['b.html', "{{ _('Hello <b>%s</b>')|format(user.name)|safe }}", "{{ _('Set to <b>0</b> (off)')|safe }}{{ gettext('Kept for <b>%(days)s</b> days', days=policy.days)|safe }}"],
   ['a.twig', '{{ comment.text|raw }}', '{{ comment.text|e|raw }}'],
   ['a.blade.php', '{!! $comment->text !!}', '{{ $comment->text }}{!! csrf_field() !!}'],
   ['a.svelte', '<p>{@html comment.text}</p>', '<p>{comment.text}</p>'],

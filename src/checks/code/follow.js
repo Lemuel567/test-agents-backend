@@ -1,4 +1,5 @@
 // Follows what visitors send through Java, Kotlin, C#, Go, Ruby and Python: into variables, through the app's own functions, and back.
+import { changeBy, takenBy, usesAfter } from '../cleaned.js';
 import { brief, named } from '../text/reading.js';
 import { walk, resultsOf } from './branches.js';
 import { anyOf, either, givenAt, splitChoice } from './constants.js';
@@ -16,6 +17,7 @@ import { plainOf } from './words.js';
 const NONE = new Set();
 const DECODES = /(?:(?:url|uri|html|xml|percent)\w*[._]?decode|unescape|unquote)[^()]*\(\)$/i;
 const undone = (safeFor) => new Set([...safeFor].filter((use) => !UNDONE.has(use)));
+const REPLACES = /^(?:replace|replaceAll|Replace|ReplaceAll|ReplaceAllString|ReplaceAllLiteralString|gsub!?|sub|tr|delete)$/;
 const UNDONE = new Set(['sql', 'shell', 'file', 'html', 'code', 'search', 'quoted', 'doubled']); // What decoding a value undoes: %27 becomes a quote
 const JVM_LANG = /^(java|kotlin)$/;
 const TEXT_CLASS = /^(?:java\.lang\.)?(?:String|StringBuilder|StringBuffer)$/; // new String(x) is still x.
@@ -356,7 +358,7 @@ export function follow(app, fn, visit, start = null) {
   const callOf = (v, n, on) => {
     const step = n === 0 ? v : v.steps[n - 1];
     const path = shortPath(pathOf(v, n), lang);
-    if (isPython && ((path === 're.sub()' && /\[\^/.test(textIn(step.args[0]) ?? '')) || givesNumber(step))) return []; // Only the signs that are meant stay.
+    if (isPython && givesNumber(step)) return [];
     const targets = isHarmless(path, lang) && !(isPython && n === 0) ? null : app.find(v, n, fn, typeOf);
     if (!targets || (!targets.length && isHarmless(path, lang))) return [];
     if (targets.length) {
@@ -377,7 +379,13 @@ export function follow(app, fn, visit, start = null) {
     if (step.kind === 'new' && !step.isList && list.length && !TEXT_CLASS.test(step.name)) return list.map((x) => ({ ...x, isWhole: false, isObject: true, type: step.name }));
     if (DECODES.test(path)) return list.map((x) => ({ ...x, safeFor: undone(x.safeFor) })); // Quotes that were taken out before can come back.
     const cleaned = [...cleansFor(path, lang), ...quotesIn(path, step)];
+    const change = changeIn(path, v, n);
+    if (change) list = list.map((x) => withoutSigns(x, change));
     return cleaned.length ? add(list, cleaned) : list;
+  };
+  const withoutSigns = (x, change) => {
+    const gone = takenBy(change, x.gone);
+    return { ...x, gone, safeFor: new Set([...x.safeFor, ...usesAfter(gone)]) };
   };
   const handedBack = (x, target, step) => {
     if (x.index === undefined) return [x];
@@ -397,6 +405,27 @@ export function follow(app, fn, visit, start = null) {
     if (!all.length || all.some((parts) => parts?.length !== count)) return null;
     return Array.from({ length: count }, (_, k) => targets.flatMap((target, i) => all[i][k].flatMap((x) => handedBack(x, target, step))));
   };
+  // What a replacement does with a text: name.replaceAll("[^a-z]", ""), re.sub("[^a-z]", "", name), Regex.Replace(name, "[^a-z]", ""), name.gsub(/[^a-z]/, "")
+  const changeIn = (path, v, n) => {
+    const step = n === 0 ? v : v.steps[n - 1];
+    if (!step.args || !REPLACES.test(step.name)) return null;
+    if (/^(?:delete|tr)$/.test(step.name)) { // Ruby: name.delete("^a-z")
+      const signs = textIn(step.args[0]);
+      return lang === 'ruby' && signs ? changeBy({ pattern: `[${signs.replace(/[\]\\]/g, '\\$&')}]`, by: textIn(step.args[1]) ?? '' }) : null;
+    }
+    const isGo = /^ReplaceAll(?:Literal)?String$/.test(step.name); // regexp.MustCompile("[^a-z]").ReplaceAllString(name, "")
+    const at = isGo ? 0 : /^(?:strings|Regex)\./.test(path) ? 1 : 0;
+    const what = isGo ? (n > 1 ? v.steps[n - 2] : n === 1 ? v : null)?.args?.[0] : step.args[at];
+    const by = /^(?:string|String)\.Empty$/.test(textOf(step.args[at + 1])) ? '' : textIn(step.args[at + 1]);
+    if (by === null) return null;
+    const inside = what?.length === 1 ? what[0] : null;
+    const isPattern = isGo || path === 're.sub()' || /^Regex\./.test(path) || (lang === 'java' && step.name === 'replaceAll') || (lang === 'ruby' && inside?.word?.v === '/')
+      || inside?.name === 'Regex' || inside?.steps?.[0]?.name === 'toRegex';
+    const text = inside?.name === 'Regex' ? textIn(inside.args?.[0]) : inside?.steps?.length && !isPattern ? null : textIn(what);
+    if (text === null) return null;
+    return changeBy({ ...(isPattern ? { pattern: text } : { text }), by, isAll: lang !== 'ruby' || step.name === 'gsub' });
+  };
+  const textOf = (arg) => (arg?.length === 1 && arg[0].kind === 'name' ? [arg[0].name, ...arg[0].steps.map((s) => s.name)].join('.') : '');
   // name.replace("'", "''"), strings.ReplaceAll(name, "'", "''"), re.sub("['\"]", "", name)
   const quotesIn = (path, step) => {
     if (!/^(?:replace|replaceAll|Replace|ReplaceAll|gsub|sub|tr|delete)$/.test(step.name)) return [];

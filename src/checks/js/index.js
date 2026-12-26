@@ -8,12 +8,15 @@ import { answersGraphql, numberArguments } from '../project/graphql.js';
 import { browserRules } from './browser.js';
 import { bugRules, labelRules, reactRules } from './bugs.js';
 import { commonRules } from './common.js';
+import { copyRules } from './copies.js';
 import { CORE, NOT_FOR_TYPESCRIPT, noteFor } from './core.js';
 import { factRules } from './facts.js';
 import { habitRules } from './habits.js';
 import { createLinks, handoverRules } from './handover.js';
 import { integrityRules } from './integrity.js';
 import { logicRules } from './logic.js';
+import { patternRules } from './patterns.js';
+import { randomRules, tellAcrossFiles } from './random.js';
 import { serverRules } from './server.js';
 import { sideOf, usesReact } from './side.js';
 import { createTaint } from './taint.js';
@@ -68,7 +71,7 @@ const plugin = {
           'TSModuleDeclaration'(node) { current.declaredRanges.push([node.loc.start.line, node.loc.end.line]); },
         }];
         if (!file.isTest) {
-          parts.push(commonRules(env), bugRules(env), integrityRules(env));
+          parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env));
           parts.push(handoverRules(env));
           if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env));
           if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env));
@@ -108,7 +111,7 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart, hasEleme
 }
 
 const linter = new Linter({ configType: 'flat' });
-const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {} });
+const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {}, randoms: {}, codesFrom: [] });
 
 // Reads one script. When a rule cannot handle the code, it is left out, so that the others still do their work.
 function verify(code, options, filename, start) {
@@ -146,6 +149,12 @@ function attempts(file, script) {
   if (isTs) return [first, { ...first, jsx: !first.jsx }];
   const others = ['module', 'commonjs', 'script'].filter((t) => t !== type && !(isModule && t !== 'module'));
   return [first, ...others.map((sourceType) => ({ ...first, sourceType })), { typescript: true, jsx: true, sourceType: 'module' }];
+}
+
+// Old proposals that only Babel understands: ::this.save, list::first(), export Note from './Note'. Every line stays where it is.
+function withoutProposals(code) {
+  return code.replace(/(^|[\s({[,=:>&|?;!])::(?=[A-Za-z_$])/gm, '$1  ').replace(/([\w$)\]])::(?=[A-Za-z_$])/g, '$1||')
+    .replace(/^([ \t]*export\s+)([A-Za-z_$][\w$]*)(\s*,\s*\{[^{}]*\})?(\s+from\s*['"])/gm, (_, start, name, others = '', end) => `${start}{ default as ${name}${others.replace(/^\s*,\s*\{/, ', ')}${others ? '' : ' }'}${end}`);
 }
 
 function definesNames(text) {
@@ -231,14 +240,16 @@ export default {
         const hasElements = HAS_ELEMENTS.test(script.code);
         let messages = [];
         let failure = null;
-        for (const attempt of attempts(file, script)) {
+        const tries = attempts(file, script).map((a) => ({ ...a, code: script.code }));
+        const plainer = withoutProposals(script.code);
+        for (const attempt of plainer === script.code ? tries : [...tries, ...tries.map((a) => ({ ...a, code: plainer }))]) {
           const start = () => {
             hits.length = 0;
             Object.assign(fileFacts, noFacts());
             current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, graphql, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
           };
           const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
-          messages = verify(script.code, { ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart), hasElements, isReact }, name, start);
+          messages = verify(attempt.code, { ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart), hasElements, isReact }, name, start);
           const fatal = messages.find((m) => m.fatal);
           if (!fatal) {
             failure = null;
@@ -324,6 +335,7 @@ export default {
       waiting.push(...unsure);
     }
     for (const { item, name } of waiting) if (!shared.has(name) && !outsideScripts) report(item);
+    tellAcrossFiles(facts, links.locate, report);
     guard.tell(note);
     project.facts = facts;
   },

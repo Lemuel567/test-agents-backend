@@ -10,27 +10,35 @@ const PUBLIC_PREFIX = /^(VITE_|REACT_APP_|NEXT_PUBLIC_|EXPO_PUBLIC_|VUE_APP_|NUX
 const DATABASE = /^(mysql2?(\/promise)?|pg|mongoose|mongodb|sequelize|knex|sqlite3|better-sqlite3|typeorm|@prisma\/client|mssql|oracledb|cassandra-driver)$/;
 
 export function browserRules({ src, taint, hit, side, file, text, project }) {
-  const { taintOf, isFixed, isChecked, pieces, findVariable, importOf } = taint;
+  const { taintOf, isFixed, isCleaner, isChecked, isClean, pieces, findVariable, importOf, putInto } = taint;
 
   // Text that ends up as HTML: a visitor's value is worst, any other changing value still needs a look.
   function checkHtml(value, node, where) {
     const changing = [];
-    const collect = (v, depth = 0) => {
+    let isAware = false; // Something in this text is cleaned, so its writer thought about it.
+    const collect = (v, depth = 0, before = '') => {
       const n = unwrap(v);
       if (!n || depth > 6) return;
       if (n.type === 'ConditionalExpression') {
-        collect(n.consequent, depth + 1);
-        collect(n.alternate, depth + 1);
+        collect(n.consequent, depth + 1, before);
+        collect(n.alternate, depth + 1, before);
         return;
       }
       if (n.type === 'LogicalExpression') {
-        collect(n.left, depth + 1);
-        collect(n.right, depth + 1);
+        if (n.operator !== '&&') collect(n.left, depth + 1, before);
+        collect(n.right, depth + 1, before);
         return;
       }
       const call = n.type === 'CallExpression' ? n : null;
       const name = calleeName(call);
-      if (name === 'join') return void collect(receiverOf(call), depth + 1);
+      if (name === 'join') {
+        const list = unwrap(receiverOf(call));
+        const variable = list?.type === 'Identifier' ? findVariable(list) : null;
+        const added = variable?.defs[0]?.node.init?.type === 'ArrayExpression' ? variable.references.flatMap((r) => putInto(r.identifier)) : [];
+        if (!added.length) return void collect(list, depth + 1);
+        for (const piece of added) collect(piece, depth + 1);
+        return;
+      }
       if (name === 'map') {
         const fn = unwrap(call.arguments[0]);
         if (!isFunction(fn)) return;
@@ -39,16 +47,21 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
         return;
       }
       if (n.type === 'TemplateLiteral' || (n.type === 'BinaryExpression' && n.operator === '+')) {
-        for (const p of pieces(n)) if (p.node) collect(p.node, depth + 1);
+        let text = before;
+        for (const p of pieces(n)) {
+          if (p.node) collect(p.node, depth + 1, text);
+          text += p.text ?? 'x';
+        }
         return;
       }
-      if (!isFixed(n)) changing.push(n);
+      if (isFixed(n) ? isCleaner(n) : isClean(n, 'page', before)) isAware = true;
+      else if (!isFixed(n)) changing.push(n);
     };
     collect(value);
     if (!changing.length) return;
     const bad = changing.find((c) => taintOf(c) && !isChecked(c));
     if (bad) hit('xss-from-input', node, 'likely', `${taintOf(bad).from} is put into ${where}`);
-    else hit('html-from-variable', node, 'likely', `${shorten(src.getText(changing[0]), 40)} is put into ${where}`);
+    else hit('html-from-variable', node, isAware ? 'potential' : 'likely', `${shorten(src.getText(changing[0]), 40)} is put into ${where}${isAware ? ', next to values that are cleaned' : ''}`);
   }
 
   // AsyncStorage is the storage of React Native: a file on the phone.
@@ -96,6 +109,7 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
       const path = pathOf(node.callee) ?? [];
       if (path.join('.') === 'document.write' || path.join('.') === 'document.writeln') checkHtml(node.arguments[0], node, 'the page');
       if (name === 'insertAdjacentHTML') checkHtml(node.arguments[1], node, 'the page');
+      if (name === 'execCommand' && /^insertHTML$/i.test(staticString(node.arguments[0]) ?? '') && node.arguments[2]) checkHtml(node.arguments[2], node, 'the page');
       if (/^(html|append|prepend|after|before)$/.test(name ?? '') && node.arguments.length === 1 && on && isJquery(on)) {
         const arg = unwrap(node.arguments[0]);
         const isMarkup = name === 'html' || pieces(arg).some((p) => /<[a-z]/i.test(p.text ?? ''));
@@ -119,6 +133,12 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
         if (/[?&](password|passwd|pwd|pass)=/i.test(address)) hit('password-in-address', node, 'confirmed');
         if (!project.hasPackage('react-native') && /^http:\/\/(?!localhost|127\.|0\.0\.0\.0|10\.|192\.168\.)[\w.-]+\.\w+/.test(address)) hit('site-mixed-content', node, 'likely', `${/^http:\/\/[^/]+/.exec(address)[0]} is not encrypted`);
       }
+    },
+    // React.createElement('p', { dangerouslySetInnerHTML: { __html: text } })
+    'Property'(node) {
+      if (keyName(node) !== 'dangerouslySetInnerHTML' || node.parent.type !== 'ObjectExpression') return;
+      const html = getProp(node.value, '__html');
+      if (html) checkHtml(html.value, node, 'the page');
     },
     'JSXAttribute'(node) {
       if (node.name.name !== 'dangerouslySetInnerHTML') return;

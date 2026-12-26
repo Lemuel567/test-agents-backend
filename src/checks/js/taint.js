@@ -2,7 +2,9 @@
 import { createAnswers } from './answers.js';
 import { calleeName, codeOf, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap } from './ast.js';
 import { createCallFinder } from './calls.js';
+import { limitsLength } from './limits.js';
 import { isVisitorsType } from './request-types.js';
+import { createSigns, isEnough } from './signs.js';
 
 const REQUEST = /^_?(req|request|Request)$/;
 const REQUEST_TYPE = /^(Request|NextRequest|FastifyRequest|NextApiRequest|IncomingMessage|HttpRequest|ExpressRequest|AuthRequest|AuthenticatedRequest|RequestWithUser)$/;
@@ -14,13 +16,19 @@ const READERS = { __proto__: null, json: 'body', formData: 'body', text: 'body',
 const TO_SAFE = /^(Number|parseInt|parseFloat|BigInt|Boolean|Symbol|isNaN|isFinite|ObjectId|hash|hashSync|compare|compareSync|verify|sign|randomUUID|randomBytes|createHash|digest|includes|startsWith|endsWith|indexOf|lastIndexOf|test|has|every|some|localeCompare|getTime|charCodeAt|codePointAt|toFixed)$/;
 const CLEANERS = /escape|saniti[sz]e|purify|encodeuri|htmlentities|stripTags|validator|slugify|^xss$|^esc$|^clean|^h$|nl2br/i;
 const VALIDATORS = /^(parse|parseAsync|safeParse|safeParseAsync|validate|validateAsync|validateSync|cast|validated|valid|matchedData|pick|create|assert|is|decode)$/;
-const PASS_THROUGH = /^(decodeURIComponent|decodeURI|unescape|atob|String|entries|values|keys|from|fromEntries|assign|join|resolve|normalize|format|concat|stringify|structuredClone|cloneDeep|merge|extend|all)$/;
+const DECODES = /^(?:decodeURIComponent|decodeURI|unescape|atob)$/; // These can bring back what was taken out before.
+const PASS_THROUGH = /^(String|entries|values|keys|from|fromEntries|assign|join|resolve|normalize|format|concat|stringify|structuredClone|cloneDeep|merge|extend|all)$/;
 // Something that compares a request with a schema before the code behind it runs.
 export const SCHEMA = /valid|schema|celebrate|\bjoi\b|\bzod\b|\byup\b|\bajv\b|\b(?:check|body|param|query)\(\s*['"[]/i;
 const SCHEMA_CALL = /\b[\w.]*(?:valid|schema)\w*(?:\.\w+)?\(\s*(?:\w+,\s*)?(?:req|request|ctx\.request)\.(?:body|query|params)\b|\.(?:parse|safeParse|parseAsync|safeParseAsync)\(\s*(?:req|request)\.(?:body|query|params)\b|validationResult\(/i;
 const AI_TOOLS = /['"](?:ai|genkit|fastmcp|llamaindex|langchain|@ai-sdk|@openai\/agents|@modelcontextprotocol|@langchain|@anthropic-ai|@mastra|@llamaindex)(?:[/-][\w./-]+)?['"]/;
 const WRAPS = /async|catch|wrap|try|handler/i;
 const ASKS = /(?:includes|has|test|indexOf|isNaN|isInteger|isMongoId|isUUID|is(?:Valid|Safe|Allowed|Trusted|Known)\w*|isInt|isAlphanumeric|isNumeric|hasOwn|match|exec)\(\s*([A-Za-z_.]+,\s*)?/g;
+// full.startsWith(folder), path.relative(folder, full), name.includes('..'), part === '..', /\.\./.test(name)
+const KEPT_INSIDE = /\.startsWith\((?!\s*['"`][^'"`]{0,2}['"`]\s*\))|\.indexOf\((?!\s*['"`][^'"`]{0,2}['"`]\s*[,)])[^()]*\)\s*[!=]==?\s*0|path\.relative\(|realpath|(?:\b(?:includes|indexOf|startsWith|search|match|has|test|exec)\(\s*|[!=]==?\s*)['"`/][^'"`\n]{0,12}\.\.|['"`]\.\.[\\/]*['"`]\s*[!=]==?|\/[^/\n]{0,30}\\\.(?:\\\.|\{2)[^\n]{0,30}\/[a-z]*\.(?:test|exec)\(/;
+// url.startsWith('https://…'), new URL(url).hostname === HOST, ALLOWED.includes(hostname), isPrivate(host)
+const KEPT_AMONG_KNOWN = /\.startsWith\(|\.indexOf\((?!\s*['"`][^'"`]{0,8}['"`]\s*[,)])[^()]*\)\s*[!=]==?\s*0|isSafe|isValidUrl|allowed|whitelist|allowlist|\b(?:hostname|host|origin)\b\)?\s*(?:[!=]==?|\??\.(?:endsWith|match|includes)\()|[!=]==?\s*[^;\n&|]{0,80}\.(?:hostname|host|origin)\b|\b\w*(?:includes|has|test|exec|isIP|lookup|resolve\w*|allow\w*|block\w*|den(?:y|ied)|safe|valid\w*|check\w*|private\w*|local\w*|assert\w*|verify\w*|ensure\w*)\([^()\n]{0,80}\b(?:hostname|host|origin)\b/i;
+const MOST_STEPS = 1_500_000; // for one file. A large file that people wrote needs less than 100,000.
 const ADDS = /^(push|unshift|add|append|set|enqueue)$/;
 const LISTS = /^(map|forEach|filter|flatMap|find|findIndex|some|every|sort)$/;
 
@@ -28,7 +36,9 @@ const LISTS = /^(map|forEach|filter|flatMap|find|findIndex|some|every|sort)$/;
 // answers: what functions of other files give back. See answers.js.
 // graphql: { numbers }, the arguments that can only be a number, or null when the app does not answer GraphQL questions.
 export function createTaint(sourceCode, { side, project, path = '', given, checked, answers, hasSchemas = false, graphql = null }) {
+  let steps = 0;
   let cache = new Map();
+  let found = new Map(); // The input in calls and in values that were handed over. Without it, f(g(h(x))) is looked at again and again.
   let active = new Set();
   let supposed = null; // What variables hold while an answer is worked out
   const make = (kind, from, clean = '') => ({ kind, from, clean });
@@ -303,23 +313,52 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
   // The input in a value, with the checks it went through in this function.
   function open(value) {
     const t = taintOf(value);
-    if (!t || isChecked(value)) return null;
-    const flags = ['nosql', 'path', 'url'].filter((what) => isChecked(value, what));
-    return flags.length ? cleaned(t, flags.join(' ')) : t;
+    if (!t) return null;
+    const key = `open ${value.range[0]} ${value.range[1]}`;
+    if (!found.has(key)) found.set(key, openOf(value, t));
+    return found.get(key);
   }
+  function openOf(value, t) {
+    if (isChecked(value)) return null;
+    const flags = ['nosql', 'path', 'url'].filter((what) => isChecked(value, what));
+    const words = [...flags, ...signs.goneIn(value, taintOf), ...(isShort(value) ? ['short'] : [])];
+    return words.length ? cleaned(t, words.join(' ')) : t;
+  }
+
+  // A text that was cut, or whose length was looked at in this function
+  const isShort = (value) => {
+    const fn = enclosingFunction(value);
+    return limitsLength(fn ? codeOf(sourceCode, fn) : sourceCode.getText(value));
+  };
 
   // Works something out as if variables held these values, and forgets it again.
   function suppose(values, work) {
-    const before = { cache, active, arrivals, arriving, written, supposed };
-    [cache, active, arrivals, arriving, written, supposed] = [new Map(), new Set(), new Map(), new Set(), new Map(), values];
+    const before = { cache, found, active, arrivals, arriving, written, supposed };
+    [cache, found, active, arrivals, arriving, written, supposed] = [new Map(), new Map(), new Set(), new Map(), new Set(), new Map(), values];
     try {
       return work();
     } finally {
-      ({ cache, active, arrivals, arriving, written, supposed } = before);
+      ({ cache, found, active, arrivals, arriving, written, supposed } = before);
     }
   }
   const answerOf = createAnswers({ src: sourceCode, suppose, open });
   const finder = createCallFinder({ taint: { importOf, findVariable }, file: { path }, project });
+  const signs = createSigns({ findVariable, isFixed, ownFunction: finder.ownFunction });
+
+  // What a value can no longer hold, here and where it came from. See signs.js.
+  const wordsOf = (node) => {
+    const t = taintOf(node);
+    return new Set([...(t?.clean.split(' ') ?? []), ...signs.goneIn(node, t ? taintOf : undefined)]);
+  };
+  // Whether a value was cleaned well enough for a use: 'path', 'page', 'command' or 'query'. before is the fixed text in front of it.
+  const isClean = (node, use, before) => isEnough(wordsOf(node), use, before);
+
+  // new URL(address).pathname never holds "..", because the rules for addresses take it out.
+  function isAddress(node) {
+    const n = unwrap(node);
+    if (n?.type === 'Identifier') return isAddress(findVariable(n)?.defs[0]?.node?.init ?? null);
+    return (n?.type === 'NewExpression' && n.callee.name === 'URL') || propName(n) === 'nextUrl';
+  }
 
   // What a function of the app gives back for the values in this call. Undefined when it is not a function of the app.
   function ofAnswer(call, part = null) {
@@ -417,7 +456,7 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
             const part = key ? partOf(init, key) : undefined;
             if (key && isRequest(init)) result = side !== 'browser' && PARTS[key] ? requestPart(init, key, `${init.name}.${key}`) : null;
             else if (part !== undefined) result = part;
-            else if (result && key) result = { ...result, from: extend(result.from, key) };
+            else if (result && key) result = { ...result, from: extend(result.from, key), clean: key === 'pathname' && isAddress(init) ? `${result.clean} path` : result.clean };
           }
         } else if ((loop?.type === 'ForOfStatement' || loop?.type === 'ForInStatement') && loop.left === declaration) {
           result = loop.await && side !== 'browser' && isRequest(loop.right) ? make('body', `the body of ${unwrap(loop.right).name}`) : taintOf(loop.right);
@@ -436,6 +475,15 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
     active.delete(v);
     cache.set(v, result);
     return result;
+  }
+
+  // What this line adds to a list or an object: list.push(value), options.name = value
+  function putInto(id) {
+    const part = id.parent;
+    if (part?.type !== 'MemberExpression' || part.object !== id) return [];
+    const use = part.parent;
+    if (use.type === 'CallExpression' && use.callee === part) return ADDS.test(propName(part) ?? '') ? use.arguments.map((a) => (a.type === 'SpreadElement' ? a.argument : a)) : [];
+    return use.type === 'AssignmentExpression' && use.left === part ? [use.right] : [];
   }
 
   // list.push(value), names.add(value). Not for lists that all visitors share: what one of them puts there does not come out where it went in.
@@ -489,6 +537,10 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
     if (answer !== undefined) return answer;
     if (name === 'basename') return cleaned(firstOf(n.arguments), 'path');
     if (VALIDATORS.test(name) && !(on?.type === 'Identifier' && /^(JSON|qs|querystring|url|path|Object|cookie)$/.test(on.name))) return cleaned(firstOf(n.arguments), 'nosql mass');
+    if (DECODES.test(name)) {
+      const t = firstOf(n.arguments);
+      return t && { ...t, clean: 'nosql' };
+    }
     if (name === 'parse' || (PASS_THROUGH.test(name) && (!on || on.type === 'Identifier'))) {
       const t = firstOf(n.arguments);
       if (t) return name === 'String' || name === 'join' || name === 'stringify' || name === 'format' ? cleaned(t, 'nosql') : t;
@@ -501,7 +553,7 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
 
   function taintOf(node) {
     const n = unwrap(node);
-    if (!n) return null;
+    if (!n || ++steps > MOST_STEPS) return null;
     switch (n.type) {
       case 'Identifier': {
         const v = findVariable(n);
@@ -519,14 +571,14 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
         const part = name ? partOf(object, name) : undefined;
         if (part !== undefined) return part;
         const t = taintOf(object);
-        return t && name ? { ...t, from: extend(t.from, name) } : t;
+        return t && name ? { ...t, from: extend(t.from, name), clean: name === 'pathname' && isAddress(object) ? `${t.clean} path` : t.clean } : t;
       }
       case 'TemplateLiteral':
         return cleaned(firstOf(n.expressions), startsFixed(n) ? 'nosql url' : 'nosql');
       case 'BinaryExpression':
         return n.operator === '+' ? cleaned(firstOf([n.left, n.right]), startsFixed(n) ? 'nosql url' : 'nosql') : null;
-      case 'LogicalExpression':
-        return firstOf([n.left, n.right]);
+      case 'LogicalExpression': // a && b is b, or something empty
+        return n.operator === '&&' ? taintOf(n.right) : firstOf([n.left, n.right]);
       case 'ConditionalExpression':
         return firstOf([n.consequent, n.alternate]);
       case 'AssignmentExpression':
@@ -541,8 +593,12 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
         return firstOf(n.properties.map((p) => (p.type === 'Property' ? p.value : p)));
       case 'NewExpression':
         return /^(URL|URLSearchParams|String|Array)$/.test(n.callee.name ?? '') ? firstOf(n.arguments) : null;
-      case 'CallExpression':
-        return ofCall(n);
+      case 'CallExpression': {
+        if (found.has(n)) return found.get(n);
+        const t = ofCall(n);
+        if (t) found.set(n, t); // Nothing is only for now, while a variable is being worked out.
+        return t;
+      }
       default:
         return null;
     }
@@ -565,7 +621,7 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
       case 'ConditionalExpression':
         return isFixed(n.consequent, depth + 1) && isFixed(n.alternate, depth + 1);
       case 'LogicalExpression':
-        return isFixed(n.left, depth + 1) && isFixed(n.right, depth + 1);
+        return (n.operator === '&&' || isFixed(n.left, depth + 1)) && isFixed(n.right, depth + 1);
       case 'MemberExpression': {
         const p = pathOf(n);
         if (p?.[0] === 'process' && p[1] === 'env') return true;
@@ -589,14 +645,14 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
         if (declarator.id.type !== 'Identifier') return false;
         if (!declarator.init) return false;
         active.add(v);
-        const ok = isFixed(declarator.init, depth + 1) && v.references.every((r) => !r.isWrite() || r.init || isFixed(r.writeExpr, depth + 1));
+        const ok = isFixed(declarator.init, depth + 1) && v.references.every((r) => (r.isWrite() ? r.init || isFixed(r.writeExpr, depth + 1) : putInto(r.identifier).every((a) => isFixed(a, depth + 1))));
         active.delete(v);
         return ok;
       }
       case 'CallExpression': {
         const name = calleeName(n) ?? '';
         if (/^(Number|parseInt|parseFloat|toFixed|now|getTime|getFullYear|getMonth|getDate|round|floor|ceil|random|randomUUID|uuidv4|nanoid|toLocaleDateString|toLocaleTimeString|toISOString|encodeURIComponent)$/.test(name)) return true;
-        if (CLEANERS.test(name) || CLEANERS.test(pathOf(receiverOf(n))?.at(-1) ?? '')) return true;
+        if (isCleaner(n)) return true;
         const on = receiverOf(n);
         if (name === 'join' && on) return isFixed(on, depth + 1);
         if ((name === 'map' || name === 'fill') && on) {
@@ -613,10 +669,13 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
     }
   }
 
-  // Whether a visitor can only choose what comes after the address: `https://api.example/users/${id}`.
+  // escapeHtml(name), DOMPurify.sanitize(text)
+  const isCleaner = (n) => n.type === 'CallExpression' && [calleeName(n), pathOf(receiverOf(n))?.at(-1)].some((name) => CLEANERS.test(name ?? ''));
+
+  // Whether a visitor can only choose what comes after the address: `https://api.example/users/${id}`, or `?page=${n}` of this page.
   function startsFixed(node) {
     const first = pieces(node).find((p) => p.node || p.text);
-    return first?.node ? isFixed(first.node) : /^https?:\/\/[^/]+\/|^\/[^/]/.test(first?.text ?? '');
+    return first?.node ? isFixed(first.node) : /^https?:\/\/[^/]+\/|^\/[^/]|^[?#]/.test(first?.text ?? '');
   }
 
   // Splits joined text into fixed pieces { text } and changing pieces { node }.
@@ -680,12 +739,12 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
     return found;
   }
 
-  // Whether the surrounding function compares the value with a list, a pattern or a type before using it.
-  function isChecked(node, what = '') {
+  // Whether the surrounding function compares the value with a list, a pattern or a type before using it. until: only what stands before this place counts.
+  function isChecked(node, what = '', until = Infinity) {
     const fn = enclosingFunction(node);
     const holder = fn ?? sourceCode.ast;
     const area = codeOf(sourceCode, holder);
-    const passes = (places) => places.some((at) => decides(holder.range[0] + at + Math.max(0, area.slice(at, at + 4).search(/\w/)), node));
+    const passes = (places) => places.some((at) => holder.range[0] + at < until && decides(holder.range[0] + at + Math.max(0, area.slice(at, at + 4).search(/\w/)), node));
     const names = new Set([sourceCode.getText(unwrap(node))]);
     const t = taintOf(node);
     if (t) names.add(t.from);
@@ -693,8 +752,8 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
       if (!name || name.length > 80) continue;
       if (passes(askedAbout(name, area, holder))) return true;
       if (what === 'nosql' && passes(typeAsked(name, area))) return true;
-      if (what === 'path' && /\.startsWith\(|path\.relative\(|['"]\.\.['"/]|realpath/.test(area)) return true;
-      if ((what === 'url' || what === 'redirect') && /\.startsWith\(|\.hostname|\.host\b|\.origin\b|isSafe|isValidUrl|allowed|whitelist|allowlist/i.test(area)) return true;
+      if (what === 'path' && KEPT_INSIDE.test(area)) return true;
+      if ((what === 'url' || what === 'redirect') && KEPT_AMONG_KNOWN.test(area)) return true;
     }
     return false;
   }
@@ -702,5 +761,5 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
   // How a value is called in a report, with the place it was sent from when that is somewhere else.
   const named = (t) => `${t.from}${t.by ? ` from ${t.by}` : ''}${t.via ? ` (sent ${t.via.file === path ? 'from' : `by ${t.via.file},`} line ${t.via.line})` : ''}`;
 
-  return { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest, handover, answerOf, namesOf, isHanded: (name) => Boolean(given?.has(name)), named };
+  return { taintOf, isFixed, isCleaner, isChecked, isClean, wordsOf, pieces, importOf, findVariable, isRequest, handover, answerOf, namesOf, putInto, isHanded: (name) => Boolean(given?.has(name)), named };
 }

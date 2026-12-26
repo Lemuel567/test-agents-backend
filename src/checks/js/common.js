@@ -1,11 +1,10 @@
-// Flaws that matter wherever the code runs: secrets, logins written into code, predictable codes, fixed addresses.
-import { ancestor, calleeName, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
+// Flaws that matter wherever the code runs: secrets, logins written into code, fixed addresses.
+import { ancestor, calleeName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
 import { COLUMN_NAME, isDefaultSecret, isSearchPattern, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { slowPart } from '../slow-pattern.js';
 
 const PASSWORD = /^(user_?|new_?|plain_?|raw_?|stored_?|saved_?|entered_?|input_?|admin_?)?(password|passwd|pwd|pass)$/i;
 const USER_FIELD = /^(user_?name|user|email|login|admin|role)$/i;
-const CODE_NAME = /token|secret|password|passwd|\botp\b|otp$|^otp|\bpin\b|pin_?code|session_?id|api_?key|reset_?code|verif\w*code|auth_?code|invite_?code|nonce|salt/i;
 
 export function commonRules({ src, taint, hit, side, file, text }) {
   const { importOf, findVariable, isFixed, taintOf, named } = taint;
@@ -65,13 +64,11 @@ export function commonRules({ src, taint, hit, side, file, text }) {
       if (!name || !node.init) return;
       const value = staticString(node.init);
       if (value !== null) reportSecret(name, value, node);
-      checkRandom(name, node.init, node);
     },
     'AssignmentExpression'(node) {
       const name = last(node.left);
       const value = staticString(node.right);
       if (value !== null) reportSecret(name, value, node);
-      checkRandom(name, node.right, node);
     },
     'Property'(node) {
       const name = keyName(node);
@@ -83,18 +80,11 @@ export function commonRules({ src, taint, hit, side, file, text }) {
         if (isSession && value) hit('hardcoded-secret', node, 'confirmed', 'The key that protects sessions is written out', [value]);
         // The search box of a documentation site sends this key along, so it is made to be public: algolia: { appId, apiKey, indexName }
         else if (name !== 'apiKey' || !['appId', 'indexName'].every((n) => node.parent.properties.some((p) => p.type === 'Property' && keyName(p) === n))) reportSecret(name, value, node);
-      } else checkRandom(name, node.value, node);
+      }
     },
     'PropertyDefinition'(node) {
       const value = staticString(node.value);
       if (value !== null && keyName(node)) reportSecret(keyName(node), value, node);
-    },
-    'ReturnStatement'(node) {
-      const fn = enclosingFunction(node);
-      if (node.argument) checkRandom(functionName(fn) ?? '', node.argument, node);
-    },
-    'ArrowFunctionExpression'(node) {
-      if (node.body.type !== 'BlockStatement') checkRandom(functionName(node) ?? '', node.body, node);
     },
     'LogicalExpression'(node) {
       if (node.operator === '&&') return;
@@ -169,16 +159,5 @@ export function commonRules({ src, taint, hit, side, file, text }) {
     if (node?.type !== 'Identifier') return false;
     const v = findVariable(node);
     return Boolean(v?.references.some((r) => r.isWrite() && r.writeExpr && /hash|md5|sha\d|digest|crypt|argon/i.test(src.getText(r.writeExpr))));
-  }
-
-  function checkRandom(name, value, node) {
-    if (!CODE_NAME.test(name) || /design|css|style|color|type|name$|length|count|index/i.test(name)) return;
-    const code = src.getText(value);
-    if (code.length > 600 || !/Math\.random\(\)/.test(code)) return;
-    if (isFunction(unwrap(value)) || /=>\s*\{/.test(code)) return;
-    // Some "nonces" only have to be different each time. A plain number, for example, makes a page draw itself again.
-    const isNonce = /nonce/i.test(name) && !/token|secret|password|key/i.test(name);
-    if (isNonce && /^Math\.random\(\)$/.test(code)) return;
-    hit('predictable-token', node, isNonce && !/Content-Security-Policy|script-src|openid|id_token|oauth/i.test(text) ? 'potential' : 'likely', `"${name}" comes from Math.random()`);
   }
 }
