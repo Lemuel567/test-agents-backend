@@ -433,3 +433,14 @@ Log.i("Login", "user ${user.id}")
 
 == [android kotlin] phone-open-part
 val settings = getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+== archive-path
+val folder = Path.of("uploads").toAbsolutePath().normalize()
+val target = folder.resolve(entry.name).normalize()
+require(target.startsWith(folder)) { "This file is outside the folder" }
+
+== replaced-once
+text = text.replace("<", "&lt;") // replace() changes every match, replaceFirst() only one
+
+== link-blocklist
+if (!Regex("(?i)(https?://|mailto:).*").matches(link)) link = "#"

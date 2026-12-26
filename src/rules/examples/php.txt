@@ -765,3 +765,11 @@ jobs:
 
 == [symfony] personal-data-in-logs
 $this->logger->info('Login of user ' . $user->getId());
+
+== archive-path
+$zip->extractTo($folder); // keeps every file inside the folder
+
+== link-blocklist
+if (!in_array(strtolower((string) parse_url($link, PHP_URL_SCHEME)), ['https', 'http', 'mailto'], true)) {
+    $link = '#';
+}

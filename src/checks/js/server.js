@@ -442,7 +442,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     if (!typed.length) return;
     const stored = typed.find((value) => html.isStored(value));
     const shown = shorten(src.getText(stored ?? typed[0]), 40);
-    hit('html-from-variable', node, stored && !isAware ? 'likely' : 'potential', `${shown} is written into the page${isAware ? ', next to values that are cleaned' : ''}`, undefined, `import escapeHtml from 'escape-html';\nres.send(\`<p>\${escapeHtml(${/^[\w$.?]+$/.test(shown) ? shown : 'comment.text'})}</p>\`);`);
+    hit('html-from-variable', node, stored && !isAware ? 'likely' : 'potential', `${shown} is written into the page${isAware ? ', next to values that are cleaned' : ''}`);
   }
 
   function checkErrorDetails(call, name) {

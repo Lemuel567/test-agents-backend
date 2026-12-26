@@ -64,6 +64,9 @@ const SAMPLES = {
   'react-scripts': ['src/api.js', "fetch('/api/orders').then((a) => document.body.append(a.status))\n", pack({ 'react-scripts': '5' })],
   browser: ['js/orders.js', "document.querySelector('form').addEventListener('submit', save)\n"],
   express: ['routes/orders.js', "module.exports = (req, res) => { res.send('ok') }\n"],
+  koa: ['routes/orders.js', "module.exports = async (ctx) => { ctx.body = 'ok' }\n"],
+  hono: ['src/orders.js', "app.get('/', (c) => c.html('<p>ok</p>'))\n"],
+  response: ['src/worker.js', "export default { fetch: () => new Response('<p>ok</p>', { headers: { 'content-type': 'text/html' } }) }\n"],
   javascript: ['lib/total.js', 'module.exports = (list) => list.length\n'],
   vue: ['src/Orders.vue', '<template><p>Orders</p></template>\n'],
   svelte: ['src/Orders.svelte', '<p>Orders</p>\n'],
@@ -214,6 +217,21 @@ test('a report shows examples in the language of the app', async () => {
   assert.match(flask.find((f) => f.rule === 'sql-injection').example, /execute\(/);
   const express = await findings({ 'app.js': "app.get('/orders', async (req, res) => {\n  res.json(await db.query('SELECT * FROM orders WHERE id = ' + req.query.id))\n})\n" });
   assert.equal(express.find((f) => f.rule === 'sql-injection').example, RULES['sql-injection'].example);
+});
+
+test('every language that these flaws are looked for in shows how to fix them', () => {
+  const languages = { python: 'app.py', php: 'order.php', java: 'Order.java', kotlin: 'Order.kt', csharp: 'Order.cs', go: 'order.go', ruby: 'order.rb', javascript: 'order.js' };
+  for (const [language, file] of Object.entries(languages)) {
+    const project = makeProject({ [file]: 'x\n' });
+    const rules = ['archive-path', 'link-blocklist', 'slow-pattern', 'path-traversal', 'html-from-variable', ...(/php|csharp/.test(language) ? [] : ['replaced-once'])];
+    for (const rule of rules) assert.ok(exampleFor({ rule, file }, project), `${language}: ${rule}`);
+  }
+});
+
+test('a filter that can be left behind shows the cure for what it guards', async () => {
+  const shown = async (files) => (await findings(files)).find((f) => f.rule === 'removed-once').example;
+  assert.match(await shown({ 'app.py': "from flask import Flask, request, send_file\napp = Flask(__name__)\n\n@app.get('/file')\ndef show():\n    name = request.args['name'].replace('../', '')\n    return send_file('files/' + name)\n" }), /^return send_from_directory/);
+  assert.match(await shown({ 'page.php': "<?php\n$name = str_replace('<script>', '', $_GET['name']);\necho '<p>' . $name . '</p>';\n" }), /^echo htmlspecialchars/);
 });
 
 test('settings that nobody wrote down are listed, ready to copy', async () => {

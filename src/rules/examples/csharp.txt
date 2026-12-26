@@ -410,3 +410,10 @@ jobs:
 
 == directory-listing
 app.UseStaticFiles(); // without UseDirectoryBrowser()
+
+== archive-path
+ZipFile.ExtractToDirectory(upload, folder); // stops when a file would land outside the folder
+
+== link-blocklist
+var isFine = Uri.TryCreate(link, UriKind.Absolute, out var uri) && new[] { "https", "http", "mailto" }.Contains(uri.Scheme);
+if (!isFine) link = "#";

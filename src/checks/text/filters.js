@@ -25,12 +25,13 @@ export default {
     for (const file of project.files.filter(reads)) guard.run(file.path, () => {
       for (const { code, lang } of partsOf(file)) {
         const last = {};
-        const hit = (rule, index, certainty, text) => {
+        // like: a rule whose example shows the cure
+        const hit = (rule, index, certainty, text, like) => {
           const line = file.lineAt(index);
           // Several filters in a row are one flaw.
           if (last[rule] !== undefined && line - last[rule] <= 10) return void (last[rule] = line);
           last[rule] = line;
-          report({ rule, file: file.path, line, certainty, note: text });
+          report({ rule, file: file.path, line, certainty, note: text, ...(like ? { like } : {}) });
         };
         checkReplacements({ file, code, lang }, hit);
         checkLinks({ file, code }, hit);
@@ -179,7 +180,8 @@ function checkRemoval({ file, code, what, isAll, index, end }, hit) {
   if (/\b(?:while|until|do)\b|\bfor\s*\(\s*;\s*;/.test(lines) && /\b(?:while|until|do\s*\{|for\s*\(\s*;)/.test(body)) return; // It goes on until nothing is left.
   if ((kind === 'folder' ? KEEPS_INSIDE : CLEANS_HTML).test(body)) return;
   const matters = CLEANS.test(name) || FROM_REQUEST.test(body) || (kind === 'folder' ? OPENS_FILES : MAKES_PAGES).test(body);
-  hit('removed-once', index, matters ? 'likely' : 'potential', kind === 'folder' ? 'What is left can form "../" again' : `Only ${kind} is taken out, and what is left can form it again`);
+  hit('removed-once', index, matters ? 'likely' : 'potential', kind === 'folder' ? 'What is left can form "../" again' : `Only ${kind} is taken out, and what is left can form it again`,
+    kind === 'folder' ? 'path-traversal' : kind === 'one kind of link' ? 'link-blocklist' : 'html-from-variable');
 }
 
 // What kind of dangerous text a filter takes out, when some of it can be left: 'folder', 'a script tag', …

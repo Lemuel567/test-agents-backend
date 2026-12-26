@@ -550,3 +550,14 @@ Log.i("Login", "user " + user.getId());
 
 == [android java] phone-open-part
 SharedPreferences settings = getSharedPreferences("settings", Context.MODE_PRIVATE);
+
+== archive-path
+Path folder = Path.of("uploads").toAbsolutePath().normalize();
+Path target = folder.resolve(entry.getName()).normalize();
+if (!target.startsWith(folder)) throw new IOException("This file is outside the folder");
+
+== replaced-once
+text = text.replace("<", "&lt;"); // replace() changes every match, replaceFirst() only one
+
+== link-blocklist
+if (!link.matches("(?i)(https?://|mailto:).*")) link = "#";

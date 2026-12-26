@@ -393,3 +393,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: bundle install && bundle exec rspec
+
+== archive-path
+target = File.expand_path(entry.name, folder)
+raise 'This file is outside the folder' unless target.start_with?("#{File.expand_path(folder)}/")
+
+== replaced-once
+text = text.gsub('<', '&lt;') # gsub changes every match, sub only one
+
+== link-blocklist
+link = '#' unless link.match?(%r{\A(?:https?://|mailto:)}i)

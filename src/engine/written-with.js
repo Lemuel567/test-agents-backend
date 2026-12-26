@@ -96,7 +96,8 @@ const FAMILIES = {
     const file = project?.fileAt(path);
     if (file && sideOf(file, project) === 'browser') return [...react, ...builder, 'browser', 'javascript'];
     if (/^[ \t]*['"]use server['"]/m.test(text)) return ['next', 'javascript'];
-    return /\bres(?:ponse)?\.(?:send|write|end)\(/.test(text) ? ['express', ...react, 'javascript'] : [...react, 'javascript'];
+    const server = /\b(?:res(?:ponse)?|reply)\.(?:send|write|end)\(/.test(text) ? ['express'] : /\bctx\.(?:response\.)?body\s*=/.test(text) ? ['koa'] : /\bc\.html\(/.test(text) ? ['hono'] : /new\s+Response\([\s\S]{0,2000}text\/html/i.test(text) ? ['response'] : [];
+    return [...server, ...react, 'javascript'];
   },
 
   vue: (path, text, lists, project) => ['vue', ...builderOf(path, project), 'browser', 'javascript', 'html'],

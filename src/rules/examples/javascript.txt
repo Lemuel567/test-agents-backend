@@ -1,6 +1,6 @@
 JavaScript and TypeScript. Most rules bring an example for Express of their own, in the files next to this folder.
 Here are the others, and what differs in apps made with [nest], [next], [react], [vue], [svelte], [astro] or [angular].
-[express] is for a file that writes its answers itself, [browser] for scripts that run in the visitor's browser, [html] for pages of every kind.
+[express], [koa], [hono] and [response] are for a file that writes its answers itself, [browser] for scripts that run in the visitor's browser, [html] for pages of every kind.
 
 == ldap-injection
 const filter = new EqualityFilter({ attribute: 'uid', value: name }) // ldapjs
@@ -203,6 +203,15 @@ export const metadata = { title: 'Book a table', description: '…' }
 
 == [express] html-from-variable, xss-from-input
 res.send(`<p>Hello ${escapeHtml(name)}</p>`) // escape-html
+
+== [koa] html-from-variable, xss-from-input
+ctx.body = `<p>Hello ${escapeHtml(name)}</p>` // escape-html
+
+== [hono] html-from-variable, xss-from-input
+return c.html(html`<p>Hello ${name}</p>`) // import { html } from 'hono/html'
+
+== [response] html-from-variable, xss-from-input
+return new Response(`<p>Hello ${escapeHtml(name)}</p>`, { headers: { 'content-type': 'text/html' } }) // escape-html
 
 == [react] html-from-variable, xss-from-input
 <p>{comment}</p>

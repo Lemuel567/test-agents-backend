@@ -24,7 +24,7 @@ test('text from the database that is written into a page as HTML', async () => {
     'a callback': [{ 'server.js': "const express = require('express');\nconst db = require('./db');\nconst app = express();\napp.get('/', (req, res) => {\n  db.query('SELECT name FROM people', (err, rows) => {\n    res.send(`<ul>${rows.map((r) => `<li>${r.name}</li>`).join('')}</ul>`);\n  });\n});\n" }, 6],
     'Koa': [{ 'server.js': "const Koa = require('koa');\nconst db = require('./db');\nconst app = new Koa();\napp.use(async (ctx) => {\n  const user = await db.users.findOne({ id: 1 });\n  ctx.body = `<h1>${user.name}</h1>`;\n});\n" }, 6],
     'Hono': [{ 'server.js': "import { Hono } from 'hono';\nimport { db } from './db';\nconst app = new Hono();\napp.get('/', async (c) => {\n  const user = await db.users.findFirst();\n  return c.html(`<h1>${user.name}</h1>`);\n});\n" }, 6],
-    'a web answer': [{ 'server.js': "import { db } from './db';\nexport default {\n  async fetch(request) {\n    const user = await db.users.findFirst();\n    return new Response(`<h1>${user.name}</h1>`, { headers: { 'content-type': 'text/html' } });\n  },\n};\n" }, 5],
+    'a web answer': [{ 'src/index.js': "import { db } from './db';\nexport default {\n  async fetch(request) {\n    const user = await db.users.findFirst();\n    return new Response(`<h1>${user.name}</h1>`, { headers: { 'content-type': 'text/html' } });\n  },\n};\n" }, 5],
   };
   for (const [about, [files, line]] of Object.entries(flawed)) assert.deepEqual(await pages(files), stored(line), about);
 });

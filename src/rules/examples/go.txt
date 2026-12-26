@@ -361,3 +361,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: go test ./...
+
+== archive-path
+if !filepath.IsLocal(file.Name) {
+	return errors.New("this file is outside the folder")
+}
+target := filepath.Join(folder, file.Name)
+
+== replaced-once
+text = strings.ReplaceAll(text, "<", "&lt;")
+
+== link-blocklist
+u, err := url.Parse(link)
+if err != nil || !slices.Contains([]string{"https", "http", "mailto"}, u.Scheme) {
+	link = "#"
+}

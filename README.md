@@ -143,6 +143,18 @@ A lesson turns "Confirmed" or "Likely" into "Check by hand", or "Check by hand" 
 
 **Did it miss a flaw?** Write it down at the end of the report. SENTINEL cannot make new rules by itself, but the page "What it learned" keeps the list, and turns each note into a task for a developer or an AI coding helper.
 
+## How well it finds flaws
+
+In December 2026, the rules were improved with public examples whose right answers are known. SENTINEL learned from one half of them. The other half stayed closed until the end and was the exam:
+
+| Exam | Flaws found before | Flaws found now | Safe code called a flaw |
+|---|---|---|---|
+| Small Java programs from the [OWASP Benchmark](https://owasp.org/www-project-benchmark/): 684 with a flaw, 670 without | 41% | 96% | 0% (before: 23%) |
+| Small Python programs from the same project: 223 with a flaw, 377 without | 40% | 97% | 1% (before: 22%) |
+| 97 real security holes in JavaScript projects, from the [OpenSSF CVE Benchmark](https://github.com/ossf-cve-benchmark/ossf-cve-benchmark) | 27% | 40% | Not measured. 18 of these places are still reported after their repair (before: 17) |
+
+"Found" also counts what is marked "Check by hand". The small programs look much alike, so they are easier than real apps. The real holes show better what to expect: more than half of them are still missed. Most of these projects are libraries, where it is harder to see what comes from a visitor.
+
 ## What it does with an app
 
 - **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.

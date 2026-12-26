@@ -5,6 +5,9 @@ const BROWSER_GLOBALS = /\b(document\.(getElementById|getElementsBy\w+|querySele
 const SERVER_PATH = /(^|\/)(server|backend|api|routes?|controllers?|middlewares?|models?|services\/db|functions|lambda|netlify\/functions|supabase\/functions|workers?|cron|jobs)\//i;
 const BROWSER_PATH = /(^|\/)(client|frontend|public|static|assets|www|web|components|views|hooks|screens|composables|stores?)\//i;
 
+// export default { fetch(request) { … } } is how servers at Cloudflare, Bun and Deno answer.
+const ANSWERS = /\bexport\s+default\s*\{\s*(?:async\s+)?fetch\s*[(:]|\b(?:Bun|Deno)\.serve\(/;
+
 export function sideOf(file, project) {
   const text = file.text;
   const head = text.slice(0, 400);
@@ -12,7 +15,7 @@ export function sideOf(file, project) {
   if (directive) return directive === 'client' ? 'browser' : 'server';
   if (['html', 'vue', 'svelte', 'template', 'php'].includes(file.lang)) return 'browser';
   if (/(^|\/)(pages\/api\/|app\/.*\/route\.\w+$|middleware\.\w+$)/.test(file.path) && project.hasPackage('next')) return 'server';
-  const serverCode = SERVER_MODULES.test(text) || /\b(app|router|server)\.(get|post|put|delete|listen|use)\(|module\.exports[\s\S]*\breq\b[\s\S]*\bres\b/.test(text);
+  const serverCode = SERVER_MODULES.test(text) || ANSWERS.test(text) || /\b(app|router|server)\.(get|post|put|delete|listen|use)\(|module\.exports[\s\S]*\breq\b[\s\S]*\bres\b/.test(text);
   const hasJsx = /\.(jsx|tsx)$/.test(file.path) || /<\/[A-Za-z][\w.]*>|\/>/.test(text);
   const browserCode = BROWSER_MODULES.test(text) || BROWSER_GLOBALS.test(text) || ((hasJsx || /\bcreateElement\(/.test(text)) && /['"]react['"]/.test(text));
   if (serverCode && !browserCode) return 'server';

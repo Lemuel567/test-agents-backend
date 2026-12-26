@@ -632,3 +632,14 @@ jobs:
       - uses: actions/checkout@v7
       - run: pip install -r requirements.txt pytest
       - run: pytest
+
+== archive-path
+with tarfile.open(upload) as archive:
+    archive.extractall(folder, filter='data')
+
+== replaced-once
+text = text.replace('<', '&lt;')  # without a number at the end, every match is replaced
+
+== link-blocklist
+if urlparse(link).scheme not in ('https', 'http', 'mailto'):
+    link = '#'
