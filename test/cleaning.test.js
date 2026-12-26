@@ -61,6 +61,15 @@ test('file names that are compared with something', async () => {
   assert.deepEqual(await found(route(`const full = path.resolve(DIR, req.params.name);`, `if (!full.startsWith(DIR + path.sep)) return res.sendStatus(400);`, `fs.readFile(full, (err, data) => res.end(data));`)), []);
 });
 
+test('a switch lets only its own cases through', async () => {
+  const flawed = ['path-traversal likely'];
+  const read = "return fs.readFile(path.join(DIR, req.params.name), (err, data) => res.end(data));";
+  assert.deepEqual(await found(route('switch (req.params.name) {', "  case 'terms.html':", "  case 'privacy.html':", `    ${read}`, '  default:', '    res.sendStatus(404);', '}')), []);
+  assert.deepEqual(await found(route('switch (req.params.name) {', "  case 'terms.html':", "    return res.redirect('/terms');", '  default:', `    ${read}`, '}')), flawed, 'everything else');
+  assert.deepEqual(await found(route('switch (req.params.name) {', "  case 'terms.html':", "  case 'privacy.html':", '    break;', '  default:', '    return res.sendStatus(404);', '}', read)), [], 'everything else has left');
+  assert.deepEqual(await found(route('switch (req.params.name) {', "  case 'terms.html':", "    console.log('terms');", '    break;', '}', read)), flawed, 'nothing leaves');
+});
+
 test('the path of an address', async () => {
   assert.deepEqual(await found(file(`new URL(req.url, 'http://localhost').pathname`)), [], 'the browser rules for addresses take ".." out');
   assert.deepEqual(await found(file(`decodeURIComponent(new URL(req.url, 'http://localhost').pathname)`)), ['path-traversal likely']);

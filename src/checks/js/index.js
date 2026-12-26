@@ -236,7 +236,7 @@ export default {
       facts.set(file.path, fileFacts);
       for (const script of scriptsIn(file)) {
         const hits = [];
-        const hit = (rule, node, certainty, text, secrets) => hits.push({ rule, line: node.loc.start.line, certainty, note: text, secrets });
+        const hit = (rule, node, certainty, text, secrets, example) => hits.push({ rule, line: node.loc.start.line, certainty, note: text, secrets, ...(example ? { example } : {}) });
         const hasElements = HAS_ELEMENTS.test(script.code);
         let messages = [];
         let failure = null;

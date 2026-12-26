@@ -89,7 +89,8 @@ function pathWith(code, index, name) {
 // Whether a name belongs to something inside an archive, and not to an upload or a folder.
 function isEntry(body, name, kind) {
   if (kind === 'php') return true;
-  if (kind === 'js') return /^(?:entry|header|zipEntry|zipObject|tarEntry|member)$/i.test(name) || new RegExp(`(?:getEntries\\(\\)|\\.files|entries)\\b[\\s\\S]{0,80}\\b${name}\\b`).test(body);
+  if (kind === 'js') return /^(?:entry|header|zipEntry|zipObject|tarEntry|member)$/i.test(name) || new RegExp(`(?:getEntries\\(\\)|\\.files|entries)\\b[\\s\\S]{0,80}\\b${name}\\b`).test(body)
+    || (/\b(?:await\s+|=\s*|return\s+)\w*(?:unzip|untar|decompress|extract)\w*\(/i.test(body) && new RegExp(`\\bfiles\\b[\\s\\S]{0,80}\\b${name}\\b`).test(body)); // files = await decompress(archive)
   if (kind === 'java') return new RegExp(`(?:Entry|Header)\\s+${name}\\b|\\b${name}\\s*:\\s*\\w*Entry\\b|\\b${name}\\s*->|getNextEntry|nextEntry|\\bentries\\b`).test(body);
   if (kind === 'csharp') return /entry|entries/i.test(name) || new RegExp(`\\b${name}\\s+in\\s+[\\w.]*Entries\\b`).test(body);
   if (kind === 'go') return new RegExp(`\\b${name}\\s*:?=\\s*range\\s+[\\w.]*File\\b|\\b${name}\\s*,\\s*\\w+\\s*:?=\\s*[\\w.]+\\.Next\\(|\\b${name}\\s+\\*?(?:zip\\.File|tar\\.Header)\\b`).test(body);

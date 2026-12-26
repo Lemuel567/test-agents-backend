@@ -1,4 +1,5 @@
 // Flaws in code that runs on a server.
+import { createHtml } from './html.js';
 import { keepHandOver } from '../hand-over.js';
 import { isEnough, isHalfway } from './signs.js';
 import { ancestor, calleeName, enclosingFunction, getProp, hasSpread, isFalse, isFunction, isTrue, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
@@ -12,6 +13,12 @@ const HTTP_CLIENTS = /^(axios|got|request|node-fetch|needle|superagent|undici|ht
 const MONGO_CALLS = /^(find|findOne|findOneAndUpdate|findOneAndDelete|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|count|countDocuments|exists|replaceOne|where)$/;
 const WRITE_CALLS = /^(create|insertMany|insert|insertOne|update|updateOne|updateMany|findByIdAndUpdate|findOneAndUpdate|upsert|build|bulkCreate|save|merge)$/;
 // new PgClient(settings), MailFactory.create(data): nothing goes into a table. A Client alone can be a customer.
+const PLAIN = /^\*$/;
+// Modules that open an address themselves, and the function that does it. * is the module as a function.
+const OPENS = {
+  wkhtmltopdf: PLAIN, download: PLAIN, 'open-graph-scraper': PLAIN, ws: /^(?:\*|WebSocket)$/, 'socket.io-client': /^(?:\*|io|connect)$/, jimp: /^read$/, canvas: /^loadImage$/, soap: /^createClient(?:Async)?$/,
+  'link-preview-js': /^getLinkPreview$/, 'html-pdf-node': /^generatePdfs?$/, 'http-proxy-middleware': /^(?:\*|createProxyMiddleware)$/, 'website-scraper': PLAIN,
+};
 const NOT_SAVED = /\w(?:Client|Connection|Factory|Builder|Provider|Adapter|Driver|Validator|Parser|Handler|Helper|Utils?|Email|Mail|Mailer|Exception|Command|Query|Response|Request|Strategy|Renderer|Dto|DTO)$/;
 const PASSWORD = /^(user_?|new_?|plain_?|raw_?)?(password|passwd|pwd|pass)$/i;
 const LOGIN_COOKIE = /(^|[_.-])(token|jwt|sess(ion)?(id)?|sid|auth|access|refresh|login|remember)/i;
@@ -22,6 +29,7 @@ const ERROR_NAME = /^(e|err|error|ex|exception)$/i;
 
 export function serverRules({ src, taint, hit, file, project, text }) {
   const { taintOf, isFixed, isChecked, isClean, wordsOf, pieces, importOf, findVariable, isRequest, named } = taint;
+  const html = createHtml(taint);
   const textBefore = (parts, i) => parts.slice(0, i).map((p) => p.text ?? 'x').join('');
   const usesMongo = project.hasPackage('mongoose', 'mongodb', 'monk', '@nestjs/mongoose', 'mongojs') || /require\(['"](mongoose|mongodb)|from ['"](mongoose|mongodb)/.test(text);
   const queryIsText = (project.majorVersion('express', file.path) ?? 4) >= 5;
@@ -364,13 +372,16 @@ export function serverRules({ src, taint, hit, file, project, text }) {
 
   function checkOutgoing(call, name) {
     const from = importOf(call.callee);
-    const connects = from?.module === 'net' || from?.module === 'tls' ? /^(?:connect|createConnection)$/.test(name) : false;
+    const connects = from?.module === 'net' || from?.module === 'tls' ? /^(?:connect|createConnection)$/.test(name) : name === 'connect' && isSocket(receiverOf(call));
     const visits = /^(?:goto|navigate)$/.test(name) && /page/i.test(lastName(receiverOf(call)));
-    const isClient = (name === 'fetch' && !receiverOf(call)) || (from && HTTP_CLIENTS.test(from.module)) || visits || connects;
+    const opens = name === 'parseURL' || (from && OPENS[from.module]?.test(/^(?:\*|default)$/.test(from.name) ? '*' : name));
+    const passesOn = /^(?:web|ws)$/.test(name) && objectOf(call.arguments.at(-1)) && getProp(objectOf(call.arguments.at(-1)), 'target'); // proxy.web(req, res, { target })
+    const isClient = (name === 'fetch' && !receiverOf(call)) || (from && HTTP_CLIENTS.test(from.module)) || visits || connects || opens || passesOn;
     if (!isClient) return;
-    let address = unwrap(connects && call.arguments.length > 1 && !objectOf(call.arguments[0]) ? call.arguments[1] : call.arguments[0]);
+    const second = (connects && call.arguments.length > 1 && !objectOf(call.arguments[0])) || (from?.module === 'needle' && /^(?:get|head|post|put|patch|delete)$/i.test(staticString(call.arguments[0]) ?? '')); // connect(port, host), needle('get', url)
+    let address = unwrap(passesOn ? call.arguments.at(-1) : call.arguments[second ? 1 : 0]);
     const options = objectOf(address);
-    if (options) address = ['url', 'uri', 'hostname', 'host'].map((k) => getProp(options, k)?.value).find((v) => v && taintOf(v)) ?? null;
+    if (options) address = ['url', 'uri', 'hostname', 'host', 'target'].map((k) => getProp(options, k)?.value).find((v) => v && taintOf(v)) ?? null;
     if (!address) return;
     const parts = pieces(address);
     const at = parts.findIndex((p) => p.node && taintOf(p.node));
@@ -379,6 +390,13 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     if (before.some((p) => p.node) || /^https?:\/\/[^/]+\/|^\//.test(before.map((p) => p.text).join(''))) return;
     const t = taintOf(parts[at].node);
     if (!t.clean.includes('url') && !isChecked(parts[at].node, 'url')) hit('ssrf', call, t.by ? 'potential' : 'likely', `${named(t)} decides which address is opened`);
+  }
+
+  // const socket = new net.Socket()
+  function isSocket(node) {
+    const n = unwrap(node);
+    const made = n?.type === 'Identifier' ? unwrap(findVariable(n)?.defs[0]?.node?.init) : n;
+    return made?.type === 'NewExpression' && /^(?:TLS)?Socket$/.test(propName(made.callee) ?? made.callee.name ?? '') && /^(?:net|tls)$/.test(importOf(made.callee)?.module ?? '');
   }
 
   function checkRedirect(call, name) {
@@ -399,21 +417,32 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     hit('open-redirect', call, 'likely', `${named(t)} decides where visitors are sent`);
   }
 
-  function checkHtmlAnswer(call, name) {
-    if (!/^(send|write|end)$/.test(name) || !isResponse(receiverOf(call))) return;
-    const fn = enclosingFunction(call);
+  // What the server answers with, when that is a page: res.send(page), reply.send(page), c.html(page), ctx.body = page, new Response(page, { headers: … })
+  function pageIn(node, name) {
+    if (node.type === 'AssignmentExpression') return /^(?:ctx|context)\.(?:response\.)?body$/.test(pathOf(node.left)?.join('.') ?? '') ? node.right : null;
+    if (node.type === 'NewExpression') return name === 'Response' && /text\/html/i.test(node.arguments[1] ? src.getText(node.arguments[1]) : '') ? node.arguments[0] : null;
+    if (name === 'html' && /^(?:c|ctx|context)$/.test(receiverOf(node)?.name ?? '')) return node.arguments[0];
+    return /^(?:send|write|end)$/.test(name) && isResponse(receiverOf(node)) ? node.arguments[0] : null;
+  }
+
+  function checkHtmlAnswer(node, name) {
+    const page = unwrap(pageIn(node, name));
+    if (!page || page.type === 'ObjectExpression') return;
+    const fn = enclosingFunction(node);
     if (fn && /text\/plain|application\/json|\.type\(['"](?:text|txt|json)/i.test(src.getText(fn))) return;
-    const arg = unwrap(call.arguments[0]);
-    if (!arg || arg.type === 'ObjectExpression') return;
-    const parts = pieces(arg);
-    for (const [i, p] of parts.entries()) {
-      const t = p.node && taintOf(p.node);
-      if (!t || t.kind === 'message' || isChecked(p.node) || isClean(p.node, 'page', textBefore(parts, i))) continue;
-      const alone = parts.length === 1;
-      if (alone && (t.kind === 'body' || /(^|\.)(query|params|headers|cookies)$/.test(t.from))) continue;
-      hit('xss-from-input', call, /^(cookie|header)$/.test(t.kind) ? 'potential' : 'likely', `${named(t)} is written into the page`); // Others cannot set someone's cookies or headers.
+    const { changing, isAware, isHtml } = html.valuesIn(page);
+    for (const value of changing) {
+      const t = taintOf(value);
+      if (!t || t.kind === 'message' || isChecked(value)) continue;
+      if (!isHtml && changing.length === 1 && (t.kind === 'body' || /(^|\.)(query|params|headers|cookies)$/.test(t.from))) continue; // Sent back as data
+      hit('xss-from-input', node, /^(cookie|header)$/.test(t.kind) ? 'potential' : 'likely', `${named(t)} is written into the page`); // Others cannot set someone's cookies or headers.
       return;
     }
+    const typed = isHtml ? changing.filter(html.isTyped) : [];
+    if (!typed.length) return;
+    const stored = typed.find((value) => html.isStored(value));
+    const shown = shorten(src.getText(stored ?? typed[0]), 40);
+    hit('html-from-variable', node, stored && !isAware ? 'likely' : 'potential', `${shown} is written into the page${isAware ? ', next to values that are cleaned' : ''}`, undefined, `import escapeHtml from 'escape-html';\nres.send(\`<p>\${escapeHtml(${/^[\w$.?]+$/.test(shown) ? shown : 'comment.text'})}</p>\`);`);
   }
 
   function checkErrorDetails(call, name) {
@@ -515,6 +544,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     'BinaryExpression[operator="+"]': checkSql,
     'AssignmentExpression'(node) {
       checkSqlAppend(node);
+      checkHtmlAnswer(node, '');
       const left = unwrap(node.left);
       if (pathOf(left)?.join('.') === 'process.env.NODE_TLS_REJECT_UNAUTHORIZED' && /^['"]?0/.test(src.getText(node.right))) hit('tls-check-off', node, 'confirmed', 'Switched off for the whole app');
       if (left.type === 'MemberExpression') checkCertificates(propName(left), node.right, node);
@@ -541,10 +571,12 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     },
     'NewExpression'(node) {
       const name = node.callee.name ?? propName(node.callee);
+      checkHtmlAnswer(node, name);
       if (name === 'RegExp') {
         const t = taintOf(node.arguments[0]);
         if (t && !isChecked(node.arguments[0])) hit('regex-from-input', node, 'likely', `${named(t)} is used as the pattern`);
       } else if (name === 'SAXParser' || name === 'DOMParser') return;
+      else if (importOf(node.callee)?.module === 'ws') checkOutgoing(node, name);
       else if (/^[A-Z]/.test(name ?? '') && !/^(URL|URLSearchParams|FormData|Response|Request|NextResponse|Headers|Blob|Buffer|Error|\w*Error|Date|Set|Map|Promise|Array|Object|Function|String|Number)$/.test(name)) {
         if (!NOT_SAVED.test(name)) checkMassAssignment(node, node.arguments.slice(0, 1), `new ${name}`);
         checkStoredPassword(node, node.arguments.slice(0, 1));

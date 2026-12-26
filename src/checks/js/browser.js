@@ -1,5 +1,6 @@
 // Flaws in code that runs in the visitor's browser.
 import { HARMLESS_NAME } from '../secret-shapes.js';
+import { createHtml } from './html.js';
 import { calleeName, getProp, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
 
 const LOGIN_NAME = /token|jwt|auth|session|access|refresh/i;
@@ -10,54 +11,12 @@ const PUBLIC_PREFIX = /^(VITE_|REACT_APP_|NEXT_PUBLIC_|EXPO_PUBLIC_|VUE_APP_|NUX
 const DATABASE = /^(mysql2?(\/promise)?|pg|mongoose|mongodb|sequelize|knex|sqlite3|better-sqlite3|typeorm|@prisma\/client|mssql|oracledb|cassandra-driver)$/;
 
 export function browserRules({ src, taint, hit, side, file, text, project }) {
-  const { taintOf, isFixed, isCleaner, isChecked, isClean, pieces, findVariable, importOf, putInto } = taint;
+  const { taintOf, isFixed, isChecked, pieces, findVariable, importOf } = taint;
+  const html = createHtml(taint);
 
   // Text that ends up as HTML: a visitor's value is worst, any other changing value still needs a look.
   function checkHtml(value, node, where) {
-    const changing = [];
-    let isAware = false; // Something in this text is cleaned, so its writer thought about it.
-    const collect = (v, depth = 0, before = '') => {
-      const n = unwrap(v);
-      if (!n || depth > 6) return;
-      if (n.type === 'ConditionalExpression') {
-        collect(n.consequent, depth + 1, before);
-        collect(n.alternate, depth + 1, before);
-        return;
-      }
-      if (n.type === 'LogicalExpression') {
-        if (n.operator !== '&&') collect(n.left, depth + 1, before);
-        collect(n.right, depth + 1, before);
-        return;
-      }
-      const call = n.type === 'CallExpression' ? n : null;
-      const name = calleeName(call);
-      if (name === 'join') {
-        const list = unwrap(receiverOf(call));
-        const variable = list?.type === 'Identifier' ? findVariable(list) : null;
-        const added = variable?.defs[0]?.node.init?.type === 'ArrayExpression' ? variable.references.flatMap((r) => putInto(r.identifier)) : [];
-        if (!added.length) return void collect(list, depth + 1);
-        for (const piece of added) collect(piece, depth + 1);
-        return;
-      }
-      if (name === 'map') {
-        const fn = unwrap(call.arguments[0]);
-        if (!isFunction(fn)) return;
-        if (fn.body.type !== 'BlockStatement') collect(fn.body, depth + 1);
-        else for (const s of fn.body.body) if (s.type === 'ReturnStatement' && s.argument) collect(s.argument, depth + 1);
-        return;
-      }
-      if (n.type === 'TemplateLiteral' || (n.type === 'BinaryExpression' && n.operator === '+')) {
-        let text = before;
-        for (const p of pieces(n)) {
-          if (p.node) collect(p.node, depth + 1, text);
-          text += p.text ?? 'x';
-        }
-        return;
-      }
-      if (isFixed(n) ? isCleaner(n) : isClean(n, 'page', before)) isAware = true;
-      else if (!isFixed(n)) changing.push(n);
-    };
-    collect(value);
+    const { changing, isAware } = html.valuesIn(value);
     if (!changing.length) return;
     const bad = changing.find((c) => taintOf(c) && !isChecked(c));
     if (bad) hit('xss-from-input', node, 'likely', `${taintOf(bad).from} is put into ${where}`);

@@ -1,4 +1,5 @@
 // HTML pages, templates and stylesheets inside the app.
+import { TYPED } from '../typed-by-people.js';
 import { handedOver } from '../hand-over.js';
 import { closer, replaceComments, replaceParts } from '../text/reading.js';
 import { examinePage, parsePage, phonePages, withoutTemplateCode } from './examine.js';
@@ -37,7 +38,6 @@ const RAW = [
   [/\.(?:aspx|ascx|master)$/, /<%=\s*([\w.[\]]+\.\w+)\s*;?\s*%>|<%#\s*((?:Eval|Bind|DataBinder\.Eval)\([^%]*?\))\s*%>/g, '<%= %>'],
 ];
 // What JSP, ASPX and older FreeMarker pages show is never cleaned. Only words that people typed matter there: names, comments, messages.
-const TYPED = /(?:name|title|content|comment|message|description|text|body|bio|about|address|subject|note|review|caption|answer|question|email|phone|city)s?["']?\s*(?:\(\)|\))*$/i;
 const NOT_CLEANED = /\.(?:jsp[xf]?|aspx|ascx|master|ftl)$/;
 // FreeMarker cleans the values when the page or the app says that it makes HTML. The login pages of Keycloak always do.
 const FREEMARKER_CLEANS = /<#escape\b|output_format\s*=|<#outputformat\b|<#autoesc\b|HTMLOutputFormat|setAutoEscapingPolicy|\bkcSanitize\b|@layout\.registrationLayout\b|\bproperties\.kc[A-Z]/;

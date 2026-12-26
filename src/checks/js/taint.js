@@ -704,6 +704,7 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
   // Whether the outcome of a test decides if `use` is reached. In "if (url.match(x)) log(url)" it does not.
   function decides(index, use) {
     let child = sourceCode.getNodeByRangeIndex(index);
+    if (child?.type === 'SwitchStatement') return isOneOfCases(child, use);
     for (let n = child?.parent; n && !isFunction(n); child = n, n = n.parent) {
       if (n.type === 'ExpressionStatement') return n.expression.type === 'LogicalExpression' || n.expression.type === 'ConditionalExpression';
       if (n.type !== 'IfStatement') continue;
@@ -712,6 +713,13 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
       return holdsUse(n.consequent) || holdsUse(n.alternate) || /\b(return|throw|continue|break|next\(|res\.|reply\.)/.test(sourceCode.getText(n.consequent)) || Boolean(n.alternate);
     }
     return true;
+  }
+
+  // switch (name): in a case, name is the text that is written there. After it, only when "default" leaves.
+  function isOneOfCases(n, use) {
+    const rest = n.cases.find((c) => !c.test);
+    const inside = n.cases.find((c) => c.range[0] <= use.range[0] && c.range[1] >= use.range[1]);
+    return inside ? inside !== rest : Boolean(rest) && /\b(return|throw|next\(|res\.|reply\.)/.test(sourceCode.getText(rest));
   }
 
   // Where a function asks about a value: [index, …] for LIST.includes(name), /x/.test(name), isInt(req, name), name in LIST, switch (name) and name.match(…).
@@ -761,5 +769,8 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
   // How a value is called in a report, with the place it was sent from when that is somewhere else.
   const named = (t) => `${t.from}${t.by ? ` from ${t.by}` : ''}${t.via ? ` (sent ${t.via.file === path ? 'from' : `by ${t.via.file},`} line ${t.via.line})` : ''}`;
 
-  return { taintOf, isFixed, isCleaner, isChecked, isClean, wordsOf, pieces, importOf, findVariable, isRequest, handover, answerOf, namesOf, putInto, isHanded: (name) => Boolean(given?.has(name)), named };
+  // The variables of a function, in the order of its parameters. Nothing for one that is unpacked.
+  const parametersOf = (fn) => fn.params.map((p) => (p.type === 'Identifier' ? sourceCode.getDeclaredVariables(fn).find((v) => v.name === p.name) ?? null : null));
+
+  return { ownFunction: finder.ownFunction, parametersOf, taintOf, isFixed, isCleaner, isChecked, isClean, wordsOf, pieces, importOf, findVariable, isRequest, handover, answerOf, namesOf, putInto, isHanded: (name) => Boolean(given?.has(name)), named };
 }
