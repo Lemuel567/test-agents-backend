@@ -1,7 +1,10 @@
 // Follows values through one file: which variables hold something a visitor can choose, and which text never changes.
+import { createAnswers } from './answers.js';
 import { calleeName, codeOf, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap } from './ast.js';
+import { createCallFinder } from './calls.js';
+import { isVisitorsType } from './request-types.js';
 
-const REQUEST = /^_?(req|request)$/;
+const REQUEST = /^_?(req|request|Request)$/;
 const REQUEST_TYPE = /^(Request|NextRequest|FastifyRequest|NextApiRequest|IncomingMessage|HttpRequest|ExpressRequest|AuthRequest|AuthenticatedRequest|RequestWithUser)$/;
 const PARTS = { __proto__: null, body: 'body', rawBody: 'body', query: 'query', params: 'params', cookies: 'cookie', signedCookies: null, headers: 'header', url: 'url', originalUrl: 'url', nextUrl: 'url', path: 'url', hostname: 'header' };
 const LAMBDA = { __proto__: null, body: 'body', queryStringParameters: 'query', multiValueQueryStringParameters: 'query', pathParameters: 'params', headers: 'header', rawQueryString: 'query', rawPath: 'url' };
@@ -17,13 +20,17 @@ export const SCHEMA = /valid|schema|celebrate|\bjoi\b|\bzod\b|\byup\b|\bajv\b|\b
 const SCHEMA_CALL = /\b[\w.]*(?:valid|schema)\w*(?:\.\w+)?\(\s*(?:\w+,\s*)?(?:req|request|ctx\.request)\.(?:body|query|params)\b|\.(?:parse|safeParse|parseAsync|safeParseAsync)\(\s*(?:req|request)\.(?:body|query|params)\b|validationResult\(/i;
 const AI_TOOLS = /['"](?:ai|genkit|fastmcp|llamaindex|langchain|@ai-sdk|@openai\/agents|@modelcontextprotocol|@langchain|@anthropic-ai|@mastra|@llamaindex)(?:[/-][\w./-]+)?['"]/;
 const WRAPS = /async|catch|wrap|try|handler/i;
+const ASKS = /(?:includes|has|test|indexOf|isNaN|isInteger|isMongoId|isUUID|is(?:Valid|Safe|Allowed|Trusted|Known)\w*|isInt|isAlphanumeric|isNumeric|hasOwn|match|exec)\(\s*([A-Za-z_.]+,\s*)?/g;
+const ADDS = /^(push|unshift|add|append|set|enqueue)$/;
 const LISTS = /^(map|forEach|filter|flatMap|find|findIndex|some|every|sort)$/;
 
 // given: what functions in this file receive from other files. checked: functions that only run after a schema. See handover.js.
+// answers: what functions of other files give back. See answers.js.
 // graphql: { numbers }, the arguments that can only be a number, or null when the app does not answer GraphQL questions.
-export function createTaint(sourceCode, { side, path = '', given, checked, hasSchemas = false, graphql = null }) {
-  const cache = new Map();
-  const active = new Set();
+export function createTaint(sourceCode, { side, project, path = '', given, checked, answers, hasSchemas = false, graphql = null }) {
+  let cache = new Map();
+  let active = new Set();
+  let supposed = null; // What variables hold while an answer is worked out
   const make = (kind, from, clean = '') => ({ kind, from, clean });
   const cleaned = (t, what) => (t ? { ...t, clean: `${t.clean} ${what}` } : null);
 
@@ -85,10 +92,25 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
   function isRequest(node) {
     const n = unwrap(node);
     if (n?.type !== 'Identifier') return false;
-    if (REQUEST.test(n.name)) return isParameter(n);
-    const def = findVariable(n)?.defs[0];
-    return def?.type === 'Parameter' && REQUEST_TYPE.test(typeName(def.name) ?? '');
+    const v = findVariable(n);
+    const def = v?.defs[0];
+    if (!REQUEST.test(n.name)) return def?.type === 'Parameter' && REQUEST_TYPE.test(typeName(def.name) ?? '');
+    if (!v) return n.name !== 'Request';
+    if (!requests.has(v)) requests.set(v, v.defs.some((d) => d.type === 'Parameter' && isVisitors(d.name)));
+    return requests.get(v);
   }
+
+  // (request: SavedRequest) and (request: string) are no visitor's request, unless the type says so.
+  const requests = new Map();
+  function isVisitors(id) {
+    if (/^TS(?:String|Number|Boolean|Null|Void)Keyword$/.test(id.typeAnnotation?.typeAnnotation?.type ?? '')) return false;
+    const type = typeName(id);
+    return !type || REQUEST_TYPE.test(type) || isVisitorsType(project, type) !== false;
+  }
+
+  // Names in: module.exports = NAME, module.exports = wrap(NAME), export default NAME
+  let mains = null;
+  const isMain = (name) => (mains ??= new Set([...sourceCode.text.matchAll(/(?:module\.exports\s*=|export\s+default)\s+(?:([\w$]+)\()?([\w$]+)?/g)].flatMap((m) => [m[1], m[2]]))).has(name);
 
   // The names under which other files know a function.
   function namesOf(fn) {
@@ -97,7 +119,7 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
     const p = holder.parent;
     const name = functionName({ id: fn.id, parent: p });
     const isDefault = p?.type === 'ExportDefaultDeclaration' || (p?.type === 'AssignmentExpression' && pathOf(p.left)?.join('.') === 'module.exports')
-      || (name && new RegExp(`(?:module\\.exports\\s*=|export\\s+default)\\s+(?:\\w+\\()?${name.replace(/\$/g, '\\$&')}\\b`).test(sourceCode.text));
+      || (name && isMain(name));
     return [name, isDefault && 'default'].filter(Boolean);
   }
 
@@ -244,6 +266,7 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
       const on = receiverOf(p);
       const event = staticString(p.arguments[0]);
       if (name === 'on' && side !== 'browser' && index === 0 && /^(socket|client|ws|conn|connection)$/i.test(pathOf(on)?.at(-1) ?? '') && event && !/^(connect|connection|disconnect|disconnecting|error|close|open|end|pong|ping)$/.test(event)) return make('message', id.name);
+      if (/^(?:on|once|addListener)$/.test(name ?? '') && event === 'data' && index === 0 && side !== 'browser' && isRequest(on)) return make('body', `${on.name}.on('data')`);
       if (on && index === 0 && (LISTS.test(name ?? '') || name === 'then')) return taintOf(on);
       if (on && name === 'reduce' && index === 1) return taintOf(on);
     }
@@ -257,8 +280,8 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
   const paramOf = (def) => def.node.params.findIndex((p) => p.range[0] <= def.name.range[0] && p.range[1] >= def.name.range[1]);
 
   // What calls hand to a parameter, in this file and in others: { whole, props }.
-  const arrivals = new Map();
-  const arriving = new Set();
+  let arrivals = new Map();
+  let arriving = new Set();
   function arrivesAt(def) {
     const id = def.name;
     if (arrivals.has(id)) return arrivals.get(id);
@@ -277,16 +300,51 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
     return result;
   }
 
+  // The input in a value, with the checks it went through in this function.
+  function open(value) {
+    const t = taintOf(value);
+    if (!t || isChecked(value)) return null;
+    const flags = ['nosql', 'path', 'url'].filter((what) => isChecked(value, what));
+    return flags.length ? cleaned(t, flags.join(' ')) : t;
+  }
+
+  // Works something out as if variables held these values, and forgets it again.
+  function suppose(values, work) {
+    const before = { cache, active, arrivals, arriving, written, supposed };
+    [cache, active, arrivals, arriving, written, supposed] = [new Map(), new Set(), new Map(), new Set(), new Map(), values];
+    try {
+      return work();
+    } finally {
+      ({ cache, active, arrivals, arriving, written, supposed } = before);
+    }
+  }
+  const answerOf = createAnswers({ src: sourceCode, suppose, open });
+  const finder = createCallFinder({ taint: { importOf, findVariable }, file: { path }, project });
+
+  // What a function of the app gives back for the values in this call. Undefined when it is not a function of the app.
+  function ofAnswer(call, part = null) {
+    const fn = finder.ownFunction(call.callee);
+    const isInside = fn && supposed && [...supposed.keys()].some((v) => v.defs[0].node.range[0] < fn.range[0] && v.defs[0].node.range[1] > fn.range[1]);
+    const to = fn || !answers ? null : finder.targetOf(call.callee);
+    if (!fn && !(to?.module && finder.isInApp(to.module))) return undefined;
+    const whole = fn ? answerOf(fn, isInside ? supposed : null) : answers(to.module, to.name);
+    if (whole === undefined) return undefined;
+    if (part !== null && whole && !whole.parts) return undefined;
+    const about = part === null ? whole : whole?.parts[part];
+    if (about?.own) return about.own;
+    for (const { index, key, clean } of about?.by ?? []) {
+      const arg = call.arguments[index];
+      const arrived = arg && !call.arguments.slice(0, index + 1).some((a) => a.type === 'SpreadElement') ? handover(arg) : null;
+      const t = key ? arrived?.props?.[key] ?? (arrived?.whole ? { ...arrived.whole, from: extend(arrived.whole.from, key) } : null) : arrived?.whole ?? Object.values(arrived?.props ?? {})[0];
+      if (t) return clean ? cleaned(t, clean) : t;
+    }
+    return null;
+  }
+
   // What a call hands over in one place: { whole } for one value, { props } for an object that is written out.
   function handover(node) {
     const n = unwrap(node);
     if (!n || n.type === 'SpreadElement' || isFunction(n)) return null;
-    const open = (value) => {
-      const t = taintOf(value);
-      if (!t || isChecked(value)) return null;
-      const flags = ['nosql', 'path', 'url'].filter((what) => isChecked(value, what));
-      return flags.length ? cleaned(t, flags.join(' ')) : t;
-    };
     if (n.type === 'ObjectExpression' && n.properties.length && n.properties.every((p) => p.type === 'Property' && keyName(p))) {
       const found = n.properties.map((p) => [keyName(p), open(p.value)]).filter(([, t]) => t);
       return found.length ? { props: Object.fromEntries(found) } : null;
@@ -297,17 +355,21 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
 
   // What is known about one named part of a value. Undefined when its parts are not known one by one.
   function partOf(node, key) {
-    const n = unwrap(node);
+    let n = unwrap(node);
+    if (n?.type === 'AwaitExpression') n = unwrap(n.argument);
+    if (n?.type === 'CallExpression') return ofAnswer(n, key);
     const def = n?.type === 'Identifier' ? findVariable(n)?.defs[0] : null;
     if (def?.type === 'Parameter') {
       const param = def.node.params[paramOf(def)];
       const arrived = (param?.left ?? param) === def.name ? arrivesAt(def) : null;
       return arrived?.props && !arrived.whole ? arrived.props[key] ?? null : undefined;
     }
-    const init = def?.type === 'Variable' && def.node.id.type === 'Identifier' ? unwrap(def.node.init) : null;
+    let init = def?.type === 'Variable' && def.node.id.type === 'Identifier' ? unwrap(def.node.init) : null;
+    if (init?.type === 'AwaitExpression') init = unwrap(init.argument);
+    if (init?.type === 'CallExpression') return ofAnswer(init, key);
     if (init?.type !== 'ObjectExpression') return undefined;
     const prop = init.properties.find((p) => p.type === 'Property' && keyName(p) === key);
-    return prop ? taintOf(prop.value) : firstOf(init.properties.filter((p) => p.type === 'SpreadElement'));
+    return (prop ? taintOf(prop.value) : firstOf(init.properties.filter((p) => p.type === 'SpreadElement'))) ?? writtenTo(findVariable(n), key);
   }
 
   function variableNamed(fn, name) {
@@ -327,15 +389,16 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
       loose = new Map();
       for (const r of sourceCode.scopeManager.globalScope?.through ?? []) if (r.isWrite() && r.writeExpr) loose.set(r.identifier.name, [...(loose.get(r.identifier.name) ?? []), r]);
     }
-    const written = loose.get(id.name)?.filter((r) => r.identifier.range[0] < id.range[0] && enclosingFunction(r.identifier) === enclosingFunction(id)).at(-1);
-    if (!written || active.has(written)) return null;
-    active.add(written);
-    const result = taintOf(written.writeExpr);
-    active.delete(written);
+    const last = loose.get(id.name)?.filter((r) => r.identifier.range[0] < id.range[0] && enclosingFunction(r.identifier) === enclosingFunction(id)).at(-1);
+    if (!last || active.has(last)) return null;
+    active.add(last);
+    const result = taintOf(last.writeExpr);
+    active.delete(last);
     return result;
   }
 
   function ofVariable(v) {
+    if (supposed?.has(v)) return supposed.get(v);
     if (cache.has(v)) return cache.get(v);
     if (active.has(v)) return null;
     active.add(v);
@@ -356,7 +419,9 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
             else if (part !== undefined) result = part;
             else if (result && key) result = { ...result, from: extend(result.from, key) };
           }
-        } else if ((loop?.type === 'ForOfStatement' || loop?.type === 'ForInStatement') && loop.left === declaration) result = taintOf(loop.right);
+        } else if ((loop?.type === 'ForOfStatement' || loop?.type === 'ForInStatement') && loop.left === declaration) {
+          result = loop.await && side !== 'browser' && isRequest(loop.right) ? make('body', `the body of ${unwrap(loop.right).name}`) : taintOf(loop.right);
+        }
       }
       if (result) break;
     }
@@ -367,9 +432,39 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
         if (result) break;
       }
     }
+    result ??= addedTo(v);
     active.delete(v);
     cache.set(v, result);
     return result;
+  }
+
+  // list.push(value), names.add(value). Not for lists that all visitors share: what one of them puts there does not come out where it went in.
+  function addedTo(v) {
+    if (v.defs[0]?.type !== 'Variable' || /^(?:global|module)$/.test(v.scope.type)) return null;
+    for (const { identifier: id } of v.references) {
+      const call = id.parent?.type === 'MemberExpression' && id.parent.object === id && ADDS.test(propName(id.parent) ?? '') ? id.parent.parent : null;
+      const t = call?.type === 'CallExpression' && call.callee === id.parent ? firstOf(call.arguments.slice(/^(?:set|append)$/.test(propName(id.parent)) && call.arguments.length > 1 ? 1 : 0)) : null;
+      if (t) return t;
+    }
+    return null;
+  }
+
+  // options.name = value
+  let written = new Map(); // variable → Map(key → input)
+  function writtenTo(v, key) {
+    if (!written.has(v)) written.set(v, new Map());
+    const known = written.get(v);
+    if (known.has(key)) return known.get(key);
+    known.set(key, null); // options.name = options.name || value
+    for (const { identifier: id } of v.references) {
+      const part = id.parent;
+      if (part?.type !== 'MemberExpression' || part.object !== id || propName(part) !== key || part.parent.type !== 'AssignmentExpression' || part.parent.left !== part) continue;
+      const t = part.parent.right === part ? null : taintOf(part.parent.right);
+      if (!t) continue;
+      known.set(key, t);
+      return t;
+    }
+    return null;
   }
 
   function extend(from, name) {
@@ -390,6 +485,8 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
     const name = calleeName(n) ?? '';
     const on = receiverOf(n);
     if (TO_SAFE.test(name) || CLEANERS.test(name) || CLEANERS.test(pathOf(on)?.at(-1) ?? '')) return null;
+    const answer = ofAnswer(n);
+    if (answer !== undefined) return answer;
     if (name === 'basename') return cleaned(firstOf(n.arguments), 'path');
     if (VALIDATORS.test(name) && !(on?.type === 'Identifier' && /^(JSON|qs|querystring|url|path|Object|cookie)$/.test(on.name))) return cleaned(firstOf(n.arguments), 'nosql mass');
     if (name === 'parse' || (PASS_THROUGH.test(name) && (!on || on.type === 'Identifier'))) {
@@ -558,21 +655,44 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
     return true;
   }
 
+  // Where a function asks about a value: [index, …] for LIST.includes(name), /x/.test(name), isInt(req, name), name in LIST, switch (name) and name.match(…).
+  // Looks the name up in the text. A pattern for each name would be easier to read, but thousands of patterns slow all others down.
+  const openings = new WeakMap();
+  function askedAbout(name, area, holder) {
+    if (!openings.has(holder)) openings.set(holder, [...area.matchAll(ASKS)].map((m) => ({ at: m.index, ends: m[1] ? [m.index + m[0].length, m.index + m[0].length - m[1].length] : [m.index + m[0].length] })));
+    const follows = (at, re) => re.test(area.slice(at + name.length, at + name.length + 12));
+    const found = openings.get(holder).filter(({ ends }) => ends.some((at) => area.startsWith(name, at) && follows(at, /^\s*[,)]/))).map(({ at }) => at);
+    for (let at = area.indexOf(name); at >= 0; at = area.indexOf(name, at + 1)) {
+      if (follows(at, /^\s+in\s|^\.match\(/)) found.push(at);
+      else if (follows(at, /^\s*\)/)) {
+        const opens = /switch\s*\(\s*$/.exec(area.slice(Math.max(0, at - 12), at));
+        if (opens) found.push(at - opens[0].length);
+      }
+    }
+    return found;
+  }
+  function typeAsked(name, area) {
+    const found = [];
+    for (let at = area.indexOf(name); at >= 0; at = area.indexOf(name, at + 1)) {
+      const before = /typeof\s+$/.exec(area.slice(Math.max(0, at - 12), at));
+      if (before && !/[\w$]/.test(area[at + name.length] ?? '')) found.push(at - before[0].length);
+    }
+    return found;
+  }
+
   // Whether the surrounding function compares the value with a list, a pattern or a type before using it.
   function isChecked(node, what = '') {
     const fn = enclosingFunction(node);
-    const area = codeOf(sourceCode, fn ?? sourceCode.ast);
-    const start = (fn ?? sourceCode.ast).range[0];
-    const passes = (re) => [...area.matchAll(new RegExp(re, 'g'))].some((m) => decides(start + m.index + Math.max(0, m[0].search(/\w/)), node));
+    const holder = fn ?? sourceCode.ast;
+    const area = codeOf(sourceCode, holder);
+    const passes = (places) => places.some((at) => decides(holder.range[0] + at + Math.max(0, area.slice(at, at + 4).search(/\w/)), node));
     const names = new Set([sourceCode.getText(unwrap(node))]);
     const t = taintOf(node);
     if (t) names.add(t.from);
     for (const name of names) {
       if (!name || name.length > 80) continue;
-      const v = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      if (passes(`(?:includes|has|test|indexOf|isNaN|isInteger|isMongoId|isUUID|isValid|isInt|isAlphanumeric|isNumeric|hasOwn|match|exec)\\(\\s*(?:[A-Za-z_.]+,\\s*)?${v}\\s*[,)]`)) return true;
-      if (passes(`${v}\\s+in\\s|switch\\s*\\(\\s*${v}\\s*\\)|${v}\\.match\\(`)) return true;
-      if (what === 'nosql' && passes(`typeof\\s+${v}\\b`)) return true;
+      if (passes(askedAbout(name, area, holder))) return true;
+      if (what === 'nosql' && passes(typeAsked(name, area))) return true;
       if (what === 'path' && /\.startsWith\(|path\.relative\(|['"]\.\.['"/]|realpath/.test(area)) return true;
       if ((what === 'url' || what === 'redirect') && /\.startsWith\(|\.hostname|\.host\b|\.origin\b|isSafe|isValidUrl|allowed|whitelist|allowlist/i.test(area)) return true;
     }
@@ -582,5 +702,5 @@ export function createTaint(sourceCode, { side, path = '', given, checked, hasSc
   // How a value is called in a report, with the place it was sent from when that is somewhere else.
   const named = (t) => `${t.from}${t.by ? ` from ${t.by}` : ''}${t.via ? ` (sent ${t.via.file === path ? 'from' : `by ${t.via.file},`} line ${t.via.line})` : ''}`;
 
-  return { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest, handover, named };
+  return { taintOf, isFixed, isChecked, pieces, importOf, findVariable, isRequest, handover, answerOf, namesOf, isHanded: (name) => Boolean(given?.has(name)), named };
 }

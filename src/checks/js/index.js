@@ -50,7 +50,7 @@ const plugin = {
       meta: { type: 'problem', schema: [] },
       create({ sourceCode }) {
         const { file, project, side, hit, facts, asyncExports } = current;
-        const taint = createTaint(sourceCode, { side, path: file.path, hasSchemas: current.hasSchemas, graphql: current.graphql, ...current.links?.of(file.path) });
+        const taint = createTaint(sourceCode, { side, project, path: file.path, hasSchemas: current.hasSchemas, graphql: current.graphql, ...current.links?.of(file.path) });
         const env = { src: sourceCode, taint, hit, file, project, side, facts, asyncExports, text: sourceCode.text };
         const parts = [factRules(env), {
           'Program:exit'(program) {
@@ -69,7 +69,8 @@ const plugin = {
         }];
         if (!file.isTest) {
           parts.push(commonRules(env), bugRules(env), integrityRules(env));
-          if (side !== 'browser') parts.push(serverRules(env), logicRules(env), handoverRules(env), habitRules(env));
+          parts.push(handoverRules(env));
+          if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env));
           if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env));
         }
         return mergeVisitors(parts);
@@ -107,7 +108,7 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart, hasEleme
 }
 
 const linter = new Linter({ configType: 'flat' });
-const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map() });
+const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {} });
 
 // Reads one script. When a rule cannot handle the code, it is left out, so that the others still do their work.
 function verify(code, options, filename, start) {
@@ -309,13 +310,13 @@ export default {
     links = createLinks(project, facts);
     const linkEnd = until(LINK_TIME_LIMIT);
     const again = (paths) => {
-      for (const path of paths) if (Date.now() < linkEnd && facts.get(path)?.side !== 'browser') tryFile(project.byPath.get(path));
+      for (const path of paths) if (Date.now() < linkEnd) tryFile(project.byPath.get(path));
     };
     if (hasSchemas) again(new Set([...facts.keys()].flatMap((path) => [...links.addChecked(path)])));
-    let changed = new Set([...facts.keys()].flatMap((path) => [...links.addCalls(path)]));
+    let changed = links.next(facts.keys());
     for (let round = 0; changed.size && round < 6; round++) {
       again(changed);
-      changed = new Set([...changed].flatMap((path) => [...links.addCalls(path)]));
+      changed = links.next(changed);
     }
 
     for (const { items, waiting: unsure } of results.values()) {
