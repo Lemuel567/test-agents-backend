@@ -19,6 +19,7 @@ export class SourceFile {
     Object.assign(this, isMade ? { text, data: [], gaps: [] } : cutEndless(text));
     this.lang = languageOf(path);
     if (this.lang === 'other' && text.startsWith('#!') && !/\.\w+$/.test(path)) this.lang = languageOfFirstLine(text);
+    if (this.lang === 'other' && (/\.inc$/i.test(path) ? /<\?php\b/i : /^\s*<\?php\b/i).test(text)) this.lang = 'php'; // includes/database.inc
     this.isTest = isTestPath(path);
     this.isExample = isExamplePath(path);
     this.isCode = CODE_LANGUAGES.has(this.lang);

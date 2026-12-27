@@ -76,11 +76,16 @@ export function createPythonHarm({ env, hit, line, bad, upTo, changes, command, 
     if (ASKS_DIRECTORY.test(path)) asksFor('ldap-injection', args.find((a) => /^(?:search_filter|filterstr|filter)$/.test(a.label ?? '')) ?? args[/\.(?:search|paged_search)\(\)$/.test(path) ? 1 : 2], v);
     if (VIEWS.test(path)) shows(args, v);
     if (PAGES.test(path)) answers(path, args, v);
+    if (/^self\.wfile\.write\(\)$/.test(path) && first) writes(first, v);
+    if (/^self\.send_header\(\)$/.test(path) && args[1] && args[0][0]?.kind === 'text' && /^location$/i.test(plainOf(args[0][0].word))) {
+      const from = bad(args[1], 'url');
+      if (from && !holds(fn, checkFor('url', 'python'))) hit('open-redirect', line(v), 'likely', `${env.name(from)} decides where visitors are sent`);
+    }
     if (app.usesMongo && FINDS.test(path) && first) searches(first, v);
     if (/^hashlib\.(?:md5|sha1|sha256|sha512|new)\(\)$/.test(path)) hashes(path, args, v);
     if (STORES.test(path)) stores(path, args, v);
     if (/^setattr\(\)$/.test(path) && args.length === 3) {
-      const key = inputsIn(args[1]).find((x) => !checked(x));
+      const key = inputsIn(args[1]).find((x) => !checked(x) && !/\.(?:validated|cleaned)_data$/.test(x.from));
       if (key && !holds(fn, HELD_BACK)) hit('mass-assignment', line(v), sureOfFields(), `Every field of ${env.name(key)} is copied over`);
     }
     if (/(?:^|\.)execute(?:script|many)?\(\)$|\.raw\(\)$/.test(path) && isName(first) && !first[0].steps.length) { // The whole question comes from the AI model.
@@ -174,6 +179,12 @@ export function createPythonHarm({ env, hit, line, bad, upTo, changes, command, 
     const from = givesData(first, env) || OTHER_KIND.test(whole) || holds(fn, SETS_OTHER_KIND) ? null : bad(first, 'html');
     if (from) hit('xss-from-input', line(v), sureOfPage(from.from), `${env.name(from)} is written into the page`);
     else if (/(?:Markup|mark_safe)\(\)$/.test(path) && changes(first) && !isEncoded(first)) hit('html-from-variable', line(v), 'potential', `${shown(first)} is shown as raw HTML`);
+  }
+
+  // Python's own web server: self.wfile.write(page.encode())
+  function writes(first, v) {
+    const from = givesData(first, env) || holds(fn, SETS_OTHER_KIND) ? null : bad(first, 'html');
+    if (from) hit('xss-from-input', line(v), holds(fn, /text\/html|<\/?[a-z][a-z\d]*[\s>]/i) ? sureOfPage(from.from) : 'potential', `${env.name(from)} is written into the page`);
   }
 
   // Mongo: {"name": {"$ne": ""}} can be sent in place of a name.

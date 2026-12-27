@@ -7,7 +7,9 @@ import { plainOf } from './words.js';
 const ACTIONS = [['index', 'GET', ''], ['new', 'GET', '/new'], ['create', 'POST', ''], ['show', 'GET', '/:id'], ['edit', 'GET', '/:id/edit'], ['update', 'PATCH', '/:id'], ['destroy', 'DELETE', '/:id']];
 const VERB = /^(get|post|put|patch|delete|match)$/;
 // unless current_user … redirect_to login_path, head :unauthorized
-const TURNS_AWAY = /\b401\b|unauthorized|head\s+:forbidden|(?:unless\s+\(?\s*|!\s*)(?:current_user|session\[|logged_in|signed_in|user_signed_in)|current_user\.(?:nil|blank)\?|redirect_to\s*\(?\s*(?:login|new_session|sign_in)/;
+const TURNS_AWAY = /\b401\b|unauthorized|head\s+:forbidden|(?:unless\s+\(?\s*|!\s*)(?:current_user|Current\.(?:user|session)|session\[|logged_in|signed_in|user_signed_in)|current_user\.(?:nil|blank)\?|redirect_to\s*\(?\s*(?:login|new_session|sign_in)/;
+// head :forbidden unless Current.user.can_edit?(@note): this one looks at the record, not only at the login.
+const ABOUT_THIS = /\bcan_?\w*\?\s*\(?[^\n]*@\w|@\w+\.(?:user|owner|author|creator)\b/;
 const LOOKS_UP = /^(?:set|load|find|get|fetch|correct|check|ensure|require|authorize|verify|assign)_/; // before_action :set_article
 const OFTEN = /verify_authenticity|set_locale|logg(?:er|ing)|(?:^|_)logs?(?:$|_(?!in\b|on\b|out\b))|cors|format|json|layout|time_?zone|configure|protect_from|exception/i;
 
@@ -171,7 +173,7 @@ export function railsRoutes(app, project, add) {
     if (lineage(cls).some((c) => /\binclude\s+Authentication\b/.test(c.info.text)) && !central) names.push({ name: 'require_authentication', text: '' });
     const isGuard = (n) => (n.name === 'login check' || (GUARD.test(n.name) && !OFTEN.test(n.name) && !hasOtherJob(n.name) && !(n.body && (neverStops(n) || !ABOUT_LOGIN.test(n.text.slice(n.text.indexOf('\n')))))) || TURNS_AWAY.test(n.text)) && !(n.body && /^(set|load|find|get)_/.test(n.name) && !TURNS_AWAY.test(n.text));
     const real = names.filter(isGuard);
-    return { names: [...new Set(real.map((n) => (GUARD.test(n.name) ? n.name : 'login check')))], before: names.filter((n) => n.body && !real.includes(n) && LOOKS_UP.test(n.name)).map((n) => n.body), central, isOpen: !real.length && left.some((x) => GUARD.test(x) && !OFTEN.test(x) && !hasOtherJob(x)) };
+    return { names: [...new Set(real.map((n) => (GUARD.test(n.name) ? n.name : 'login check')))], before: names.filter((n) => n.body && (!real.includes(n) || ABOUT_THIS.test(n.text)) && LOOKS_UP.test(n.name)).map((n) => n.body), central, isOpen: !real.length && left.some((x) => GUARD.test(x) && !OFTEN.test(x) && !hasOtherJob(x)) };
   }
 }
 

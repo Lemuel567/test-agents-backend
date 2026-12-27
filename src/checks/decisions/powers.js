@@ -64,6 +64,15 @@ const GATEWAY = /x-?forwarded-?(?:user|email|groups|preferred)|oauth2[-_]?proxy|
 const hasGateway = (project) => project.ask('gateway', (text) => GATEWAY.test(text) || project.files.some((f) => /^(?:yaml|config|docker)$/.test(f.lang) && GATEWAY.test(f.text)));
 const behindGateway = (code, project) => FROM_HEADER.test(code) && hasGateway(project);
 
+// userId = GetUserId(User, userId): the function gets what was sent together with the person who is logged in, so it can compare them.
+const PERSON_GIVEN = String.raw`(?:User|HttpContext(?:\.User)?|[pP]rincipal|authentication|currentUser|(?:req|request|ctx|context|session)\.user|Auth::user\(\)|auth\(\)->user\(\))`;
+function goesWithPerson(text, value) {
+  const name = /^\$?\w+(?=$|\s*\?\?|!|\.Value\b)/.exec(value.trim())?.[0].replace('$', '\\$');
+  if (!name) return false;
+  const own = `(?<![\\w.$])${name}(?!\\w)`;
+  return new RegExp(`\\w\\((?:[^();]{0,120},)?\\s*(?:${PERSON_GIVEN}\\s*,(?:[^();]{0,120},)?\\s*${own}|${own}\\s*,(?:[^();]{0,120},)?\\s*${PERSON_GIVEN})\\s*[,)]`).test(text);
+}
+
 export function checkIdentity(fn, { project, report }) {
   if (!fn.routes.length || fn.forAdmins) return;
   const sent = sentIn(fn);
@@ -87,6 +96,7 @@ export function checkIdentity(fn, { project, report }) {
   for (const s of settingsIn(fn, OWNER)) {
     const from = sent.look(s.value);
     if (!from || from.inAddress || s.kind === 'member' && /\b(?:req|request|session|res)\W*$/.test(fn.text.slice(Math.max(0, s.index - 12), s.index))) continue;
+    if (goesWithPerson(fn.text, s.value)) continue;
     if (!/create|insert|save|new\s|build|add|make/i.test(fn.text) || !fn.routes.some((r) => /^(?:POST|ALL)$/.test(r.method))) continue;
     if (/^(?:user|owner|author|customer|sender|buyer)$/i.test(s.name) && !/id\b|user|owner|author|customer|sender|buyer/i.test(s.value)) continue;
     if (/^[^,;{}]{0,120},\s*["']?(?:password|passwd|pwd|pass)\b/.test(fn.text.slice(s.index, s.index + 200))) continue; // createConnection({ user: …, password: … })

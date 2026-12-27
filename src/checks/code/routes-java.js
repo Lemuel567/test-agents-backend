@@ -2,6 +2,7 @@
 import { AUTH } from './about.js';
 import { functionTrigger, noteArgs, noteText } from './notes.js';
 import { blockFunction, GUARD, joined, pathsIn } from './paths.js';
+import { interceptorsIn, isCovered } from './spring-interceptors.js';
 import { settingsList } from './spring-settings.js';
 import { modulesOf } from './java-modules.js';
 import { each, pathOf, valuesOf } from './trees.js';
@@ -12,18 +13,25 @@ const JAVA_GUARD = /^(PreAuthorize|PostAuthorize|Secured|RolesAllowed|Authentica
 export function javaRoutes(app, project, add) {
   const { moduleOf, reachable } = modulesOf(project);
   const allRules = securityRules(app, project, () => true);
-  const byModule = new Map();
   // One project can hold several apps. The rules of the shop say nothing about the back office, unless both use the same module for them.
-  const rulesOf = (path) => {
-    const name = moduleOf(path);
-    if (!byModule.has(name)) {
-      const own = reachable(name);
-      const some = own ? securityRules(app, project, (p) => own.has(moduleOf(p))) : [];
-      byModule.set(name, some.length ? some : allRules);
-    }
-    return byModule.get(name);
+  const perModule = (all, read) => {
+    const known = new Map();
+    return (path) => {
+      const name = moduleOf(path);
+      if (!known.has(name)) {
+        const own = reachable(name);
+        const some = own ? read((p) => own.has(moduleOf(p))) : [];
+        known.set(name, some.length ? some : all);
+      }
+      return known.get(name);
+    };
   };
-  const hasFilter = app.infos.some((i) => /java|kotlin/.test(i.lang) && i.classes.some((c) => c.bases.some((b) => /^(Filter|OncePerRequestFilter|GenericFilterBean|HandlerInterceptor\w*|WebFilter|ContainerRequestFilter|HttpServerFilter|HttpFilter)$/.test(b)) && AUTH.test(i.text.slice(0, 20_000)) && !/logg|cors|encod/i.test(c.name)));
+  const rulesOf = perModule(allRules, (isOwn) => securityRules(app, project, isOwn));
+  const readGates = (isOwn) => interceptorsIn(app, project, antPattern, isOwn);
+  const gatesOf = perModule(readGates(() => true), readGates);
+  const isFilter = (bases) => app.infos.some((i) => /java|kotlin/.test(i.lang) && i.classes.some((c) => c.bases.some((b) => bases.test(b)) && AUTH.test(i.text.slice(0, 20_000)) && !/logg|cors|encod/i.test(c.name)));
+  const hasOtherFilter = isFilter(/^(Filter|OncePerRequestFilter|GenericFilterBean|WebFilter|ContainerRequestFilter|HttpServerFilter|HttpFilter)$/);
+  const hasFilter = hasOtherFilter || isFilter(/^HandlerInterceptor\w*$/);
   const starter = /spring-boot-starter-security/.test(project.all.filter((f) => /(^|\/)(pom\.xml|build\.gradle(\.kts)?)$/.test(f.path)).map((f) => f.text).join('\n'));
   const everywhere = !allRules.length && (hasFilter || starter);
   const guardsFor = (method, path, file) => {
@@ -35,6 +43,11 @@ export function javaRoutes(app, project, add) {
       if (rule.unknown) isUnsure = true;
       else return rule.open ? { guards: [], central: true, isOpen: !isUnsure } : { guards: [rule.role ? `role check (${rule.role})` : 'login check'], central: isUnsure };
     }
+    const gates = gatesOf(file.path);
+    const covers = gates.filter((g) => g.asksLogin && isCovered(g, path));
+    if (covers.some((g) => !g.isUnsure)) return { guards: ['login check'], central: isUnsure };
+    // Every check says for which addresses it is, and none is for this one.
+    if (!isUnsure && !rules.length && !covers.length && !hasOtherFilter && gates.some((g) => g.asksLogin) && !gates.some((g) => g.isUnsure)) return { guards: [], central: false };
     return { guards: [], central: isUnsure || (hasFilter && !rules.length) };
   };
 

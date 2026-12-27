@@ -111,6 +111,8 @@ export function checkSinks(s, env, hit) {
   const line = (v) => info.file.lineAt(v.s);
   const bad = (list, use) => inputsIn(list).find((x) => !x.safeFor.has(use) && !checked(x));
   const python = lang === 'python' ? createPythonHarm({ env, hit, line, bad, upTo, changes, command, path: (from, v) => pathPart(from, v) }) : null;
+  // Python's own web server: self.path is the address, but parse_qs(urlparse(self.path).query) is what visitors add to it.
+  const isOwnAddress = (from) => OWN_ADDRESS.test(from) && !(from === 'self.path' && /\bparse_qsl?\(|\bsplit\(\s*["']\?/.test(info.text));
   const pick = (args, which) => (which === 'all' ? args.filter((a) => !a.label) : [args.filter((a) => !a.label)[which]]).filter(Boolean);
 
   queries(seq, null);
@@ -303,7 +305,7 @@ export function checkSinks(s, env, hit) {
       if (!re.test(path) || (needs && !holds(fn, needs)) || own()) continue;
       const from = pick(args, which).map((a) => bad(a, 'link')).find(Boolean);
       if (from && lang === 'csharp' && !opensAddress(v, n, args[which])) continue;
-      if (from && !from.isWhole && !OWN_ADDRESS.test(from.from) && !holds(fn, checkFor('link', lang))) hit('ssrf', line(v), from.by ? 'potential' : 'likely', `${env.name(from)} decides which address is opened`);
+      if (from && !from.isWhole && !isOwnAddress(from.from) && !holds(fn, checkFor('link', lang))) hit('ssrf', line(v), from.by ? 'potential' : 'likely', `${env.name(from)} decides which address is opened`);
     }
     for (const [re, which, rule, needs] of RUNS_CODE[lang]) {
       if (!re.test(path) || (needs && !needs.test(info.text)) || own()) continue;

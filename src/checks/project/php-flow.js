@@ -2,7 +2,7 @@
 // whether somebody without a login gets there too.
 import { GUARD } from '../code/paths.js';
 import { hasOtherJob } from '../login-names.js';
-import { assignmentIn } from '../text/php-input.js';
+import { assignmentIn } from '../text/php-code.js';
 import { callsIn } from '../text/reading.js';
 
 const DEEPEST = 60; // Blocks inside blocks. Nobody writes more by hand.

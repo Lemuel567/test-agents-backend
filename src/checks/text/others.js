@@ -233,7 +233,8 @@ function checkFile(file, seen, report, project) {
   checkOrigins(code, hit);
   checkWaits(file, code, project, hit);
 
-  if (JVM.includes(file.lang)) for (const index of openXmlReaders(code)) hit('xxe', index, 'likely', 'External entities are not switched off');
+  // The XML readers of Android load nothing from outside.
+  if (JVM.includes(file.lang) && !project.ask('an app for Android, without a server', (all) => project.files.some((f) => f.name === 'AndroidManifest.xml') && !/org\.springframework|\bservlet\.http|\bws\.rs\b|io\.ktor\.server/.test(all))) for (const index of openXmlReaders(code)) hit('xxe', index, 'likely', 'External entities are not switched off');
   if (file.lang === 'csharp' && /UseDeveloperExceptionPage\(\)/.test(code) && !/IsDevelopment\(\)/.test(code)) hit('error-details-leak', code.search(/UseDeveloperExceptionPage/), 'confirmed', 'The developer error page is always on');
 
   // new Cookie("role", role), Cookies.Append("UserId", id), http.Cookie{Name: "user", Value: name}, cookies[:user_id] = id

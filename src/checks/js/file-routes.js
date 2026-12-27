@@ -8,7 +8,7 @@ export function routesOfFile(filePath, project = null) {
   const path = filePath.replace(/\\/g, '/');
   let m = /(?:^|\/)app\/routes\/(.+)$/.exec(path); // Remix: app/routes/orders.$id.tsx exports action and loader
   if (m) {
-    const parts = m[1].replace(END, '').replace(/\/(?:route|index)$/, '').split(/[./]/).filter((p) => !/^_/.test(p) && p !== 'index').map((p) => p.replace(/_$/, '').replace(/^\$$/, '*').replace(/^\$/, ':'));
+    const parts = m[1].replace(END, '').replace(/\/(?:route|index)$/, '').split(/[./]/).filter((p) => !/^_/.test(p) && p !== 'index').map((p) => p.replace(/[_+]$/, '').replace(/^\$$/, '*').replace(/^\$/, ':'));
     return { path: `/${parts.join('/')}`, methodOf: (name) => (name === 'action' ? 'POST' : name === 'loader' ? 'GET' : null) };
   }
   m = /(?:^|\/)app\/(?:(.*)\/)?route\.\w+$/.exec(path); // Next.js: app/orders/[id]/route.ts

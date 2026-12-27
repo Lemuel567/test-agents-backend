@@ -10,6 +10,15 @@ const CONFIG_NAME = /(^\.)|\.config\.|\.d\.[mc]?ts$|rc\.[cm]?js$/;
 const SILENT_PACKAGE = /^(@types\/|eslint|prettier|typescript$|ts-node$|tsx$|nodemon$|husky$|lint-staged$|concurrently$|cross-env$|rimraf$|postcss|autoprefixer$|tailwindcss|@tailwindcss\/|sass|less$|node-sass$|@babel\/|babel-|webpack|vite|rollup|esbuild|@vitejs\/|@swc\/|parcel|gulp|grunt|jest|vitest|mocha|chai|cypress|@playwright\/|playwright|@testing-library\/|msw$|pg$|pg-hstore$|mysql2?$|sqlite3$|better-sqlite3$|tedious$|mariadb$|oracledb$|react-dom$|react-scripts$|react-native|expo|next$|@next\/|nuxt$|sharp$|encoding$|bufferutil$|utf-8-validate$|aws-crt$|@prisma\/client$|prisma$|tslib$|core-js$|regenerator-runtime$|zone\.js$|@angular\/|rxjs$|@nestjs\/|reflect-metadata$|serve$|pm2$|dotenv|source-map-support$|install$|npm$|yarn$|pnpm$|@fontsource|workbox|@expo\/|@emotion\/|ajv$|graphql$|kysely$|ts-loader$|css-loader$|style-loader$|file-loader$|html-webpack-plugin$|patch-package$|postinstall|supertest$|@swc|@capacitor\/|cordova)/;
 
 const FOLLOWED = /^(JavaScript|TypeScript|Vue|Svelte|Astro|Python)$/;
+// "cp server/main.js build/server/main.js": the file runs in another folder, next to files that are only made then.
+function isCopied(project, path) {
+  const dir = project.packageFor(path)?.dir ?? '';
+  const inside = dir ? path.slice(dir.length + 1) : path;
+  const copied = project.ask('copied files', () => new Set(project.all.filter((f) => /\.sh$|^package\.json$|^[Mm]akefile$/.test(f.name))
+    .flatMap((f) => [...f.text.matchAll(/\b(?:cp|cpy|cpx|copyfiles)[ \t]+(?:-[\w-]+[ \t]+)*["']?(?:\.\/)?([\w./-]+\.[cm]?[jt]sx?)\b/g)].map((m) => m[1]))));
+  return copied.has(inside);
+}
+
 const NOT_PROGRAMS = /^(CSS|HTML|Templates|SQL|Shell scripts)$/;
 
 export default {
@@ -34,11 +43,13 @@ export default {
         const typeOnly = names.includes('type');
         if (found.kind === 'file' || found.kind === 'asset') {
           loaded.add(found.path);
-          if (found.kind === 'file' && found.path !== path && !typeOnly && !links.has(found.path)) links.set(found.path, line);
+          // Another package of the same project (with a name) counts as a package here.
+          if (found.kind === 'file' && !found.name && found.path !== path && !typeOnly && !links.has(found.path)) links.set(found.path, line);
         } else if (found.kind === 'wrong-case') {
           loaded.add(found.path);
           report({ rule: 'wrong-case-import', file: path, line, certainty: 'confirmed', note: `It says "${source}", but the file is "${found.path.split('/').at(-1)}"` });
         } else if (found.kind === 'missing') {
+          if (isCopied(project, path)) continue;
           const text = file.lines[line - 1] ?? '';
           const guarded = /\btry\b/.test(file.lines.slice(Math.max(0, line - 4), line).join(' ')) || /\?\?|\|\||catch/.test(text);
           report({ rule: 'broken-import', file: path, line, certainty: guarded ? 'potential' : typeOnly ? 'likely' : 'confirmed', note: `"${source}" is not in the project` });

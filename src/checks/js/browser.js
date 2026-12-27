@@ -36,7 +36,9 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
   const isPage = () => side === 'browser' || src.ast.tokens.some(({ value }, i, all) => /^['"]react-dom\/client['"]$/.test(value) || (/^(?:useState|useEffect|createRoot)$/.test(value) && /^[(<]$/.test(all[i + 1]?.value)));
 
   function checkImport(module, node) {
-    if (DATABASE.test(module) && isPage()) hit('database-in-browser-code', node, 'likely', `Uses ${module}`);
+    // import { DocumentStatus } from '@prisma/client': only the names of the states, for which the package has its own files for browsers
+    const isOnlyNames = module === '@prisma/client' && !/\bPrismaClient\b/.test(text);
+    if (DATABASE.test(module) && !isOnlyNames && isPage()) hit('database-in-browser-code', node, 'likely', `Uses ${module}`);
     if (module === 'moment') hit('whole-library', node, 'likely', 'moment is large and no longer developed. Day.js and date-fns are smaller');
   }
 

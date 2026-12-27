@@ -7,9 +7,9 @@ import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
 import { isDefaultSecret, isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { fixedLogins } from './fixed-login.js';
-import { afterCondition, isQuoted, readPhp } from './php-code.js';
+import { assignmentIn, isQuoted, leadOf, readPhp } from './php-code.js';
 import { checkPhpHabits } from './php-habits.js';
-import { assignmentIn, createPhpApp, endOfPart, followPhp, passOn, USES } from './php-input.js';
+import { createPhpApp, endOfPart, followPhp, passOn, USES } from './php-input.js';
 import { passesWholeForms, wholeFormInto } from './php-models.js';
 import { checkRandomCodes } from './php-random.js';
 import { brief, callsIn, closing, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
@@ -19,9 +19,12 @@ const TAG = /<[a-z][^<>]*>/i;
 // Nobody can put these into a link that somebody else opens.
 const NOT_IN_LINK = /\$_(?:SERVER|COOKIE|FILES)\b|->(?:cookies?|headers|server|getCookie|getHeaderLine)\b|referer|getUri|\buri->/i;
 const IN_MAIL = /(?:^|\/)(?:e?-?mails?|newsletters?)\//i; // Mail programs run no scripts, but show links and pictures.
-const SENDS_PAGE = /^(?:Response|response|write)$|^\\?(?:[\w\\]+\\)(?:Html)?Response$|^HtmlResponse$|->(?:setContent|set_output|append_output|setBody|appendBody)$/;
+const SENDS_PAGE = /^(?:Response|response|write)$|^\\?(?:[\w\\]+\\)(?:Html)?Response$|^HtmlResponse$|->(?:set_output|append_output)$|(?:^\$|->)(?:\w*[rR]esponse|resp?|reply|answer|output)(?:\(\))?->(?:setContent|setBody|appendBody)$/;
 const SENDS_DATA = /content-?_?type['"]?\s*(?:,|=>|:|\()\s*['"]?\s*(?:application\/json|text\/plain|text\/csv|application\/pdf)|->setJSON\(|JsonResponse/i;
 const TIME_LIMIT = 60_000;
+const IS_MIGRATION = /(?:^|\/)migrations?\//i; // They change the own database once, when a new version is installed.
+// getFingerprint() { return hash('sha256', $user['password']); } only tells whether the stored password changed.
+const isFingerprint = (file, line) => /fingerprint|checksum|etag|version|revision/i.test([...file.lines.slice(Math.max(0, line - 40), line).join('\n').matchAll(/\bfunction\s+&?(\w+)/g)].at(-1)?.[1] ?? '');
 
 export default {
   id: 'code-php',
@@ -37,6 +40,9 @@ export default {
     const app = createPhpApp(infos);
     project.phpFiles = infos;
     app.isTame = takesFewSigns(project);
+    // function clean($text) { return mysqli_real_escape_string($db, trim($text)); }
+    const escaping = [...new Set(infos.filter((info) => /escape_?str|addslashes|esc_sql/i.test(info.whole)).flatMap((info) => [...info.functions.values()]).filter((fn) => guard.run(fn.info.file.path, () => app.answerOf(fn).escaped.size)).map((fn) => fn.name.toLowerCase()))];
+    app.escapes = escaping.length ? new RegExp(`(?:^|->|::)(?:${escaping.join('|')})$`, 'i') : null;
     app.cleansInput = project.ask('CodeIgniter cleans what visitors send', (text) => /\$config\['global_xss_filtering'\]\s*=\s*TRUE\b/i.test(text));
     guard.run(infos[0]?.file.path, () => fromAddresses(project, infos, app));
     const results = new Map();
@@ -144,7 +150,7 @@ function checkFile(info, app, project, changed) {
         }
       }
     };
-    const start = afterCondition(bare);
+    const start = leadOf(s).at;
     const echo = /^\s*(?:(?:echo|print|die|exit|printf|print_r|var_dump)\b|=(?![=>]))\s*\(?([\s\S]+)$/.exec(bare.slice(start));
     if (echo && !/header\(\s*['"]content-type:\s*(application\/json|text\/plain)/i.test(whole)) html(echo[1], code.slice(start));
 
@@ -163,7 +169,7 @@ function checkFile(info, app, project, changed) {
       }
     }
 
-    const include = /^\s*(?:include|require)(?:_once)?\b\s*\(?([\s\S]+)$/.exec(bare);
+    const include = /^\s*(?:include|require)(?:_once)?\b\s*\(?([\s\S]+)$/.exec(bare.slice(start));
     if (include) {
       const from = taintOf(include[1], 'file');
       if (from) hit('file-include-input', line, 'likely', `${from} decides which file is run`);
@@ -180,7 +186,7 @@ function checkFile(info, app, project, changed) {
       if (from) hit('code-from-input', line, 'likely', `${from} is run as code`);
       else if (c.name !== 'assert' && /\$/.test(c.inside)) hit('code-from-text', line, 'likely', `${brief(c.inside)} is run as code`);
     }
-    for (const c of callsIn(bare, /^unserialize$/)) if (!/allowed_classes/.test(code)) hit('unsafe-deserialization', line, taintOf(c.inside, 'code') ? 'likely' : 'potential', 'unserialize() can run code hidden in the data. Use json_decode()');
+    for (const c of callsIn(bare, /^\\?unserialize$/)) if (!/allowed_classes/.test(code) && !/\bfunction\s+&?\s*$/.test(bare.slice(0, c.index)) && !(IS_MIGRATION.test(file.path) && !taintOf(c.inside, 'code'))) hit('unsafe-deserialization', line, taintOf(c.inside, 'code') ? 'likely' : 'potential', 'unserialize() can run code hidden in the data. Use json_decode()');
     for (const c of callsIn(bare, /^(file_get_contents|fopen|readfile|file|unlink|file_put_contents|show_source|highlight_file|copy|rename|curl_init|get_headers|simplexml_load_file)$/)) {
       const from = taintOf(c.args[0] ?? '', 'file');
       if (!from || /realpath|str_starts_with|\.\.\//.test(whole)) continue;
@@ -269,7 +275,7 @@ function checkFile(info, app, project, changed) {
     if (/\$guarded\s*=\s*(\[\s*\]|array\(\s*\))/.test(code)) hit('mass-assignment', line, passesWholeForms(project, whole) ? 'likely' : 'potential', '$guarded = [] lets every field be filled in');
     for (const c of callsIn(code, /^(md5|sha1|crypt)$/)) if (PASSWORD.test(c.inside)) hit('fast-password-hash', line, 'likely', `Uses ${c.name}()`);
     const fast = /\bhash\s*\(\s*['"](md5|sha1|sha256|sha512)['"]\s*,[^)]*pass/i.exec(code);
-    if (fast) hit('fast-password-hash', line, 'likely', `Uses ${fast[1]}`);
+    if (fast && !isFingerprint(file, line)) hit('fast-password-hash', line, 'likely', `Uses ${fast[1]}`);
     const compare = /(\$\w+(?:\[['"]\w+['"]\]|->\w+)*)\s*(?:===?|!==?)\s*(\$\w+(?:\[['"]\w+['"]\]|->\w+)*)/.exec(code);
     if (compare && !hashes && compare.slice(1, 3).every((x) => /(^\$|['"]|->)(?:user_?|db_?|stored_?|my)?(password|passwd|pwd|pass)\b/i.test(x)) && !/md5|sha1/.test(whole) && compare[1] !== compare[2]) hit('plain-text-password', line, 'likely', brief(compare[0], 60));
     for (const { value, certainty } of fixedLogins(code)) hit('hardcoded-login', line, certainty, undefined, [value]);
@@ -359,9 +365,10 @@ function checkQueries(s, { inputsOf, taintOf, checked }, path, hit) {
     const holes = holesOf(s, k);
     if (!holes.length) continue;
     // A value without quotes and brackets does no harm where it stands between quotes.
-    const inputIn = (h) => inputsOf(h.expression, 'sql').find((input) => !(input.isTame && isQuoted(s, h.at)));
-    const bad = holes.map((h) => ({ h, input: inputIn(h) })).find((x) => x.input);
-    if (bad) hit('sql-injection', s.line, 'likely', `${named(bad.input, path)} goes into the query`);
+    const inputIn = (h) => inputsOf(h.expression, 'sql', h.at).filter((input) => !((input.isTame || input.isEscaped) && isQuoted(s, h.at))).sort((a, b) => Boolean(a.isEscaped) - Boolean(b.isEscaped))[0];
+    const all = holes.map((h) => ({ h, input: inputIn(h) })).filter((x) => x.input);
+    const bad = all.find((x) => !x.input.isEscaped) ?? all[0];
+    if (bad) hit('sql-injection', s.line, 'likely', `${named(bad.input, path)} goes into the query${bad.input.isEscaped ? '. It is escaped, but that only helps between quotes, and there are none' : ''}`);
     else if (!isPart && !/(?:^|\/)migrations?\//i.test(path)) {
       const weak = holes.find((h) => VALUE_SPOT.test(h.before) && /\$/.test(h.expression) && !/\b(int|intval|float|md5|sha1|escape|quote|password_hash|hash|implode|join|str_repeat|count|prefix\w*)\w*\s*\(|\((int|float|double|integer|bool)\)/i.test(h.expression) && !checked(h.expression) && taintOf(h.expression, 'code') === null);
       if (weak && !/^\s*\{?\$(id|\w+_id|limit|offset|start|count|page|total|table|prefix|wpdb)\b/i.test(weak.expression)) hit('sql-string-building', s.line, 'potential', `${brief(s.code.slice(weak.at, weak.at + weak.expression.length))} is joined into the query`);

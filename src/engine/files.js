@@ -222,6 +222,7 @@ export function notHandWritten(path, text, hasTools = false) {
   if (/\bmoduleOverrides\b/.test(text) && /\bHEAPU8\b/.test(text)) return 'generated file'; // C++ that Emscripten turned into JavaScript
   if (/\.(js|mjs|cjs)$/i.test(path) && PUT_TOGETHER.test(text.slice(0, 4000))) return 'generated file'; // Browserify
   if (isTranslated(path, text)) return TRANSLATIONS;
+  if (/(?:^|\/)(?:ace|(?:mode|theme|worker|ext|keybinding|snippets?)-[\w-]+)\.js$/.test(path) && /\bace\.(?:define|require)\(|\bdefine\(\s*["']ace\//.test(text)) return 'copy of a library'; // The Ace editor
   if (LIBRARY_NAME.test(path) && (text.length > 30000 || /@license|\(c\)|copyright|licensed under|^\s*\/\*!/i.test(head))) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && (beginsAsLibrary(text) || saysItIsLibrary(path, text, hasTools))) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && text.length > 4000) {

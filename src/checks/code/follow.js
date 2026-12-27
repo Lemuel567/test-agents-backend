@@ -5,7 +5,7 @@ import { walk, resultsOf } from './branches.js';
 import { anyOf, either, givenAt, splitChoice } from './constants.js';
 import { createFacts } from './facts.js';
 import { Known } from './known.js';
-import { checkFor, cleansFor, COMMON, FORMATS, GO_CONTEXT, GO_FRAMEWORK, handsOn, isHarmless, isOpenStart, packs, PASS, REQUEST_NOTE, shortPath, SOURCES, unpacks, USES } from './names.js';
+import { checkFor, cleansFor, COMMON, FORMATS, GO_CONTEXT, GO_FRAMEWORK, handsOn, isHarmless, isOpenStart, packs, PASS, PYTHON_SERVER, REQUEST_NOTE, shortPath, SOURCES, unpacks, USES } from './names.js';
 import { checkedNames } from './name-lists.js';
 import { hasLookedAt, isPlainPlace } from './path-checks.js';
 import { nameIn } from './python-forms.js';
@@ -192,6 +192,10 @@ const allFields = (list) => (list.every((x) => x.fields) ? new Set(list.flatMap(
 const sharedBy = (list) => new Set(USES.filter((use) => list.every((x) => x.safeFor.has(use))));
 const sameText = (list) => either(list.map((x) => x ?? null)) ?? undefined;
 
+// class Handler(BaseHTTPRequestHandler): Python's own web server. There can be a class of the app in between.
+const answersRequests = (app, cls, depth = 0) => Boolean(cls) && depth < 5 && cls.bases.some((b) => /HTTPRequestHandler$/.test(b)
+  || (app.classes.get(b.split('.').at(-1)) ?? []).some((c) => c !== cls && answersRequests(app, c, depth + 1)));
+
 // Goes through the statements of a function, branch by branch. `visit` sees each one, together with what is known at that point.
 export function follow(app, fn, visit, start = null) {
   const { info } = fn;
@@ -205,6 +209,7 @@ export function follow(app, fn, visit, start = null) {
   const innerOnes = []; // The functions that are written inside this one
   const text = codeOf(fn);
   const usesFramework = lang === 'go' && info.imports.some((x) => GO_FRAMEWORK.test(x.name));
+  const isServer = isPython && answersRequests(app, fn.own?.owner);
 
   const typeOf = (name) => types.get(name) ?? fieldOf(fn.cls, name)?.type ?? '';
   const fieldOf = (cls, name) => {
@@ -220,7 +225,7 @@ export function follow(app, fn, visit, start = null) {
     const full = pathOf(v);
     let best = 0;
     const tries = lang === 'kotlin' ? [...SOURCES.kotlin, ...SOURCES.java] : SOURCES[lang];
-    for (const re of usesFramework ? [...tries, GO_CONTEXT] : tries) {
+    for (const re of usesFramework ? [...tries, GO_CONTEXT] : isServer ? [...tries, PYTHON_SERVER] : tries) {
       const m = re.exec(full);
       if (m && m[0].length > best) best = m[0].length;
     }
@@ -517,7 +522,7 @@ export function follow(app, fn, visit, start = null) {
     if (isOtherField(x, field)) return [];
     const cls = x.type ? app.classOf(x.type) : null;
     const type = cls?.fields.get(field)?.type ?? cls?.fields.get(field[0].toLowerCase() + field.slice(1))?.type;
-    if (type && isNumberType(type)) return [];
+    if (type && (isNumberType(type) || app.classOf(type)?.kind === 'enum')) return []; // Only a few fixed names fit into an enum.
     return [{ ...x, type, fields: undefined, isWhole: x.isWhole && Boolean(type && app.classOf(type)), isObject: false, from: x.isWhole ? brief(info.text.slice(v.s, end), 50) : x.from }];
   };
 

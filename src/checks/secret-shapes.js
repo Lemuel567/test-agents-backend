@@ -5,10 +5,11 @@ const PLACEHOLDER = /^(your|my|the|some|enter|insert|replace|change|add|put|past
 
 // Whether a setting holds something secret, so that a built-in value for it is a flaw: JWT_SECRET yes, JWT_EXPIRES and SESSION_COOKIE no.
 const HOLDS_SECRET = /SECRET|PASSW|(?:PRIVATE|API|APP|JWT|TOKEN|SESSION|COOKIE|CRYPT\w*?|SIGN(?:ING)?|AUTH|HMAC|ACCESS|MASTER)[_.:-]?KEY|(?:^|[_.:-])(?:JWT|TOKEN|SESSION|PWD|PASS)$/i;
-const HOLDS_ANOTHER = /PUBLIC|PUBLISHABLE|EXPIR|LIFETIME|(?:^|[_.:-])(?:URL|URI|NAME|TTL|AGE|ISSUER|AUDIENCE|ALGO\w*|TABLE|BROKER|TIMEOUT|LENGTH|MIN|MAX|ROUNDS|DRIVER|HEADER|PREFIX|PATH|FILE|HOST|PORT|TYPE|ID|FIELD|HASHER|POLICY|STORE|DOMAIN|ENABLED)$/i;
+const HOLDS_ANOTHER = /PUBLIC|PUBLISHABLE|EXPIR|LIFETIME|(?:^|[_.:-])(?:URL|URI|NAME|TTL|AGE|ISSUER|AUDIENCE|ALGO\w*|TABLE|BROKER|TIMEOUT|LENGTH|MIN|MAX|ROUNDS|DRIVER|HEADER|PREFIX|PATH|FILE|HOST|PORT|TYPE|ID|FIELD|HASHER|POLICY|STORE|DOMAIN|ENABLED|RATE|LIMIT|ATTEMPTS|TRIES|RETRIES|COUNT|DAYS|HOURS|MINUTES|SECONDS|SIZE|COST|STRENGTH|REQUIRED|REGEX|PATTERN|VERSION)$/i;
 
 export function isSecretSetting(name) {
-  return HOLDS_SECRET.test(name) && !HOLDS_ANOTHER.test(name);
+  const words = name.replace(/([a-z\d])([A-Z])/g, '$1_$2'); // passwordRetryLimit
+  return HOLDS_SECRET.test(words) && !HOLDS_ANOTHER.test(words);
 }
 
 // env('TYPESENSE_API_KEY', 'xyz') only fills in something for the key of another service. A filler for the app's own key would let everyone in.

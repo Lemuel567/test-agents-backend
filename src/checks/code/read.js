@@ -418,7 +418,7 @@ function basesOf(items) {
 }
 
 function javaHead(items, lang, { cls, inClass, outer }) {
-  const at = items.findIndex((w) => w.t === 'id' && !HEAD.test(w.v));
+  const at = items.findIndex((w) => w.t === 'id' && (w.v === 'enum' || !HEAD.test(w.v))); // Only Kotlin writes "enum" in front of "class".
   if (at < 0) return null;
   const first = items[at];
   if (/^(class|interface|enum|record|struct)$/.test(first.v) || (first.v === '@' && items[at + 1]?.v === 'interface')) {
@@ -460,7 +460,7 @@ function kotlinHead(items) {
     const name = items[at + 1]?.t === 'id' ? items[at + 1].v : 'Companion';
     const params = items.find((w, i) => i > at && w.t === 'group' && w.v === '(');
     const colon = items.findIndex((w, i) => i > at && w.v === ':');
-    return { kind: 'class', word: items[at].v, name, params: params?.items ?? [], bases: colon < 0 ? [] : basesOf(items.slice(colon + 1).filter((w) => w.t !== 'block' && w.t !== 'group')) };
+    return { kind: 'class', word: items.slice(0, at).some((w) => w.v === 'enum') ? 'enum' : items[at].v, name, params: params?.items ?? [], bases: colon < 0 ? [] : basesOf(items.slice(colon + 1).filter((w) => w.t !== 'block' && w.t !== 'group')) };
   }
   const open = items.findIndex((w, i) => i > at && w.t === 'group' && w.v === '(');
   const name = items[open - 1];

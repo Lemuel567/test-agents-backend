@@ -38,8 +38,10 @@ export function scriptsIn(file, { quick = false } = {}) {
     if (code.length > 1500 && code.length / code.split('\n').length > 350) continue; // A compressed library, pasted into the page.
     if (type && !/^(module|text\/javascript|application\/javascript|text\/babel|text\/jsx|text\/typescript)$/i.test(type)) continue;
     const line = file.lineAt(from);
+    // window.config = %CONFIG%; The server puts the value there before it sends the page.
+    const filled = code.includes('%') ? code.replace(/([=(,:[]\s*)%([A-Z][A-Z\d_]*)%(?=\s*(?:[;,)\]}]|\n|$))/g, '$1"$2"') : code;
     scripts.push({
-      code: '\n'.repeat(line - 1) + code,
+      code: '\n'.repeat(line - 1) + filled,
       typescript: /\blang\s*=\s*["']?tsx?/i.test(attributes),
       isModule: type === 'module' || file.lang === 'vue' || file.lang === 'svelte',
       isPart: true,

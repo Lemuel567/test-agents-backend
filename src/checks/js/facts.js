@@ -15,7 +15,8 @@ export const ROLE_NAME = /admin|role|permission|authorize|restrict|policy|can[A-
 const PERSON = String.raw`\b(?:req|request|ctx|context)\.(?:state\.|locals\.)?(?:user|session|auth|userId|currentUser|decoded|jwt|jwtPayload|account|member|principal|identity|claims|tokenData)\b|\.get\(\s*['"](?:user|userId|session|jwtPayload|auth|currentUser|account)['"]\s*\)`;
 const OWNER = new RegExp(String.raw`${PERSON}|owner|createdBy|created_by|author|userId|user_id|user\.id|user\._id|session\.user|currentUser|belongsTo`, 'i');
 const SELF = new RegExp(String.raw`${PERSON}|session\.user|currentUser|locals\.user`, 'i');
-const DB = /\bnew\s+(?:Get|Query|Scan|Put|Update|Delete|Batch|Transact)\w*Command\(|\.(?:find|get|update|delete|remove|fetch|load|create|insert)\w*\(|\.(?:destroy|query|execute|save|upsert|aggregate|run|all|exec)\(/;
+// list.find((x) => …) and headers.get('cookie') ask no database.
+const DB = /\bnew\s+(?:Get|Query|Scan|Put|Update|Delete|Batch|Transact)\w*Command\(|\.(?!find(?:Last)?(?:Index)?\(\s*(?:async\b|function\b|\(|\w+\s*=>|Boolean\b))(?<!\b(?:headers|[sS]earchParams|cookies|cookieStore|formData)(?:\(\))?\.)(?:find|get|update|delete|remove|fetch|load|create|insert)\w*\(|\.(?:destroy|query|execute|save|upsert|aggregate|run|all|exec)\(/;
 // Steps in front of the last function that do more than check: app.post('/import', readFile, saveOrders, answer)
 const WORKS = /^(?:\w+\.)*(?:handle|upload|save|store|create|import|insert|add|update|delete|remove|process|place|register)[A-Z_]\w*$/;
 const BY_FORM = /\b(?:_?id|user_?id|uid|account_?id)\b['"]?\s*:\s*(?:(?:String|Number|parseInt)\(\s*)?(?:req|request)\.(?:body|query)\.\w*id\w*|(?:findBy(?:Pk|Id)|findOneBy|deleteById|updateById)\w*\(\s*(?:(?:String|Number|parseInt)\(\s*)?(?:req|request)\.(?:body|query)\.\w*id\w*/i;
@@ -333,6 +334,9 @@ export function factRules({ src, taint, facts, file, project }) {
       const d = node.declaration;
       if (isFunction(d) && d.id) exported(d.id.name, d);
       for (const v of d?.type === 'VariableDeclaration' ? d.declarations : []) if (v.id.type === 'Identifier') exported(v.id.name, v.init);
+      // React Router: export const middleware = [requireLogin]
+      const first = d?.type === 'VariableDeclaration' ? unwrap(d.declarations.find((v) => /^(?:unstable_)?middleware$/.test(v.id.name))?.init) : null;
+      if (first?.type === 'ArrayExpression') facts.runsFirst = first.elements.filter(Boolean).map((e) => ({ ...targetOf(e), label: src.getText(e).replace(/\s+/g, ' ').slice(0, 60) }));
       for (const s of node.specifiers) {
         const local = s.local.name;
         if (!node.source && local) exported(s.exported.name ?? s.exported.value, s.local);

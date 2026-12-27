@@ -32,7 +32,23 @@ export function valuesIn(code) {
   });
 }
 
-const CHECKS = /^(?:in_array|array_key_exists|is_numeric|is_int|ctype_\w+|str_starts_with|parse_url|preg_match|filter_var|switch)$|(?:^|->|::)\w{0,40}?(?:is|has)_?(?:Absolute|Relative|Local|Safe|Allowed|Valid|Internal|Same)\w*$/i;
+// $sort !== 'asc' && $sort !== 'desc'
+const OTHERS = /^\s*(?:else\s*)?if\s*\(\s*\(?\s*(\$\w+(?:\[\s*['"]\w+['"]\s*\])?)\s*!==?\s*(?:(['"])[^'"]+\2|\d+)(?:\s*(?:&&|\band\b)\s*\1\s*!==?\s*(?:(['"])[^'"]+\3|\d+))*\s*\)?\s*\)/i;
+// $sort === 'asc' || $sort === 'desc'
+const ONE_OF = /(\$\w+(?:\[\s*['"]\w+['"]\s*\])?)\s*===?\s*(?:(['"])[^'"]+\2|\d+)(?:\s*(?:\|\||\bor\b)\s*\1\s*===?\s*(?:(['"])[^'"]+\3|\d+))*/gi;
+const nameOf = (written) => written.replace(/\s+/g, '').replace(/"/g, "'");
+
+/** The value that is none of some fixed texts when this "if" is true, or null */
+export const onlyOthersIn = (code) => (OTHERS.exec(code)?.[1] ? nameOf(OTHERS.exec(code)[1]) : null);
+
+/** The values that can only be one of some fixed texts when this condition is true: "$sort === 'asc' || $sort === 'desc'" */
+export function oneOfIn(condition) {
+  if (!/==/.test(condition)) return [];
+  const rest = condition.replace(ONE_OF, (m, name) => `\u0001${nameOf(name)}\u0001`);
+  return /\|\||\bor\b|!\s*\(/i.test(rest) ? [] : [...rest.matchAll(/(!\s*)?\u0001([^\u0001]+)\u0001/g)].filter((m) => !m[1]).map((m) => m[2]);
+}
+
+const CHECKS = /^(?:in_array|array_key_exists|is_numeric|is_int|ctype_\w+|str_starts_with|parse_url|preg_match|filter_var|switch|isset|empty)$|(?:^|->|::)\w{0,40}?(?:is|has)_?(?:Absolute|Relative|Local|Safe|Allowed|Valid|Internal|Same)\w*$/i;
 
 /**
  * The places where code compares values with a list or a pattern: in_array($sort, ['name', 'price']), !preg_match('/^\w+$/', $name)
@@ -51,6 +67,10 @@ export function checksIn(code) {
       what = c.args[1] ?? '';
     } else if (c.name === 'filter_var') {
       if (!/_(?:INT|FLOAT|BOOL\w*|IP|DOMAIN)\b/.test(c.args[1] ?? '')) continue;
+    } else if (c.name === 'isset' || c.name === 'empty') {
+      // isset($pages[$page]): the value is one of the names in a list.
+      what = /^\s*\$(?!_)\w+(?:->\w+)*\s*\[\s*(\$[\s\S]+)\]\s*$/.exec(what)?.[1] ?? '';
+      isFine = c.name === 'isset';
     } else if (c.name === 'switch') isFine = null;
     else if (/^\W*$|(?:->|::)/.test(c.name) || !/^[a-z_]+$/.test(c.name)) what = c.inside;
     if (isFine !== null && /!\s*$/.test(code.slice(Math.max(0, c.index - 5), c.index)) !== /^\s*={2,3}\s*(?:0|false)\b/i.test(code.slice(c.end, c.end + 20))) isFine = !isFine;

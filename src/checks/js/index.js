@@ -170,6 +170,19 @@ function definesNames(text) {
   return new Set([...text.matchAll(/^(?:var|let|const|function\*?|async function|class)\s+([A-Za-z_$][\w$]*)|^window\.([A-Za-z_$][\w$]*)\s*=/gm)].map((m) => m[1] ?? m[2]));
 }
 
+// Packages that add a name to the window by themselves. Rails lists them in config/importmap.rb.
+const ADDED_BY = [['Turbo', /@hotwired\/turbo|\bturbo-rails\b/], ['Rails', /@rails\/ujs|\brails-ujs\b/]];
+const LISTS_PACKAGES = /^(?:importmap\.rb|Gemfile|package\.json)$/;
+
+// window.Current = …, global.onlineUsers = …, Object.assign(window, { Current }): from then on every file knows the name.
+function addedNames(text) {
+  if (!/\b(?:window|global|globalThis|self)\b/.test(text)) return [];
+  return [
+    ...[...text.matchAll(/(?<![\w$.])(?:window|global|globalThis|self)\.([A-Za-z_$][\w$]*)\s*(?:\?\?|\|\|)?=(?![=>])/g)].map((m) => m[1]),
+    ...[...text.matchAll(/\bObject\.assign\(\s*(?:window|global|globalThis|self)\s*,\s*\{([^{}]{1,2000})/g)].flatMap((m) => [...m[1].matchAll(/(?:^|,)\s*([A-Za-z_$][\w$]*)/g)].map((x) => x[1])),
+  ];
+}
+
 // Whether pages load scripts that are not part of the upload. Those may define any name.
 function usesUnknownScripts(project) {
   const known = new Set(project.files.map((f) => f.name));
@@ -239,6 +252,8 @@ export default {
     const outsideScripts = usesUnknownScripts(project);
     const shared = new Set();
     for (const f of files) if (!/^[ \t]*(import|export)\s/m.test(f.text)) for (const n of definesNames(f.text)) shared.add(n);
+    const added = new Set(files.flatMap((f) => (f.isTest ? [] : addedNames(f.text))));
+    for (const [name, by] of ADDED_BY) if (project.files.some((f) => (files.includes(f) || LISTS_PACKAGES.test(f.name)) && by.test(f.text))) added.add(name);
 
     const asyncNames = new Map();
     const asyncExports = (from, module, name) => {
@@ -314,7 +329,7 @@ export default {
           const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? (/neither a React function/.test(m.message) ? 'likely' : 'confirmed'), note: noteFor(m.ruleId, m.message) ?? undefined };
           if (m.ruleId === 'no-import-assign' && new RegExp(`\\bas\\s+[^\\]},=]*\\b${name.replace(/\W/g, '')}\\b`).test(textOf(m, lines))) continue; // [, first as TextNode] = parts;
           if (m.ruleId === 'no-undef') {
-            if (autoImports || KNOWN_GLOBALS.has(name) || current.implied.has(name)) continue;
+            if (autoImports || KNOWN_GLOBALS.has(name) || current.implied.has(name) || added.has(name)) continue;
             // importScripts('engine.js') can add any name. So can import 'autosize', which adds one with its own name.
             if (/\bimportScripts\w*\s*\(/.test(script.code) || fileFacts.imports.some((i) => addsName(i, name))) continue;
             if (project.packages.some((p) => Object.keys(project.dependenciesOf(p)).some((x) => isNamedLike(x, name)))) continue; // "canvas-confetti" adds confetti()

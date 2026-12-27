@@ -2,6 +2,7 @@
 import { unsignedCookie } from '../secret-shapes.js';
 import { brief, SQL } from '../text/reading.js';
 import { shortPath } from './names.js';
+import { constantOf } from './paths.js';
 import { codeOf, holds, startOf, statementsOf } from './text.js';
 import { each, pathOf, textOf, valuesOf } from './trees.js';
 import { plainOf } from './words.js';
@@ -43,6 +44,8 @@ export function checkPasswords(app, fn, hit) {
   const { project } = app;
   const text = codeOf(fn);
   const line = (v) => info.file.lineAt(v.s);
+  // public boolean equals(Object other): two records are compared with each other, nobody logs in.
+  const isEquals = /^[eE]quals$/.test(fn.name) && fn.params.length === 1;
   const hashesHere = holds(fn, HASHES);
   const hashesAnywhere = project.hashesPasswords || project.ask('hashes at all', (code) => /md5|sha-?(?:1|256|512)|MessageDigest|PasswordEncoder|HashPassword|hashPassword|passwordHash|password_digest/i.test(code));
 
@@ -71,7 +74,7 @@ export function checkPasswords(app, fn, hit) {
     });
   }
   function both(a, b) {
-    if (!a || !b || a.op !== undefined || b.op !== undefined) return;
+    if (isEquals || !a || !b || a.op !== undefined || b.op !== undefined) return;
     if (isPassword(a) && isPassword(b)) {
       if (!hashesHere && !SECOND.test(lastName(a)) && !SECOND.test(lastName(b)) && textOf(info, a) !== textOf(info, b)) hit('plain-text-password', line(a), 'likely', brief(info.text.slice(Math.min(a.s, b.s), Math.max(a.e, b.e)), 60));
       return;
@@ -154,11 +157,18 @@ export function checkPasswords(app, fn, hit) {
     hit('plain-text-password', line(v), 'likely', 'Saved passwords can be turned back into plain text');
   }
 
+  // new Cookie(COOKIE_NAME, value): the name is a constant.
+  function named(arg) {
+    const last = arg?.length === 1 ? lastName(arg[0]) : '';
+    const text = /^[A-Z]\w+$/.test(last) ? constantOf(app, last, fn.cls) : null;
+    return typeof text === 'string' ? text : '';
+  }
+
   // --- Cookies, above all those that keep someone logged in ---
   function cookies(path, step, v) {
     const { args } = step;
     openCookies(path, args, v);
-    const name = args[0]?.[0]?.kind === 'text' ? plainOf(args[0][0].word) : '';
+    const name = args[0]?.[0]?.kind === 'text' ? plainOf(args[0][0].word) : named(args[0]);
     if (args[1] && /^\s*(?:""|null|nil|string\.Empty)\s*$/.test(textOf(info, args[1]))) return; // The cookie is taken away.
     const weak = (cookie, missing) => { if (missing.length && !(/^token$/i.test(cookie) && /csrf|xsrf/i.test(info.file.text))) hit('weak-login-cookie', line(v), 'confirmed', `The "${cookie}" cookie has no ${missing.join(', ')}`); };
     const without = (list) => list.filter(([, on]) => !on).map(([word]) => word);

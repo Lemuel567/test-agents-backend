@@ -1,6 +1,7 @@
 // Follows what visitors send through PHP code: into variables, through the app's own functions, and into the files it includes.
-import { IN_TEXT, isQuoted } from './php-code.js';
-import { BLANK_SOURCE, checksIn, RAW_INPUT, SOURCE, TO_NUMBER, TO_TEXT, valuesIn } from './php-sources.js';
+import { checkedValues, createBranches } from './php-branches.js';
+import { assignmentIn, IN_TEXT, isQuoted, leadOf, listIn } from './php-code.js';
+import { BLANK_SOURCE, checksIn, oneOfIn, onlyOthersIn, RAW_INPUT, SOURCE, TO_NUMBER, TO_TEXT, valuesIn } from './php-sources.js';
 import { changeBy, takenBy, usesAfter } from '../cleaned.js';
 import { brief, callsIn, closing, named, splitArguments, textOf } from './reading.js';
 
@@ -17,13 +18,34 @@ const SAFE = {
   shell: /^(escapeshellarg|escapeshellcmd)$/,
   mail: /^(str_i?replace|preg_replace|urlencode|rawurlencode|mb_encode_mimeheader|sanitize_\w+)$/i,
 };
+// These only put a backslash before quotes. That helps in "WHERE name = '$name'", and does nothing in "WHERE id = $id".
+const ESCAPES = /(^|->|::)(?:mysqli_real_escape_string|mysql_real_escape_string|mysql_escape_string|real_escape_string|escape_string|sqlite_escape_string|pg_escape_string|escapeString|escape_str|addslashes|esc_sql)$/;
+const KEEPS_TEXT = /^(?:l|r)?trim$|^(?:html(?:specialchars|entities)|strip_tags|stripslashes|strto(?:lower|upper)|ucfirst|ucwords|nl2br|strval|urldecode|if)$/;
 // What a value can be used for. A value that is safe in a page may still do harm in a query.
 export const USES = ['sql', 'html', 'file', 'shell', 'mail', 'code', 'url'];
-const ASSIGNMENT = /^\s*(?:if\s*\(\s*|return\s+)?\$(\w+)(?:\[[^\]]*\])?\s*(\.?=)(?![=>])\s*([\s\S]+)$/;
 
-export function assignmentIn(s) {
-  const m = ASSIGNMENT.exec(s.bare);
-  return m && { name: m[1], operator: m[2], value: m[3], written: s.code.slice(s.code.length - m[3].length) };
+// One value that can be any of these, or that holds all of them. `parts` keeps them apart.
+function together(values) {
+  const parts = [...new Set(values.flatMap((v) => v.parts ?? [v]))].slice(0, 8);
+  if (parts.length === 1) return parts[0];
+  const worst = parts.reduce((a, b) => (b.safeFor.size < a.safeFor.size || (a.isTame && !b.isTame) || (a.isEscaped && !b.isEscaped) ? b : a));
+  return { ...worst, parts, safeFor: new Set([...worst.safeFor].filter((use) => parts.every((p) => p.safeFor.has(use)))) };
+}
+const partsOf = (value) => value.parts ?? [value];
+const FIELD = /^\$(?!_)(\w+)(?:\['(\w+)'\])?$/;
+
+// Whether a place stands between the brackets of a call that may change the value or put quotes around it: sprintf("'%s'", $name)
+function isInCall(text, at) {
+  let depth = 0;
+  for (let i = at - 1; i >= 0; i--) {
+    if (text[i] === ')') depth++;
+    else if (text[i] === '(' && --depth < 0) {
+      depth = 0;
+      const name = /[\w>:-]+\s*$/.exec(text.slice(Math.max(0, i - 60), i))?.[0].trim();
+      if (name && !KEEPS_TEXT.test(name)) return true;
+    }
+  }
+  return false;
 }
 
 // Takes out the calls that leave nothing dangerous for a use: preg_replace('/[^a-z0-9]/i', '', $name)
@@ -181,9 +203,9 @@ export function createPhpApp(infos) {
   function give(target, name, input) {
     const names = given.get(target) ?? given.set(target, new Map()).get(target);
     const before = names.get(name);
-    if (before && [...before.safeFor].every((use) => input.safeFor.has(use)) && (!before.isTame || input.isTame)) return false;
+    if (before && [...before.safeFor].every((use) => input.safeFor.has(use)) && (!before.isTame || input.isTame) && (!before.isEscaped || input.isEscaped)) return false;
     // The more dangerous of the two goes on, with its own name.
-    const worse = before?.isTame && !input.isTame ? input : before;
+    const worse = (before?.isTame && !input.isTame) || (before?.isEscaped && !input.isEscaped) ? input : before;
     names.set(name, before ? { ...worse, safeFor: new Set([...before.safeFor].filter((use) => input.safeFor.has(use))) } : input);
     return true;
   }
@@ -202,17 +224,31 @@ export function createPhpApp(infos) {
   // What a function hands back, for each use: the places of its values that come back as they are, and input it reads itself.
   function answerOf(fn) {
     if (answers.has(fn)) return answers.get(fn);
-    const answer = Object.fromEntries(USES.map((use) => [use, new Set()]));
+    const answer = Object.fromEntries([...USES, 'escaped'].map((use) => [use, new Set()]));
     answers.set(fn, answer); // Also stops functions that call themselves.
     const start = new Map(fn.params.map((name, index) => [name, { from: `$${name}`, index, safeFor: new Set() }]));
     followPhp(fn.info, app, (s, i, { inputsOf }) => {
-      const back = /^\s*return\b([\s\S]*)$/.exec(s.bare)?.[1];
-      if (back) for (const use of USES) for (const input of inputsOf(back, use)) answer[use].add(input.index ?? { from: input.from, safeFor: input.safeFor, via: { file: fn.info.file.path, line: s.line } });
+      const back = /^\s*return\b([\s\S]*)$/.exec(s.bare.slice(leadOf(s).at))?.[1];
+      if (back) for (const use of USES) for (const input of inputsOf(back, use)) {
+        if (use === 'sql' && input.isEscaped && input.index !== undefined) answer.escaped.add(input.index);
+        else answer[use].add(input.index ?? { from: input.from, safeFor: input.safeFor, isEscaped: input.isEscaped, via: { file: fn.info.file.path, line: s.line } });
+      }
     }, { fn, start });
     return answer;
   }
 
-  const app = { find, give, included, answerOf, given: (target) => given.get(target) ?? [] };
+  // The values that a function compares with a list or a pattern itself: is_name_ok($name)
+  const ownChecks = new Map();
+  function checksGiven(fn) {
+    if (!ownChecks.has(fn.info)) ownChecks.set(fn.info, checkedValues(fn.info));
+    return fn.params.flatMap((name, place) => (ownChecks.get(fn.info).of(fn.start, name)?.has(`$${name}`) ? [place] : []));
+  }
+  const checksOf = (info) => (info.checks ??= checkedValues(info, (name, fn) => {
+    const target = find(name, fn, info);
+    return target ? checksGiven(target) : [];
+  }));
+
+  const app = { find, give, included, answerOf, checksOf, given: (target) => given.get(target) ?? [] };
   return app;
 }
 
@@ -229,9 +265,20 @@ function wrongIn(s, failed) {
   const open = /if\s*$/.test(start[0]) ? start[0].length : -1;
   const close = open < 0 ? -1 : closing(s.code, open);
   const checks = close < 0 ? [] : checksIn(s.code.slice(open + 1, close));
+  const others = close < 0 ? null : onlyOthersIn(s.code);
+  if (others) checks.push({ names: [others], isFine: false });
   const before = start[1] ? failed.get(s.level) ?? [] : [];
   failed.set(s.level, [...before, ...checks.filter((c) => c.isFine === true).flatMap((c) => c.names)]);
   return [...before, ...checks.filter((c) => c.isFine === false).flatMap((c) => c.names)];
+}
+
+// The values that can only be one of some fixed texts when a statement or block runs: if ($sort === 'asc' || $sort === 'desc') { … }
+function fixedIn(s) {
+  const { word } = leadOf(s);
+  if (word !== 'if' && word !== 'elseif') return [];
+  const open = s.code.indexOf('(');
+  const close = closing(s.code, open);
+  return close < 0 ? [] : oneOfIn(s.code.slice(open + 1, close));
 }
 
 // A list of everything that was sent: $_POST, $request->all()
@@ -250,22 +297,47 @@ function isNumber(value, isWhole) {
 // Goes through the statements of a file in order. `visit` sees each one, together with what is known at that point.
 // alone: { fn, start } to follow only one function, with these values.
 export function followPhp(info, app, visit, alone = null) {
-  const { file, list, whole, functions, closures } = info;
+  const { file, list, functions, closures } = info;
+  const checks = app.checksOf(info);
+  // What is given to a function or file, together with the names under which it is checked there.
+  const startWith = (values, at) => new Map([...values].map(([name, input]) => [name, { ...input, checks: checks.of(at, name) }]));
   let fn = alone?.fn ?? null;
-  let tainted = new Map(alone?.start ?? app.given(info));
+  let tainted = startWith(alone?.start ?? app.given(info), fn?.start ?? -1);
   let s = null;
   let clean = new Set(); // Names that were put together from checked values only.
   let denied = []; // Values that are known to be wrong here: [{ level, names }]
+  let fixed = []; // Values that are one of some fixed texts here
+  let looksItself = false; // Whether the value that is made right now is checked later on
+  let scopes = [fn];
   const failed = new Map(); // Level → the values that are wrong in the "else" of the last "if" there
-  info.checked ??= new Set(checksIn(whole).flatMap((c) => c.names));
   const outer = [];
+  const ways = {
+    save: () => ({ tainted: new Map(tainted), clean: new Set(clean) }),
+    load: (copy) => { tainted = new Map(copy.tainted); clean = new Set(copy.clean); },
+    join: (copies) => {
+      const all = { tainted: new Map(), clean: new Set(copies.flatMap((copy) => [...copy.clean])) };
+      for (const name of new Set(copies.flatMap((copy) => [...copy.tainted.keys()]))) {
+        const held = copies.filter((copy) => copy.tainted.has(name));
+        const open = held.filter((copy) => !copy.clean.has(`$${name}`));
+        if (open.length) all.clean.delete(`$${name}`);
+        all.tainted.set(name, together((open.length ? open : held).map((copy) => copy.tainted.get(name))));
+      }
+      // $data['id'] is fine only when it is fine on every way.
+      for (const name of all.clean) {
+        const [, root, key] = FIELD.exec(name) ?? [];
+        if (key && copies.some((copy) => copy.tainted.has(root) && !copy.clean.has(name) && !copy.clean.has(`$${root}`) && !partsOf(copy.tainted.get(root)).every((p) => p.keys && !p.keys.has(key)))) all.clean.delete(name);
+      }
+      return all;
+    },
+  };
+  let branches = createBranches(list, ways);
 
   // $_POST and $request->all() are lists. Adding one to another gives a list, not a number.
   const isWhole = (name) => WHOLE.test(name.startsWith('$_') ? name : tainted.get(name.slice(1))?.from ?? '');
 
   // Every input that is still in the expression, once everything that makes it safe for `use` is taken out.
-  const inputsOf = (expression, use) => {
-    const offset = s.bare.indexOf(expression);
+  const inputsOf = (expression, use, at = -1) => {
+    const offset = at >= 0 ? at : s.bare.indexOf(expression);
     const written = offset < 0 ? expression : s.code.slice(offset, offset + expression.length);
     const rest = withoutTests(valuesIn(written).reduce((text, x) => (isChecked(x.name) ? `${text.slice(0, x.at)}${' '.repeat(x.length)}${text.slice(x.at + x.length)}` : text), expression));
     if (use !== 'url') return inputsIn(rest, offset, use);
@@ -276,8 +348,28 @@ export function followPhp(info, app, visit, alone = null) {
     const codeAt = (index) => (offset < 0 ? expression.slice(index) : s.code.slice(offset + index));
     // An address without quotes cannot end a text such as '$id' or '" . $id . "'.
     const isInQuotes = (index) => offset >= 0 && isQuoted(s, offset + index);
+    // Whether escaping does not help at this place, because no quotes stand around the value.
+    const isLoose = (text, index) => use === 'sql' && offset >= 0 && !isInQuotes(index) && !isInCall(text, index);
     if (/_i?replace\(/.test(expression) && offset >= 0) expression = withoutCleaned(expression, codeAt, use);
-    const tame = app.isTame ? expression.replace(/\{?\$(\w+)\}?/g, (m, name, index) => (tainted.get(name)?.isTame && isInQuotes(index) ? ' '.repeat(m.length) : m)) : expression;
+    const escaped = [];
+    if (use === 'sql') {
+      let rest = expression;
+      for (const call of callsIn(expression, ESCAPES)) {
+        if (!rest.slice(call.index, call.end).trim()) continue; // Inside another one
+        if (isLoose(expression, call.index)) escaped.push(...inputsIn(call.inside, offset + call.end - 1 - call.inside.length, use));
+        rest = `${rest.slice(0, call.index)}${' '.repeat(call.end - call.index)}${rest.slice(call.end)}`;
+      }
+      for (const call of app.escapes ? callsIn(rest, app.escapes) : []) {
+        const own = isLoose(expression, call.index) ? app.find(call.name, fn, info) : null;
+        for (const place of own ? app.answerOf(own).escaped : []) escaped.push(...inputsIn(call.args[place] ?? '', -1, use));
+      }
+      expression = rest;
+    }
+    const isHarmless = (name, index) => {
+      const input = tainted.get(name);
+      return (input?.isTame && isInQuotes(index)) || (use === 'sql' && Boolean(input?.isEscaped) && partsOf(input).every((p) => p.isEscaped) && !isLoose(expression, index));
+    };
+    const tame = app.isTame || use === 'sql' ? expression.replace(/\{?\$(\w+)\}?/g, (m, name, index) => (isHarmless(name, index) ? ' '.repeat(m.length) : m)) : expression;
     let text = tame.includes('filter_input(') ? tame.replace(/\bfilter_input\(([^()]*)\)/g, (m, inside, index) => {
       const [, kind, , name] = RAW_INPUT.exec(codeAt(index).slice(13, m.length - 1)) ?? [];
       return kind ? `$__${direct.push({ from: `$_${kind}['${name}']`, safeFor: new Set() }) - 1}__`.padEnd(m.length) : m;
@@ -316,23 +408,37 @@ export function followPhp(info, app, visit, alone = null) {
     }
     // $columns[$sort] is something from the list $columns.
     for (let round = 0; round < 4 && text.includes(']'); round++) text = text.replace(/(\$\w+(?:->\w+)*)(?:\[[^\][]*\])+/g, '$1');
-    return [...text.matchAll(/\$(?:__(\d+)__|(\w+))/g)].map((m) => (m[1] ? direct[m[1]] : tainted.get(m[2]))).filter((t) => t && !t.safeFor.has(use));
+    return [...text.matchAll(/\$(?:__(\d+)__|(\w+))/g)].flatMap((m) => {
+      if (m[1]) return direct[m[1]] ? [direct[m[1]]] : [];
+      const name = `$${m[2]}`;
+      const parts = tainted.has(m[2]) ? partsOf(tainted.get(m[2])) : [];
+      return parts.length > 1 && !isWrong(name) ? parts.filter((p) => !p.checks?.has(name)) : parts;
+    }).filter((t) => !t.safeFor.has(use)).concat(escaped.map((input) => ({ ...input, isEscaped: true })));
   };
   const taintOf = (expression, use) => {
     const input = inputsOf(expression, use)[0];
     return input ? named(input, file.path) : null;
   };
-  // Whether the file compares this value with a list or a pattern somewhere. Inside "if (!is_numeric($id)) { … }" that says it is wrong.
-  const isChecked = (name) => !denied.some((d) => d.names.includes(name)) && (clean.has(name) || info.checked.has(name));
+  const isWrong = (name) => denied.some((d) => d.names.includes(name));
+  // Whether the function compares this value with a list or a pattern somewhere. Inside "if (!is_numeric($id)) { … }" that says it is wrong.
+  const isChecked = (name) => {
+    if (fixed.some((d) => d.names.includes(name))) return true;
+    if (isWrong(name)) return false;
+    if (clean.has(name)) return true;
+    const [, root, key] = FIELD.exec(name) ?? [];
+    const value = root && tainted.get(root);
+    if (!value) return checks.input(name, scopes);
+    return partsOf(value).every((p) => (p.checks?.has(name) && !(looksItself && p.checks.made.has(name))) || (key && p.keys && !p.keys.has(key)));
+  };
   const checked = (expression) => {
     const offset = s.bare.indexOf(expression);
     return valuesIn(offset < 0 ? expression : s.code.slice(offset, offset + expression.length)).some((x) => isChecked(x.name));
   };
   // The input inside an expression, with everything it is still dangerous for.
   const mixed = (expression) => {
-    const perUse = USES.map((use) => inputsOf(expression, use)[0]);
+    const perUse = USES.map((use) => inputsOf(expression, use)).map((all) => all.find((x) => !x.isEscaped) ?? all[0]);
     const input = perUse.find(Boolean);
-    return input ? { ...input, safeFor: new Set(USES.filter((use, k) => !perUse[k])) } : null;
+    return input ? { ...input, isEscaped: Boolean(perUse[0]?.isEscaped), safeFor: new Set(USES.filter((use, k) => !perUse[k])) } : null;
   };
 
   const from = alone ? alone.fn.start + 1 : 0;
@@ -340,53 +446,94 @@ export function followPhp(info, app, visit, alone = null) {
     s = list[i];
     const next = functions.get(i);
     if (next) {
-      outer.push({ fn, tainted, clean, denied });
+      outer.push({ fn, tainted, clean, denied, fixed, scopes, branches });
       fn = next;
-      tainted = new Map(app.given(next));
+      tainted = startWith(app.given(next), i);
       clean = new Set();
       denied = [];
+      fixed = [];
+      scopes = [next, ...scopes];
+      branches = createBranches(list, ways);
     }
-    if (outer.length && fn?.end === i) ({ fn, tainted, clean, denied } = outer.pop());
-    if (s.code === '}') denied = denied.filter((d) => d.level < s.level);
+    if (outer.length && fn?.end === i) ({ fn, tainted, clean, denied, fixed, scopes, branches } = outer.pop());
+    while (scopes[0]?.closes === i) scopes = scopes.slice(1);
+    if (s.code === '}') {
+      denied = denied.filter((d) => d.level < s.level);
+      fixed = fixed.filter((d) => d.level < s.level);
+    }
+    branches.before(s, i, closures.has(i));
     const wrong = wrongIn(s, failed);
     if (wrong.length) denied = [...denied, { level: s.level, names: wrong }];
-    visit(s, i, { taintOf, inputsOf, mixed, checked, fn, tainted });
+    const same = fixedIn(s);
+    if (same.length) fixed = [...fixed, { level: s.level, names: same }];
+    visit(s, i, { taintOf, inputsOf, mixed, checked, isChecked, fn, tainted });
 
     // Route::get('/orders/{name}', function ($name) { … }): what stands in the address goes in here.
     const closure = closures.get(i);
     if (closure) {
+      scopes = [closure, ...scopes];
       for (const name of closure.params) tainted.delete(name);
-      for (const [name, input] of app.given(closure)) tainted.set(name, input);
+      for (const [name, input] of startWith(app.given(closure), i)) tainted.set(name, input);
     }
     const a = assignmentIn(s);
     if (a && !/^_(?:SERVER|GET|POST|REQUEST|COOKIE|FILES|ENV)$/.test(a.name)) {
+      // $price = end($parts); if (is_numeric($price)) … else …: the check is about $price, and in the "else" it is wrong.
+      looksItself = Boolean(checks.of(i, a.name)?.has(`$${a.name}`));
       const input = mixed(a.value);
       const parts = valuesIn(a.written);
-      const isClean = ((parts.length > 0 && parts.every((x) => isChecked(x.name))) || isNumber(a.value, isWhole)) && (a.operator === '=' || clean.has(`$${a.name}`));
-      if (input && a.operator === '.=') {
-        // What comes later in an address does not change where it leads.
-        input.safeFor.add('url');
-        const before = tainted.get(a.name);
-        tainted.set(a.name, before ? { ...(before.safeFor.size <= input.safeFor.size ? before : input), safeFor: new Set([...before.safeFor].filter((use) => input.safeFor.has(use))) } : input);
-      } else if (input) tainted.set(a.name, input);
-      else if (a.operator === '=') tainted.delete(a.name);
-      if (isClean) clean.add(`$${a.name}`); else clean.delete(`$${a.name}`);
+      const isFine = (parts.length > 0 && parts.every((x) => isChecked(x.name))) || isNumber(a.value, isWhole);
+      looksItself = false;
+      const key = a.field ? /^\[\s*(['"])(\w+)\1\s*\]/.exec(a.field)?.[2] : null;
+      const before = tainted.get(a.name);
+      if (input) input.checks = checks.of(i, a.name);
+      if (a.field) {
+        // $data['name'] = …: the other fields stay as they are.
+        const name = `$${a.name}['${key}']`;
+        if (input && !(isFine && key)) {
+          if (key && !before) input.keys = new Set([key]);
+          tainted.set(a.name, before ? together([before, input]) : input);
+          clean.delete(name);
+          clean.delete(`$${a.name}`);
+        } else if (key) {
+          clean.add(name);
+          if (before?.keys?.size === 1 && before.keys.has(key)) tainted.delete(a.name);
+        }
+      } else {
+        const isClean = isFine && (a.operator === '=' || !before || clean.has(`$${a.name}`));
+        if (input && a.operator !== '=') {
+          // What comes later in an address does not change where it leads.
+          if (a.operator === '.=') input.safeFor.add('url');
+          tainted.set(a.name, before ? together([before, input]) : input);
+        } else if (input) tainted.set(a.name, input);
+        else if (a.operator === '=') tainted.delete(a.name);
+        if (isClean) clean.add(`$${a.name}`); else if (input || a.operator === '=') clean.delete(`$${a.name}`);
+        if (a.operator === '=') for (const name of [...clean]) if (name.startsWith(`$${a.name}[`)) clean.delete(name);
+      }
+    }
+    // list($name, $day) = explode(',', $_GET['q'])
+    const several = listIn(s);
+    const all = several && mixed(several.value);
+    for (const name of several?.names ?? []) {
+      clean.delete(`$${name}`);
+      if (all) tainted.set(name, { ...all, checks: checks.of(i, name) }); else tainted.delete(name);
     }
     if (wrong.length && s.end !== '{') denied = denied.slice(0, -1);
+    if (same.length && s.end !== '{') fixed = fixed.slice(0, -1);
     // foreach ($_POST as $key => $value): the names of the fields come from outside too.
     const each = /^\s*foreach\s*\(\s*(\S[\s\S]*?)\s+as\s+(?:\$(\w+)\s*=>\s*)?&?\$(\w+)/.exec(s.bare);
     const many = each && mixed(each[1]);
     for (const name of each?.slice(2).filter(Boolean) ?? []) {
       clean.delete(`$${name}`);
-      if (many) tainted.set(name, /^\$_[A-Z]+$/.test(many.from) ? { ...many, from: `${many.from}[…]` } : many); else tainted.delete(name);
+      if (many) tainted.set(name, { ...many, from: /^\$_[A-Z]+$/.test(many.from) ? `${many.from}[…]` : many.from, checks: checks.of(i, name) }); else tainted.delete(name);
     }
+    branches.after(s, i);
   }
 }
 
 // Hands input on to the functions and files that a statement calls. Returns the files that now know more.
-export function passOn(info, app, s, { mixed, fn, tainted }) {
+export function passOn(info, app, s, { mixed, isChecked, fn, tainted }) {
   const changed = new Set();
-  const sent = (input) => ({ from: input.from, safeFor: input.safeFor, isTame: input.isTame, via: input.via ?? { file: info.file.path, line: s.line } });
+  const sent = (input) => ({ from: input.from, safeFor: input.safeFor, isTame: input.isTame, isEscaped: input.isEscaped, via: input.via ?? { file: info.file.path, line: s.line } });
   for (const c of callsIn(s.bare, /./)) {
     const target = app.find(c.name, fn, info);
     if (!target) continue;
@@ -396,6 +543,6 @@ export function passOn(info, app, s, { mixed, fn, tainted }) {
     });
   }
   const other = tainted.size ? app.included(info, s) : null;
-  if (other && other !== info) for (const [name, input] of tainted) if (app.give(other, name, sent(input))) changed.add(other);
+  if (other && other !== info) for (const [name, input] of tainted) if (!isChecked(`$${name}`) && app.give(other, name, sent(input))) changed.add(other);
   return changed;
 }

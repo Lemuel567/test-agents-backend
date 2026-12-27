@@ -63,7 +63,7 @@ export function logicalLines(text) {
       i += quote.length;
       while (i < text.length && !text.startsWith(quote, i)) {
         if (run(IN_QUOTES[c], true)) continue;
-        if (text[i] === '\\') { // Also in r"…", where \" does not end the text either.
+        if (text[i] === '\\' && !(isF && /[{}]/.test(text[i + 1] ?? ''))) { // Also in r"…", where \" does not end the text either. In f"…", a brace keeps its meaning.
           add(text.slice(i, i + 2), '  ');
           if (text[i + 1] === '\n') line++;
           i += 2;

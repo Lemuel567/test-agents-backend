@@ -155,6 +155,27 @@ In December 2026, the rules were improved with public examples whose right answe
 
 "Found" also counts what is marked "Check by hand". The small programs look much alike, so they are easier than real apps. The real holes show better what to expect: more than half of them are still missed. Most of these projects are libraries, where it is harder to see what comes from a visitor.
 
+### A trial with real apps
+
+After the training, SENTINEL checked 66 apps that it had never seen. In 61 of them, every serious warning ("critical" or "high") was then compared with the code, one by one. Warnings about known problems of packages are not counted, because they come from public databases.
+
+| Apps | Right | Arguable | Wrong |
+|---|---|---|---|
+| 6 practice apps with flaws on purpose | 63 | 4 | 3 |
+| 23 small apps with flaws on purpose | 31 | 1 | 10 |
+| 16 real apps, most of them large | 24 | 9 | 46 |
+| 16 other real apps, after fixing what the first ones showed | 22 | 13 | 27 |
+
+The makers of the first 29 apps say which flaws they built in. SENTINEL found 87 of these 184 flaws (47%). In five other practice apps, it found 48 of 143 (34%).
+
+What this means for your app:
+
+- **A small app of your own:** most serious warnings are right.
+- **A large app that others look after well:** only about every third serious warning is right. Look at each one before you change something.
+- **No warning does not mean no flaw.** More than half of the flaws were missed.
+
+The trial also showed why SENTINEL was wrong, and most of these reasons are fixed now. In the last 16 apps, 20 of the 27 wrong warnings are gone and all 22 right ones are still there. That is no new exam, because these apps are known now.
+
 ## What it does with an app
 
 - **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.

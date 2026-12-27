@@ -188,9 +188,73 @@ export function readPhp(file) {
   return info;
 }
 
-// Where the command begins in "if ($ok) echo $name;" and "else echo $name;"
-export function afterCondition(bare) {
-  const at = /^\s*(?:else\b\s*)?/i.exec(bare)[0].length;
-  const word = /^(?:elseif|if|foreach|for|while)\s*(?=\()/i.exec(bare.slice(at, at + 60));
-  return (word ? closing(bare, at + word[0].length) + 1 : 0) || at;
+const LABEL = /\s*(?:case\b(?:[^:;]|::)*|default\s*)[:;](?!:)/iy;
+const WORD = /\s*(else\s*if|elseif|else|if|foreach|for|while|switch|catch|endif|endforeach|endfor|endwhile|endswitch)\b\s*/iy;
+const NO_LEAD = Object.freeze({ at: 0, word: null, isLabel: false, isDefault: false, isColon: false });
+
+/**
+ * What stands in front of the command of a statement: "case 1:", "if (…)", "else if (…):".
+ * → { at: where the command begins, word: 'if', 'elseif', 'else', 'switch', 'endif', … or null, isLabel, isDefault, isColon: "if (…):" instead of brackets }
+ */
+export function leadOf(s) {
+  if (s.lead) return s.lead;
+  const { bare } = s;
+  let at = 0;
+  let word = null;
+  let isLabel = false;
+  let isDefault = false;
+  let isColon = false;
+  for (;;) {
+    LABEL.lastIndex = at;
+    const m = LABEL.exec(bare);
+    if (!m) break;
+    isLabel = true;
+    isDefault ||= /^\s*default/i.test(m[0]);
+    at = LABEL.lastIndex;
+  }
+  for (;;) {
+    WORD.lastIndex = at;
+    const m = WORD.exec(bare);
+    const is = m?.[1].toLowerCase().replace(/\s+/, '');
+    if (!is) break;
+    let end = WORD.lastIndex;
+    if (is !== 'else' && !is.startsWith('end')) {
+      end = bare[end] === '(' ? closing(bare, end) + 1 : 0;
+      if (!end) break;
+    }
+    word ??= is;
+    at = end;
+    const sign = /^\s*(?::(?!:)|\{)/.exec(bare.slice(at, at + 40));
+    if (!sign && !is.startsWith('end')) continue;
+    isColon = sign?.[0].endsWith(':') ?? false;
+    at += sign?.[0].length ?? 0;
+    break;
+  }
+  s.lead = at || word ? { at, word, isLabel, isDefault, isColon } : NO_LEAD;
+  return s.lead;
+}
+
+const ASSIGNMENT = /\s*(?:if\s*\(\s*|return\s+)?\$(\w+)((?:\[[^\]]*\])*)\s*(\.|\?\?)?=(?![=>])\s*(?=\S)/y;
+
+/** The variable that a statement fills: { name, field: "['at']" or null, operator: '=', '.=' or '??=', value, written: the value with its texts } */
+export function assignmentIn(s) {
+  const { at } = leadOf(s);
+  for (const from of at ? [0, at] : [0]) {
+    ASSIGNMENT.lastIndex = from;
+    const m = ASSIGNMENT.exec(s.bare);
+    if (!m) continue;
+    const start = ASSIGNMENT.lastIndex;
+    const opens = from + m[0].indexOf(`$${m[1]}`) + m[1].length + 1;
+    return { name: m[1], field: m[2] ? s.code.slice(opens, opens + m[2].length) : null, operator: `${m[3] ?? ''}=`, value: s.bare.slice(start), written: s.code.slice(start) };
+  }
+  return null;
+}
+
+const LIST = /\s*(?:list\s*\(|\[)([^=;[\]()]*)[)\]]\s*=(?![=>])\s*(?=\S)/iy;
+
+/** list($a, $b) = …, [$a, $b] = …: { names, value } */
+export function listIn(s) {
+  LIST.lastIndex = leadOf(s).at;
+  const m = LIST.exec(s.bare);
+  return m && { names: [...m[1].matchAll(/\$(\w+)/g)].map((x) => x[1]), value: s.bare.slice(LIST.lastIndex) };
 }

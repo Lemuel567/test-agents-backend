@@ -46,7 +46,7 @@ function readNginx(file, hit) {
   }
   // location /files { alias /data/files/; } also answers /files../
   for (const m of text.matchAll(/\blocation\s+(?:\^~\s+)?(\/[^\s{]*[^/\s{])\s*\{([^{}]*)/g)) {
-    if (/\balias\s+[^;\n]{0,300}\/\s*;/.test(m[2])) hit('path-traversal', m.index, 'confirmed', `The alias ends with a slash and "location ${m[1]}" does not. Add a slash there too`);
+    if (/\balias\s+[^;\n]{0,300}\/\s*;/.test(m[2]) && !/(?:^|[;{\s])internal\s*;/.test(m[2])) hit('path-traversal', m.index, 'confirmed', `The alias ends with a slash and "location ${m[1]}" does not. Add a slash there too`);
   }
 }
 

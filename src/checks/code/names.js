@@ -43,6 +43,8 @@ export const SOURCES = {
   ],
   ruby: [/^params(?:\[\]|\.(?:require|permit|fetch|dig|to_unsafe_h|to_h|slice|values|except|merge|expect)(?:\(\))?)*/, /^request\.(?:headers\[\]|env\[\]|cookies\[\]|params\[\]|(?:query_string|raw_post|body|fullpath|original_url|url|path|referer|referrer|user_agent|query_parameters|request_parameters|GET|POST|host)\b)/, /^cookies\[\]/, /^env\[\]/],
 };
+// Python's own web server: only in a class that answers its requests.
+export const PYTHON_SERVER = /^self\.(?:(?:path|requestline)\b|headers\b(?:\[\]|\.(?:get|get_all|getheader)\(\))?|rfile\.(?:read1?|readlines?)\(\))/;
 // gin, echo, fiber, iris and beego: only when the file loads one of them.
 export const GO_FRAMEWORK = /gin-gonic\/gin|labstack\/echo|gofiber\/fiber|kataras\/iris|beego|gobuffalo\/buffalo|revel\/revel/;
 export const GO_CONTEXT = /^(?:c|ctx|gc|ec|context|this|self)\.(?:Query|DefaultQuery|QueryArray|QueryMap|GetQuery|Params?|PostForm|DefaultPostForm|GetPostForm|PostFormArray|PostFormMap|FormValue|QueryParams?|QueryString|URLParam|GetHeader|GetRawData|Cookies?|FormFile|MultipartForm|Body|BodyRaw|GetString|OriginalURL)\(\)/;
@@ -97,7 +99,7 @@ const CLEANS_PYTHON = {
   ...CLEANS,
   sql: /(?:^|\.)(?:quote|quote_plus|urlencode|quote_name|quote_ident|Identifier|Literal|mogrify|escape_string|escape_literal|escape_identifier|escape_dict)\(\)$/,
   shell: /(?:^|\.)(?:quote|quote_plus|urlencode|list2cmdline|escape_shell\w*)\(\)$/,
-  file: /(?:^|\.)(?:basename|safe_join|quote_plus|sanitize_filename|safe_filename|clean_filename)\(\)$|(?:^|\.)(?:Path|PurePath|PurePosixPath)\(\)\.(?:name|stem|suffix)$|^(?:io\.)?(?:BytesIO|StringIO)\(\)$/, // The last ones are files in memory.
+  file: /(?:^|\.)(?:basename|_*safe_(?:\w+_)?join|quote_plus|sanitize_filename|safe_filename|clean_filename)\(\)$|(?:^|\.)(?:Path|PurePath|PurePosixPath)\(\)\.(?:name|stem|suffix)$|^(?:io\.)?(?:BytesIO|StringIO)\(\)$/, // The last ones are files in memory.
   html: /(?:^|\.)(?:escape|quote|quote_plus|urlencode|clean|linkify|conditional_escape|force_escape|escapejs|strip_tags|format_html\w*|quoteattr|xhtml_escape|url_escape|sanitize\w*|dumps|html_safe|htmlspecialchars|cgi\.escape|render_template|render_to_string|render_block_to_string|as_(?:p|table|ul|div))\(\)$|(?:^|\.)errors$/, // form.errors is a page already.
   url: /(?:^|\.)(?:quote|quote_plus|urlencode|iri_to_uri|path)(?:\(\))?$/,
   link: /(?:^|\.)(?:quote|quote_plus|urlencode)\(\)$/,
@@ -114,14 +116,16 @@ const PATH_CHECKED = {
   csharp: /GetFullPath|GetFileName\w*\(|\.StartsWith\(|IndexOfAny|GetInvalid\w+Chars|\.Contains\(\s*"\.\."/,
   go: /(?:filepath|path)\.(?:Base|Clean|Rel|IsLocal|Abs|EvalSymlinks)\(|strings\.(?:Contains|HasPrefix)\(|fs\.ValidPath|os\.OpenRoot/,
   ruby: /basename|expand_path|start_with\?|realpath|cleanpath|include\?\(\s*['"]\.\./,
-  python: /secure_filename|basename|safe_join|get_valid_filename|\.\.["'/]|is_relative_to|commonpath|commonprefix|(?:realpath|abspath|normpath|\.resolve)\([\s\S]*?(?:\.startswith\(|relative_to\(|\.parents\b|\.parent\s*[!=]=|dirname\([^\n]*\)\s*[!=]=)/,
+  python: /secure_filename|basename|safe_(?:\w+_)?join|get_valid_filename|\b\w*(?:inside|within|sub_?path|safe_?path|traversal|traverses)\w*\(|\.\.["'/]|is_relative_to|commonpath|commonprefix|(?:realpath|abspath|normpath|\.resolve)\([\s\S]*?(?:\.startswith\(|relative_to\(|\.parents\b|\.parent\s*[!=]=|dirname\([^\n]*\)\s*[!=]=)/,
 };
 PATH_CHECKED.kotlin = PATH_CHECKED.java;
 const REDIRECT_CHECKED = /[iI]s_?(?:Local|Relative|Safe|Allowed|Valid|Internal|Trusted)\w*(?:Url|URL|Path|Redirect|Host|Link)\w*\(|[sS]ame_?(?:Site|Origin|Host|Domain|site|origin|host|domain)\w*\(|IsLocalUrl|LocalRedirect|getHost\(\)|\.Host\b|\.host\b|startsWith\(\s*"\/|StartsWith\(\s*"\/|HasPrefix\([^)]*"\/|start_with\?\(?\s*['"]\/|url_from|only_path|url\.Parse/;
+// urlparse(next_page).netloc is a check. urlparse(self.path) only takes the server's own address apart.
+const LOOKS_AT_ADDRESS = 'url(?:parse|split)\\b(?!\\(\\s*(?:self\\.path|(?:self\\.)?request\\.(?:url|path|full_path|get_full_path|build_absolute_uri|uri))\\b)';
 // url_has_allowed_host_and_scheme(url), or the app's own is_safe_redirect(url)
-const REDIRECT_CHECKED_PYTHON = /url_for|urlparse|urlsplit|startswith|\b\w*(?:allow|safe|valid|local|relative|trusted|same)\w*_?(?:redirect|url|uri|next|host|link|path|origin|site|domain)\w*\(/i;
+const REDIRECT_CHECKED_PYTHON = new RegExp(`url_for|${LOOKS_AT_ADDRESS}|startswith|\\b\\w*(?:allow|safe|valid|local|relative|trusted|same)\\w*_?(?:redirect|url|uri|next|host|link|path|origin|site|domain)\\w*\\(`, 'i');
 const ADDRESS_CHECKED = /[aA]llowed|ALLOWED|[wW]hitelist|WHITELIST|getHost\(\)|\.Host\b|\.host\b|isPrivate|IsPrivate|isLoopback|IsLoopback/;
-const ADDRESS_CHECKED_PYTHON = /urlparse|urlsplit|allowed|whitelist|startswith|is_private|is_loopback|is_global|\b\w*(?:guard|ssrf|safe|block|filter|restrict)\w*(?:adapter|client|session|transport|resolver|connector)\w*\(/i;
+const ADDRESS_CHECKED_PYTHON = new RegExp(`${LOOKS_AT_ADDRESS}|allowed|whitelist|startswith|is_private|is_loopback|is_global|\\b\\w*(?:guard|ssrf|safe|block|filter|restrict)\\w*(?:adapter|client|session|transport|resolver|connector)\\w*\\(`, 'i');
 // use: "file", "url" (where visitors are sent) or "link" (an address that the server opens)
 export const checkFor = (use, lang) => (use === 'file' ? PATH_CHECKED[lang] : use === 'url' ? (lang === 'python' ? REDIRECT_CHECKED_PYTHON : REDIRECT_CHECKED) : lang === 'python' ? ADDRESS_CHECKED_PYTHON : ADDRESS_CHECKED);
 

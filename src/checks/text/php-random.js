@@ -1,7 +1,6 @@
 // Tokens, passwords and login codes in PHP that come from rand() and its like, also when the number goes through other variables, functions and files first.
 import { isCodeName, makesCode } from '../code-names.js';
-import { afterCondition } from './php-code.js';
-import { assignmentIn } from './php-input.js';
+import { assignmentIn, leadOf } from './php-code.js';
 import { callsIn, closing, splitArguments } from './reading.js';
 
 const RANDOM = /(?<![\w$\\>:])\\?(rand|mt_rand|uniqid|lcg_value|str_shuffle|array_rand|shuffle)\s*\(/i;
@@ -102,8 +101,8 @@ export function checkRandomCodes(infos, app, report) {
 
 // for ($i = 0; $i < 8; $i++) $text .= …: only what comes behind the brackets
 function commandOf(s) {
-  const at = afterCondition(s.bare);
-  return at && s.bare.slice(at).trim() ? { line: s.line + linesIn(s.bare.slice(0, at)), code: s.code.slice(at), bare: s.bare.slice(at) } : s;
+  const { at } = leadOf(s);
+  return at ? { line: s.line + linesIn(s.bare.slice(0, at)), code: s.code.slice(at), bare: s.bare.slice(at) } : s;
 }
 
 // What a statement gives a name to: $token = …, $user->token = …, $_SESSION['token'] = …, ['token' => …], setcookie('token', …)

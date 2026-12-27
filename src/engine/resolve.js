@@ -6,7 +6,7 @@ const EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts'
 const WRITTEN_AS = { '.js': ['.ts', '.tsx', '.jsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] };
 const BUILTIN = new Set(builtinModules);
 // Names that build tools and runtimes provide. They are not packages.
-const PROVIDED = /^(virtual:|astro:|bun:|cloudflare:|npm:|jsr:|https?:|data:|~|\$|#|@theme|@docusaurus\/|@site\/|@generated\/|vscode$|electron$|next\/|server-only$|client-only$)/;
+const PROVIDED = /^(virtual:|astro:|bun:|cloudflare:|npm:|jsr:|https?:|data:|~|\$|#|@theme|@docusaurus\/|@site\/|@generated\/|vscode$|electron$|next\/|server-only$|client-only$|bun$)/;
 
 export function packageName(module) {
   const parts = module.split('/');
@@ -112,6 +112,13 @@ export function createResolver(project) {
     return null;
   }
 
+  // Another package of the same project: '@shop/pay/server/hook' is packages/pay/server/hook.js. The answer has the name of the package.
+  function ownPackage(name) {
+    const own = project.packages.find((p) => p.json.name === packageName(name));
+    const found = own?.dir ? find(join(own.dir, name.slice(own.json.name.length)) ?? '') : null;
+    return found?.kind === 'file' ? { ...found, name: own.json.name } : { kind: 'own-package', name: packageName(name) };
+  }
+
   return (from, module) => {
     const name = module.replace(/[?].*$/, '');
     if (!name || module.includes('!') || /[*{}]/.test(name)) return { kind: 'unknown' };
@@ -119,7 +126,7 @@ export function createResolver(project) {
     const dir = cut < 0 ? '' : from.slice(0, cut);
     if (/^\.{1,2}(\/|$)/.test(name)) {
       const target = join(dir, name);
-      if (target === null) return { kind: 'unknown' };
+      if (target === null || /(?:^|\/)\+types\//.test(target)) return { kind: 'unknown' }; // React Router makes the files in "+types".
       return find(target) ?? { kind: isLeftOut(target) || project.incomplete ? 'unknown' : 'missing', path: target };
     }
     if (isBuiltin(name)) return { kind: 'builtin' };
@@ -133,11 +140,17 @@ export function createResolver(project) {
       if (found) return found;
       // The app's own package may have the same name as the shortcut: "@acme/common/src/dates"
       const own = project.packages.find((p) => p.json.name && p.json.name === packageName(name));
-      if (own && find(join(own.dir, name.slice(own.json.name.length)) ?? '')) return { kind: 'own-package', name: own.json.name };
+      if (own && find(join(own.dir, name.slice(own.json.name.length)) ?? '')) return ownPackage(name);
       if (!a.soft && a.prefix) return { kind: isLeftOut(target ?? '') || project.incomplete ? 'unknown' : 'missing', path: target };
     }
     if (PROVIDED.test(name) || /^@\//.test(name) || name.startsWith('/')) return { kind: 'unknown' };
-    if (ownNames.has(packageName(name))) return { kind: 'own-package', name: packageName(name) };
+    // A part of the project can leave a name open. The app that uses this part says in its tsconfig.json which file it stands for.
+    for (const a of aliases) {
+      if (a.soft || !a.prefix || !(a.exact ? name === a.prefix : name.startsWith(a.prefix))) continue;
+      const found = find(join(a.folder, name.slice(a.prefix.length)) ?? '');
+      if (found?.kind === 'file') return found;
+    }
+    if (ownNames.has(packageName(name))) return ownPackage(name);
     // require('src/orders'), with NODE_PATH set to the folder of the app
     if (name.includes('/') && !name.startsWith('@')) {
       const pkg = project.packageFor(from);
