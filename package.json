@@ -2,7 +2,7 @@
   "name": "sentinel-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "SENTINEL checks an app's code and live pages for flaws in 11 fields, from security to accessibility, and explains how to fix them.",
+  "description": "SENTINEL checks an app's code and live pages for flaws in 12 fields, from security to accessibility, and explains how to fix them.",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -22,6 +22,7 @@
     "eslint": "^10.17.0",
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react-hooks": "^7.1.1",
+    "espree": "^11.2.0",
     "express": "^5.3.0",
     "globals": "^17.15.1",
     "parse5": "^8.1.1",

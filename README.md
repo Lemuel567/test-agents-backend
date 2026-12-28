@@ -1,6 +1,6 @@
 # SENTINEL
 
-Hand in an app and get a report of its flaws in 11 fields, from security to accessibility. Each flaw comes with where it is, why it matters and how to fix it.
+Hand in an app and get a report of its flaws in 12 fields, from security to accessibility. Each flaw comes with where it is, why it matters and how to fix it.
 
 You can hand in:
 
@@ -98,6 +98,8 @@ git pull
 - **APIs,** including GraphQL: every address, and whether it asks for a login (see the table below)
 - **Servers and cloud accounts:** Docker, Kubernetes, Terraform, CloudFormation, nginx, Apache and GitHub Actions
 
+**Unfinished parts.** SENTINEL also finds what is not finished yet: forms that go nowhere, buttons and links that do nothing, a "Thank you!" although nothing was sent, empty pages, filler texts and pages that a template brought along.
+
 **Addresses.** SENTINEL lists the addresses that a server answers, and says which ones open without a login. For this it has to know the framework:
 
 | Language | Frameworks |
@@ -119,7 +121,8 @@ An app made with another framework still gets all the other checks, and the repo
 
 ## What is in a report
 
-- **A score for each field,** and one for the whole app. No score is better than the worst flaw allows: at most 39 with a critical flaw, 69 with a high one and 89 with a medium one. An app without any tests gets at most 20 for its tests. A field gets no score when its most important check could not run, for example without internet.
+- **A score for each field,** and one for the whole app. No score is better than the worst flaw allows: at most 39 with a critical flaw, 69 with a high one and 89 with a medium one, and each further flaw costs a few points more. An app with many unfinished parts gets at most 59. An app without any tests gets at most 20 for its tests. A field gets no score when its most important check could not run, for example without internet.
+- **No score for a live address alone.** From outside, SENTINEL only sees what visitors see. Hand in the code too to get a score for the whole app.
 - **Flaws that make each other worse.** Endless tries at a login are bad. Together with short passwords they are much worse.
 - **Every flaw,** with the lines of code, a fix, often an example in the language of your app, and a button that copies it all as a task for a developer or an AI coding helper
 - **Things to try yourself.** Some flaws only show up when a person uses the app, such as paying less than an order costs. The report lists tests that fit the app, with the steps and what should happen.

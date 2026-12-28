@@ -40,7 +40,7 @@ export function parsePage(text, written = text) {
     for (const child of children) visit(child, parent, depth + 1);
   };
   visit(root, null, 0);
-  return { isFull, elements, hasHead: /<head[\s>]/i.test(text), text: written };
+  return { isFull, elements, hasHead: /<head[\s>]/i.test(text), text: written, source: text };
 }
 
 export function textOf(node) {
@@ -87,7 +87,7 @@ export function phonePages(report) {
 }
 
 // `hit(rule, element or line, certainty, note)`. path: where the page is, because its name says what it is for.
-export function examinePage(page, hit, { isLive = false, isTemplate = false, isSpa = false, hasIconFile = false, isInApp = false, path = '' } = {}) {
+export function examinePage(page, hit, { isLive = false, isTemplate = false, isSpa = false, hasIconFile = false, isInApp = false, path = '', isDeadLink = () => false } = {}) {
   const { elements } = page;
   const byTag = (tag) => elements.filter((e) => e.tag === tag);
   const labels = new Set(byTag('label').flatMap((l) => [l.attrs.for, l.attrs[':for'], l.attrs['v-bind:for'], l.attrs['[for]'], l.attrs['th:for']]).filter(Boolean));
@@ -109,7 +109,7 @@ export function examinePage(page, hit, { isLive = false, isTemplate = false, isS
     }
     if ((tag === 'button' || (tag === 'a' && has(el, 'href'))) && !isHidden && !hasName(el)) hit('control-no-name', el, isTemplate ? 'likely' : 'confirmed');
     if (/^(div|span|li|p|section|article|td|tr|img|i|svg|h[1-6]|ul|figure)$/.test(tag) && Object.keys(attrs).some((k) => CLICKS.test(k)) && !has(el, 'tabindex') && !isHidden && !/stopPropagation|^\s*$/.test(attrs.onclick ?? 'x')) hit('click-no-keyboard', el, 'confirmed');
-    if (tag === 'a' && /^(#|javascript:.*)$/i.test((attrs.href ?? 'x').trim()) && attrs.role !== 'button' && !('data-toggle' in attrs) && !('data-bs-toggle' in attrs)) hit('fake-link', el, /^javascript/i.test(attrs.href) || Object.keys(attrs).some((k) => CLICKS.test(k)) ? 'confirmed' : 'likely');
+    if (tag === 'a' && !isDeadLink(el) && /^(#|javascript:.*)$/i.test((attrs.href ?? 'x').trim()) && attrs.role !== 'button' && !('data-toggle' in attrs) && !('data-bs-toggle' in attrs)) hit('fake-link', el, /^javascript/i.test(attrs.href) || Object.keys(attrs).some((k) => CLICKS.test(k)) ? 'confirmed' : 'likely');
     if (Number(attrs.tabindex) > 0) hit('tab-order', el, 'confirmed', `tabindex="${attrs.tabindex}"`);
     if (/^(video|audio)$/.test(tag) && 'autoplay' in attrs && !('muted' in attrs) && !has(el, 'muted')) hit('media-access', el, 'confirmed', 'It starts to play by itself, with sound');
     else if (tag === 'video' && !('muted' in attrs) && !el.children.some((c) => c.tag === 'track') && ('controls' in attrs)) hit('media-access', el, 'potential', 'No captions were found');

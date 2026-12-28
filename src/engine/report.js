@@ -13,7 +13,22 @@ const CERTAINTIES = ['confirmed', 'likely', 'potential'];
 const WEIGHT = { critical: 0.45, high: 0.25, medium: 0.1, low: 0.03, info: 0 };
 const TRUST = { confirmed: 1, likely: 0.8, potential: 0.35 };
 // The best score that a field or a whole app can still get with such a flaw.
-const AT_MOST = { critical: 39, high: 69, medium: 89 };
+const AT_MOST = { critical: 39, high: 69, unfinished: 59, medium: 89 };
+// What visitors see well enough for a score. How an app treats logins, data and mistakes is decided in its code.
+const SEEN_FROM_OUTSIDE = new Set(['completeness', 'performance', 'accessibility', 'web']);
+const ONLY_OUTSIDE = 'Only the outside was checked, so there is no score. Hand in the code too.';
+// Parts of an app that are not finished: [how much one of them counts, one, several]
+const UNFINISHED = {
+  'template-page': [5, 'page still shows the start page of a template', 'pages still show the start page of a template'],
+  'dead-form': [5, 'form goes nowhere', 'forms go nowhere'],
+  'fake-success': [5, 'part says that it worked, but does nothing', 'parts say that they worked, but do nothing'],
+  'empty-page': [2, 'page is empty', 'pages are empty'],
+  'dead-button': [1, 'button does nothing', 'buttons do nothing'],
+  'dead-link': [1, 'link leads nowhere', 'links lead nowhere'],
+  'looks-clickable': [1, 'part looks clickable, but is not', 'parts look clickable, but are not'],
+  'field-not-sent': [1, 'field is never sent', 'fields are never sent'],
+  'placeholder-text': [1, 'place has filler text', 'places have filler text'],
+};
 const MAX_PLACES = 50;
 const WITH_CODE = 12;
 
@@ -76,9 +91,21 @@ function scoreOf(findings) {
   return Math.min(most, Math.round(score * 100));
 }
 
-function verdictOf(findings, fields) {
+const isOutside = (app) => Boolean(app?.site) && !app.files;
+const listOf = (parts) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts.join(''));
+
+// "2 forms go nowhere, 12 buttons do nothing and 3 pages are empty", or null when only a few small parts are open.
+function whatIsOpen(findings, files) {
+  const open = findings.filter((f) => UNFINISHED[f.rule]).map((f) => ({ ...f, all: UNFINISHED[f.rule][0] * f.total }));
+  if (open.reduce((n, f) => n + f.all, 0) < Math.max(4, files / 50) && !open.some((f) => f.severity === 'high')) return null;
+  return listOf(open.sort((a, b) => b.all - a.all).slice(0, 3).map((f) => `${f.total} ${UNFINISHED[f.rule][f.total === 1 ? 1 : 2]}`));
+}
+
+// The titles say what was found, and never that an app is fine: SENTINEL does not find everything.
+function verdictOf(findings, fields, app) {
   const sure = findings.filter((f) => f.certainty !== 'potential');
-  const count = (severity) => sure.filter((f) => f.severity === severity).length;
+  const open = whatIsOpen(sure, app?.files ?? 0);
+  const count = (severity) => sure.filter((f) => f.severity === severity && !(open && UNFINISHED[f.rule])).length;
   const [critical, high, medium] = [count('critical'), count('high'), count('medium')];
   const checked = fields.filter((f) => f.score !== null);
   const total = checked.reduce((n, f) => n + f.weight, 0);
@@ -86,15 +113,31 @@ function verdictOf(findings, fields) {
   const say = (n, word) => `${n} ${word} ${n === 1 ? 'flaw' : 'flaws'}`;
   const unsure = findings.length - sure.length;
   const byHand = unsure ? ` ${unsure} more ${unsure === 1 ? 'needs' : 'need'} a check by hand.` : '';
+  const outside = isOutside(app);
+  // Each further flaw of the worst kind costs a few points more, down to where the next kind begins.
+  const atMost = (most, n, step, least) => (outside || score === null ? null : Math.min(score, Math.max(least, most - step * (n - 1))));
+  const more = `${byHand}${outside ? ` ${ONLY_OUTSIDE}` : ''}`;
+  const alsoOpen = open ? ` The app is not finished either: ${open}.` : '';
+  if (critical) return { level: 'stop', score: atMost(AT_MOST.critical, critical, 5, 5), title: 'Not safe to use yet', text: `${say(critical, 'critical')}${high ? ` and ${say(high, 'high-risk')}` : ''} found. Fix ${critical === 1 ? 'the critical one' : 'the critical ones'} before anyone uses this app.${alsoOpen}${more}` };
+  if (high) return { level: 'fix', score: atMost(AT_MOST.high, high, 3, 40), title: 'Fix the high-risk flaws first', text: `${say(high, 'high-risk')}${medium ? ` and ${say(medium, 'medium')}` : ''} found. Start at the top of the list.${alsoOpen}${more}` };
+  if (open) return { level: 'unfinished', score: atMost(AT_MOST.unfinished, 1 + medium, 1, 40), title: 'Not finished yet', text: `${open}. Finish these parts or take them out before you show the app to people.${medium ? ` ${say(medium, 'medium')} of other kinds ${medium === 1 ? 'is' : 'are'} worth fixing as well.` : ''}${more}` };
+  if (outside && fields.some((f) => f.status !== 'not-checked')) return { level: 'outside', score: null, title: 'Only the outside was checked', text: `SENTINEL found ${findings.length ? `${findings.length} ${findings.length === 1 ? 'kind of flaw' : 'kinds of flaws'}` : 'nothing'} in what visitors can see. Most flaws are in the code behind it: who may see whose data, how passwords are kept, what happens when something goes wrong. Hand in the code too to have that checked.` };
   if (score === null) return { level: 'unknown', score: null, title: 'Nothing could be checked', text: 'See the notes for the reason.' };
   // Finding little is no good sign when most of the app was not read.
   const security = fields.find((f) => f.id === 'security');
-  if (security?.score === null && !critical && !high) return { level: 'unknown', score: null, title: 'Too little could be checked', text: `${security.why ?? 'See the notes for the reason.'}${findings.length ? ` ${findings.length} ${findings.length === 1 ? 'thing was' : 'things were'} found in the rest.` : ''}` };
-  if (critical) return { level: 'stop', score: Math.min(score, AT_MOST.critical), title: 'Not safe to use yet', text: `${say(critical, 'critical')}${high ? ` and ${say(high, 'high-risk')}` : ''} found. Fix ${critical === 1 ? 'the critical one' : 'the critical ones'} before anyone uses this app.${byHand}` };
-  if (high) return { level: 'fix', score: Math.min(score, AT_MOST.high), title: 'Fix the high-risk flaws first', text: `${say(high, 'high-risk')}${medium ? ` and ${say(medium, 'medium')}` : ''} found. Start at the top of the list.${byHand}` };
-  if (medium) return { level: 'improve', score: Math.min(score, AT_MOST.medium), title: 'In fair shape, with things to improve', text: `No high-risk flaws were confirmed. ${say(medium, 'medium')} ${medium === 1 ? 'is' : 'are'} worth fixing.${byHand}` };
-  if (findings.length) return { level: 'good', score, title: 'In good shape', text: 'Only small things were found, or things to check by hand.' };
+  if (security?.score === null) return { level: 'unknown', score: null, title: 'Too little could be checked', text: `${security.why ?? 'See the notes for the reason.'}${findings.length ? ` ${findings.length} ${findings.length === 1 ? 'thing was' : 'things were'} found in the rest.` : ''}` };
+  if (medium) return { level: 'improve', score: atMost(AT_MOST.medium, medium, 2, 70), title: 'Some flaws to fix', text: `${say(medium, 'medium')} found. No high-risk flaw was found, which does not prove that there is none.${byHand}` };
+  if (findings.length) return { level: 'good', score, title: 'No serious flaws found', text: 'Only small things were found, or things to check by hand. SENTINEL cannot see every flaw, so try the app yourself as well.' };
   return { level: 'good', score, title: 'No flaws found', text: 'Nothing was found in what could be checked. That does not prove there are none.' };
+}
+
+// Older reports named the shape that an app is in. In the list, they get the words of today.
+const OLD_TITLES = { 'In good shape': 'No serious flaws found', 'In fair shape, with things to improve': 'Some flaws to fix' };
+export function inTodaysWords(summary) {
+  const title = OLD_TITLES[summary?.verdict?.title];
+  if (!title) return summary;
+  const isOnlySite = summary.site && !summary.files;
+  return { ...summary, verdict: { ...summary.verdict, ...(isOnlySite ? { level: 'outside', score: null, title: 'Only the outside was checked' } : { title }) } };
 }
 
 const countBySeverity = (findings) => Object.fromEntries(SEVERITIES.map((s) => [s, findings.filter((f) => f.severity === s).length]));
@@ -104,11 +147,13 @@ const countBySeverity = (findings) => Object.fromEntries(SEVERITIES.map((s) => [
 export function judge(report, answers = {}) {
   const hidden = report.findings.filter((f) => isOut(answers[f.key])).map((f) => f.key);
   const findings = report.findings.filter((f) => !isOut(answers[f.key])).map((f) => (answers[f.key] === 'right' ? { ...f, certainty: 'confirmed' } : f));
+  const outside = isOutside(report.app);
   const fields = report.fields.map((field) => {
     const own = findings.filter((f) => f.field === field.id);
-    return { ...field, score: field.isScored ? scoreOf(own) : null, counts: countBySeverity(own), total: own.length };
+    const isHalfSeen = outside && !SEEN_FROM_OUTSIDE.has(field.id) && field.status !== 'not-checked';
+    return { ...field, ...(isHalfSeen && { status: 'partial', why: field.why ?? ONLY_OUTSIDE }), score: field.isScored && !isHalfSeen ? scoreOf(own) : null, counts: countBySeverity(own), total: own.length };
   });
-  return { ...report, fields, counts: countBySeverity(findings), verdict: verdictOf(findings, fields), together: combine(findings), hidden, answers };
+  return { ...report, fields, counts: countBySeverity(findings), verdict: verdictOf(findings, fields, report.app), together: combine(findings), hidden, answers };
 }
 
 // What is different from an earlier report about the same app.

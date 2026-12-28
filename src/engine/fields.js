@@ -33,6 +33,13 @@ export const FIELDS = [
     limits: ['Whether each feature gives the right result. That takes tests written for this app.'],
   },
   {
+    id: 'completeness',
+    name: 'Completeness',
+    question: 'Is everything on it finished, and does every button do something?',
+    weight: 1.5,
+    limits: ['Whether a feature that you planned is missing. SENTINEL only knows what is there, not what you had in mind.'],
+  },
+  {
     id: 'performance',
     name: 'Speed',
     question: 'Is it fast, and will it stay fast with more users?',

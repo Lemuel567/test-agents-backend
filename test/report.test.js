@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildReport } from '../src/engine/report.js';
+import { buildReport, inTodaysWords, judge } from '../src/engine/report.js';
 import { scanApp, tidy } from '../src/engine/scan.js';
 import { toMarkdown } from '../src/report/markdown.js';
 import { makeProject } from './helpers.js';
@@ -21,6 +21,88 @@ test('a flawed app gets a clear verdict, a clean one a good score', async () => 
   assert.match(bad.findings[0].id, /^SENTINEL-001$/);
   const good = await reportOn({ 'add.js': 'export const add = (a, b) => a + b;\n' });
   assert.equal(field(good, 'security').score, 100);
+});
+
+// A report about made-up findings: [rule, certainty, how many places]
+const reportWith = (found, { site = null, files = { 'shop.js': 'export const shop = 1;\n' }, fields = ['security', 'privacy', 'reliability', 'completeness', 'performance', 'accessibility', 'web'] } = {}) => buildReport({
+  name: 'Shop', project: files && makeProject(files, { pkg: null }), site,
+  hits: found.flatMap(([rule, certainty = 'confirmed', places = 1]) => Array.from({ length: places }, (_, i) => ({ rule, certainty, check: 'x', ...(site ? { url: `${site.url}${i}` } : { file: `page${i}.html`, line: 1 }) }))),
+  runs: [{ id: 'x', surface: 'X', fields, status: 'checked' }],
+});
+
+test('the verdict says what was found, and never that an app is fine', () => {
+  const title = (...found) => reportWith(found).verdict.title;
+  assert.equal(title(['sql-injection']), 'Not safe to use yet');
+  assert.equal(title(['cors-any-site-login']), 'Fix the high-risk flaws first');
+  assert.equal(title(['csrf-off']), 'Some flaws to fix');
+  assert.equal(title(['no-icon']), 'No serious flaws found');
+  assert.equal(title(), 'No flaws found');
+  for (const found of [[['csrf-off']], [['no-icon']], []]) {
+    const { verdict } = reportWith(found);
+    assert.doesNotMatch(`${verdict.title} ${verdict.text}`, /good|fair shape/i);
+    assert.match(verdict.text, /does not prove|cannot see every flaw/);
+  }
+});
+
+test('every further flaw costs the app something', () => {
+  const score = (...rules) => reportWith(rules.map((r) => [r])).verdict.score;
+  const medium = ['open-redirect', 'db-no-password', 'login-no-rate-limit', 'session-not-renewed'];
+  const scores = medium.map((_, i) => score(...medium.slice(0, i + 1)));
+  assert.deepEqual([...scores].sort((a, b) => b - a), scores);
+  assert.ok(scores[3] < scores[0] - 3, scores.join(' '));
+  assert.ok(score('cors-any-site-login', 'jwt-not-verified') < 69);
+  assert.ok(score(...medium) >= 70, 'without a high-risk flaw it stays above those that have one');
+});
+
+test('older reports in the list get the words of today', () => {
+  const old = { counts: {}, fields: [], files: 0, site: 'https://shop.example/', verdict: { level: 'improve', score: 89, title: 'In fair shape, with things to improve', text: 'x' } };
+  assert.deepEqual([inTodaysWords(old).verdict.title, inTodaysWords(old).verdict.score], ['Only the outside was checked', null]);
+  assert.deepEqual([inTodaysWords({ ...old, files: 12 }).verdict.title, inTodaysWords({ ...old, files: 12 }).verdict.score], ['Some flaws to fix', 89]);
+  const now = { ...old, verdict: { level: 'stop', score: 12, title: 'Not safe to use yet', text: 'x' } };
+  assert.equal(inTodaysWords(now), now);
+  assert.equal(inTodaysWords(null), null);
+});
+
+test('an app with parts that do nothing is not finished', () => {
+  const one = reportWith([['dead-form']]).verdict;
+  assert.deepEqual([one.level, one.title], ['unfinished', 'Not finished yet']);
+  assert.match(one.text, /^1 form goes nowhere\. /);
+  assert.ok(one.score <= 59, String(one.score));
+  const many = reportWith([['dead-button', 'confirmed', 12], ['empty-page', 'confirmed', 3], ['dead-link', 'likely', 60], ['placeholder-text']]).verdict;
+  assert.equal(many.title, 'Not finished yet');
+  assert.match(many.text, /^60 links lead nowhere, 12 buttons do nothing and 3 pages are empty\. /);
+  // One forgotten link does not make an app unfinished. Something to check by hand never does.
+  assert.equal(reportWith([['dead-link']]).verdict.title, 'Some flaws to fix');
+  assert.equal(reportWith([['dead-button', 'potential', 30]]).verdict.title, 'No serious flaws found');
+  // In a large app, a few of them say little.
+  const large = Object.fromEntries(Array.from({ length: 600 }, (_, i) => [`a${i}.js`, `export const a${i} = ${i};\n`]));
+  assert.equal(reportWith([['dead-link', 'confirmed', 6]], { files: large }).verdict.title, 'Some flaws to fix');
+  // What is dangerous comes first.
+  const unsafe = reportWith([['sql-injection'], ['dead-form', 'confirmed', 2]]).verdict;
+  assert.equal(unsafe.title, 'Not safe to use yet');
+  assert.match(unsafe.text, /The app is not finished either: 2 forms go nowhere\./);
+});
+
+test('a live address alone gets no score and no praise', () => {
+  const site = { url: 'https://shop.example/', pages: [{ url: 'https://shop.example/' }, { url: 'https://shop.example/about' }] };
+  const outside = (...found) => reportWith(found, { site, files: null });
+  const quiet = outside();
+  assert.deepEqual([quiet.verdict.level, quiet.verdict.title, quiet.verdict.score], ['outside', 'Only the outside was checked', null]);
+  assert.match(quiet.verdict.text, /Hand in the code/);
+  // What visitors see can get a score. What the code decides cannot.
+  assert.equal(field(quiet, 'accessibility').score, 100);
+  for (const id of ['security', 'privacy', 'reliability']) assert.deepEqual([field(quiet, id).score, field(quiet, id).status], [null, 'partial'], id);
+  assert.match(field(quiet, 'security').why, /Only the outside/);
+  assert.match(outside(['site-no-csp'], ['no-icon']).verdict.text, /^SENTINEL found 2 kinds of flaws /);
+  const bad = outside(['cors-any-site-login']).verdict;
+  assert.deepEqual([bad.title, bad.score], ['Fix the high-risk flaws first', null]);
+  assert.match(bad.text, /Only the outside was checked/);
+  const open = outside(['dead-form'], ['dead-button', 'likely', 3]).verdict;
+  assert.deepEqual([open.title, open.score], ['Not finished yet', null]);
+  // Reports from before this rule are judged in the same way.
+  const old = { ...quiet, fields: quiet.fields.map((f) => ({ ...f, status: 'checked', isScored: f.id !== 'testing' })) };
+  assert.equal(judge(old).verdict.title, 'Only the outside was checked');
+  assert.equal(field(judge(old), 'security').score, null);
 });
 
 test('what an app is built with comes from code of the right language', () => {

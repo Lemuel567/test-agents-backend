@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import pages from '../src/checks/web/pages.js';
+import { RULES } from '../src/rules/index.js';
 import { makeProject, rulesOf, runCheck } from './helpers.js';
 
 const page = (body, head = '') => `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Corner shop in Accra</title>\n<meta name="description" content="Fresh food, delivered.">\n<meta property="og:title" content="Corner shop">\n<link rel="icon" href="data:,">\n${head}</head>\n<body>\n<h1>Corner shop</h1>\n${body}\n</body>\n</html>\n`;
-const run = (files, options) => runCheck(pages, makeProject(files, { pkg: null, ...options }));
+const runAll = (files, options) => runCheck(pages, makeProject(files, { pkg: null, ...options }));
+// These samples are only bits of pages. What is unfinished in a page has its own tests in unfinished.test.js.
+const run = async (files, options) => (await runAll(files, options)).filter((h) => RULES[h.rule].field !== 'completeness');
 
 test('a well-made page is quiet', async () => {
-  const html = page('<img src="data:," alt="A loaf"><label for="q">Search</label><input id="q"><button>Go</button><a href="#top">Top</a><button aria-label="Close"><i class="x"></i></button><h2>Bread</h2><h3>Rye</h3>', '<script src="data:," defer></script>\n');
-  assert.deepEqual(await run({ 'index.html': html }), []);
+  const html = page('<img src="data:," alt="A loaf"><form action="https://find.example/"><label for="q">Search</label><input id="q" name="q"><button>Go</button></form><a href="#top">Top</a><button aria-label="Back" onclick="history.back()"><i class="x"></i></button><h2>Bread</h2><h3>Rye</h3><p>We bake it every morning before the sun is up.</p>', '<script src="data:," defer></script>\n');
+  assert.deepEqual(await runAll({ 'index.html': html }), []);
 });
 
 const FLAWS = [
@@ -17,7 +20,7 @@ const FLAWS = [
   ['control-no-name', '<button><i class="fa fa-trash"></i></button>'],
   ['control-no-name', '<a href="https://x.example"><img src="data:," alt=""></a>'],
   ['click-no-keyboard', '<div onclick="open()">Open</div>'],
-  ['fake-link', '<a href="javascript:void(0)">Open</a>'],
+  ['fake-link', '<a href="javascript:void(0)" onclick="print()">Print</a>'],
   ['tab-order', '<button tabindex="3">Go</button>'],
   ['media-access', '<video src="data:," autoplay></video>'],
   ['frame-no-title', '<iframe src="https://x.example"></iframe>'],

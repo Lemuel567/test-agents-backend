@@ -23,6 +23,8 @@ import { serverRules } from './server.js';
 import { sideOf, usesReact } from './side.js';
 import { createTaint } from './taint.js';
 import { scriptsIn } from './scripts.js';
+import { unfinishedRules } from '../unfinished/react.js';
+import { noWiring, wiringRules } from '../unfinished/wiring.js';
 
 const FILES = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'].map((e) => `**/*.${e}`);
 // The other large parts are loaded when a script needs them for the first time. On a slow server that saves seconds.
@@ -76,7 +78,7 @@ const plugin = {
           parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env));
           parts.push(handoverRules(env));
           if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env));
-          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env));
+          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env));
         }
         return mergeVisitors(parts);
       },
@@ -113,7 +115,7 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart, hasEleme
 }
 
 const linter = new Linter({ configType: 'flat' });
-const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {}, randoms: {}, codesFrom: [] });
+const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {}, randoms: {}, codesFrom: [], wiring: null });
 
 // Reads one script. When a rule cannot handle the code, it is left out, so that the others still do their work.
 function verify(code, options, filename, start) {
@@ -274,6 +276,7 @@ export default {
       const fileFacts = { path: file.path, side, ...noFacts() };
       const found = { items: [], waiting: [] };
       facts.set(file.path, fileFacts);
+      const wiring = noWiring(); // Of all scripts in a page together
       for (const script of scriptsIn(file)) {
         const hits = [];
         const hit = (rule, node, certainty, text, secrets) => hits.push({ rule, line: node.loc.start.line, certainty, note: text, secrets });
@@ -303,7 +306,15 @@ export default {
           // A page that a program puts together is only complete once it runs. In PHP, \" and ' . $x . ' and '; echo ' give that away.
           const templated = script.isPart ? (script.isText && file.isTest) || PLACEHOLDER.test(script.code) || (/\.blade\.php$/.test(file.path) && BLADE.test(script.code)) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]|["']\s*;\s*(?:echo|print)\b/.test(script.code)) : /<%|\{%|\{\{[^{}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
           if (!flow && !templated) found.items.push({ rule: 'syntax-error', file: file.path, line: failure.line, certainty: 'confirmed', note: failure.message.replace(/^Parsing error:\s*/, '').split('\n')[0] });
+          wiring.unread += `${script.code.trim()}\n`;
+          fileFacts.wiring = wiring;
           continue;
+        }
+        if (fileFacts.wiring) {
+          wiring.listeners.push(...fileFacts.wiring.listeners);
+          wiring.lookups.push(...fileFacts.wiring.lookups);
+          Object.assign(wiring.functions, fileFacts.wiring.functions);
+          fileFacts.wiring = wiring;
         }
         for (const h of hits) found.items.push({ ...h, file: file.path });
         for (const m of messages) {

@@ -2,6 +2,7 @@
 import { TYPED } from '../typed-by-people.js';
 import { handedOver } from '../hand-over.js';
 import { closer, closing, replaceComments, replaceParts } from '../text/reading.js';
+import { examineParts, whyEmpty, wiringOf } from '../unfinished/pages.js';
 import { examinePage, parsePage, phonePages, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
@@ -52,13 +53,17 @@ const isTranslated = (value) => /^(?:_|\w*gettext)\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:
 // Input that a template reads by itself: {{ request.args.q|safe }}, {!! request('q') !!}
 const OWN_INPUT = /\brequest\.(?:args|form|values|GET|POST|cookies|query|params|get\(|query_params)|\breq\.(?:query|body|params)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b|\brequest\(\s*["']|\bRequest(?:::(?:input|get|query)|\.(?:Query|Form|QueryString|Params)\b)|\bapp\.request\b|\$\{\s*param\b|\bparams\[/;
 
+// Pages that a framework works through before anybody sees them
+const WOVEN = /\.(?:component|page|dialog|modal|directive|tpl|tmpl|partial|template|view)\.html?$/i;
+const WOVEN_IN = /<[^<>]*\s(?:th:\w+|ng-\w+|uib-\w+|\*ng\w+|\(\w+\)|\[\(?\w[\w.]*\)?\]|v-\w+|x-data|hx-\w+|data-ng-\w+)\s*(?:=|>|\s)|^[ \t]*@(?:if|for|switch) \(/im;
+
 // Flutter adds these files, and the setting for small screens, when it builds the web version.
 const MADE_BY_FLUTTER = /(^|\/)(flutter|flutter_bootstrap|flutter_service_worker|main\.dart)\.js$/;
 
 export default {
   id: 'pages',
   surface: 'Web pages, templates and styles',
-  fields: ['accessibility', 'web', 'privacy', 'security', 'performance'],
+  fields: ['accessibility', 'web', 'completeness', 'privacy', 'security', 'performance'],
   notApplicable: 'The app has no web pages, templates or styles.',
   applies: (project) => project.files.some((f) => PAGE_LANGS.test(f.lang) || f.lang === 'css' || /\.(jsx|tsx)$/.test(f.path)),
 
@@ -67,6 +72,8 @@ export default {
     const hasIconFile = [...project.paths].some((p) => /(^|\/)(favicon|icon|apple-icon|apple-touch-icon)[\w.-]*\.(ico|png|svg|tsx?|jsx?)$/i.test(p));
     const inApp = pagesInApps(project);
     const onPhones = phonePages(report);
+    const hasServer = answersForms(project);
+    const answers = (target, method, file) => isAnswered(project, target, method, file, hasServer);
     let hasTop = false;
     for (const file of pages) {
       const hit = (rule, where, certainty, note) => onPhones.report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note });
@@ -78,7 +85,11 @@ export default {
       if (file.lang === 'svelte' || file.lang === 'astro') source = quoteValues(onlyMarkup(source.replace(/^---[\s\S]*?\n---/, (m) => m.replace(/[^\n]/g, ' ')), true));
       const page = parsePage(source, file.text);
       const isSpa = /<(div|main)\s+id=["'](root|app|__next|___gatsby|q-app|svelte)["']|<app-root|<div id="?mount/i.test(source);
-      examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file), path: file.path });
+      const isWoven = isTemplate || WOVEN.test(file.path) || WOVEN_IN.test(file.text);
+      const parts = examineParts(page, hit, { file, project, wiring: wiringOf(file, project, { isTemplate: isWoven }), isTemplate: isWoven, hasServer, answers });
+      examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file), path: file.path, isDeadLink: parts.isDeadLink });
+      const empty = file.lang === 'html' ? whyEmpty(file.text, page, { hasScripts: project.packages.length > 0 }) : null;
+      if (empty && !isMeantToBeEmpty(file)) hit('empty-page', 1, 'confirmed', empty);
       onPhones.count(page);
       if (page.isFull && page.hasHead) hasTop = true;
       if (isSpa && !/<h1[\s>]|(component|as|variant)=["']h1["']|level=\{1\}|createElement\(\s*['"]h1/.test(project.codeText)) hit('no-main-heading', 1, 'likely', 'No h1 was found in the whole app');
@@ -91,6 +102,26 @@ export default {
     findPrivacyPage(project, report);
   },
 };
+
+// google1234.html proves to a search engine who owns the site, and _blank.html is a frame for something else.
+const isMeantToBeEmpty = (file) => /(^|\/)(?:google[\da-f]{8,}|[\da-f]{16,}|pinterest-\w+|yandex_\w+|BingSiteAuth|_?blank|empty|index)\.html?$/i.test(file.path) && !/(^|\/)index\.html?$/i.test(file.path);
+
+// Whether something in the app could take what a form sends.
+function answersForms(project) {
+  return Boolean(project.endpoints?.length) || project.files.some((f) => !f.isTest && (/^(?:php|python|ruby|java|kotlin|csharp|go|rust|scala)$/.test(f.lang) || /\.(?:jspx?|aspx?|cshtml|erb)$/.test(f.path)))
+    || project.hasPackage('express', 'koa', 'fastify', 'hono', '@nestjs/core', 'next', 'nuxt', '@sveltejs/kit', '@remix-run/node', 'astro', 'gatsby');
+}
+
+// Whether the address in action="…" exists: true, false, 'elsewhere' without a server in the project, or null when that cannot be told.
+function isAnswered(project, target, method, file, hasServer) {
+  if (project.incomplete || !target || /[{}$<%]/.test(target)) return null;
+  const path = normalise((target.startsWith('/') || !file.dir ? '' : `${file.dir}/`) + target.replace(/^\//, ''));
+  if (path === null) return null;
+  if ([path, `public/${path}`, `static/${path}`, `${path}.html`, `${path}/index.html`, `${path}/index.php`].some((p) => project.paths.has(p)) || [...project.paths].some((p) => p.endsWith(`/${path}`))) return true;
+  if (/\.(?:php\d?|aspx?|jspx?|cgi|pl|py|rb|html?)$/i.test(path)) return isRewritten(project) ? null : false;
+  return hasServer ? null : 'elsewhere';
+}
+const isRewritten = (project) => project.all.some((f) => /(^|\/)(?:\.htaccess|nginx\.conf|web\.xml|web\.config|vercel\.json|netlify\.toml|_redirects|firebase\.json)$/.test(f.path) && /rewrite|servlet-mapping|url-pattern|redirect/i.test(f.text));
 
 // Pages that a phone app brings along and shows itself. No search engine ever sees them.
 function pagesInApps(project) {

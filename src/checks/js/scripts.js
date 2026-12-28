@@ -9,6 +9,9 @@ const START = /<script\b(?![^<>]*\brunat\b)([^>]{0,2000})>/gi; // runat="server"
 const isInPhp = (text, at) => text.lastIndexOf('<?', at) > text.lastIndexOf('?>', at);
 const isNote = (text, at) => /^\s*(?:\*|\/\/|\/\*|#)/.test(text.slice(text.lastIndexOf('\n', at) + 1, at + 1));
 
+// A compressed library, pasted into the page
+export const isPasted = (code) => code.length > 1500 && code.length / code.split('\n').length > 350;
+
 export function scriptsIn(file, { quick = false } = {}) {
   if (WHOLE.has(file.lang)) {
     if (/\.d\.[mc]?ts$/.test(file.path)) return quick ? false : [];
@@ -35,7 +38,7 @@ export function scriptsIn(file, { quick = false } = {}) {
     const isText = file.lang === 'php' && isInPhp(file.text, m.index);
     if (isText && isNote(file.text, m.index)) continue;
     const type = /\btype\s*=\s*["']?([^"'\s>]+)/i.exec(attributes)?.[1] ?? '';
-    if (code.length > 1500 && code.length / code.split('\n').length > 350) continue; // A compressed library, pasted into the page.
+    if (isPasted(code)) continue;
     if (type && !/^(module|text\/javascript|application\/javascript|text\/babel|text\/jsx|text\/typescript)$/i.test(type)) continue;
     const line = file.lineAt(from);
     // window.config = %CONFIG%; The server puts the value there before it sends the page.

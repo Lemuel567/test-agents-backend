@@ -8,7 +8,7 @@ import express from 'express';
 import { createRateLimit, newId } from '../auth.js';
 import { ANSWERS, kindOf } from '../engine/learn.js';
 import { maskSecrets } from '../engine/mask.js';
-import { judge } from '../engine/report.js';
+import { inTodaysWords, judge } from '../engine/report.js';
 import { addressKind, explain, parseAddress } from '../engine/net.js';
 import { parseGithubLink } from '../engine/source.js';
 import { HttpError } from '../http-error.js';
@@ -29,7 +29,7 @@ export function scanRoutes({ config, db, queue }) {
     if (!scan) throw new HttpError(404, 'This report does not exist, or it belongs to another account.');
     return scan;
   };
-  const brief = ({ userId, summary, ...scan }) => ({ ...scan, ...summary, progress: /^(waiting|running)$/.test(scan.status) ? queue.progressOf(scan.id) : null });
+  const brief = ({ userId, summary, ...scan }) => ({ ...scan, ...inTodaysWords(summary), progress: /^(waiting|running)$/.test(scan.status) ? queue.progressOf(scan.id) : null });
 
   function checkSite(value) {
     if (!value) return null;
