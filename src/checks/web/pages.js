@@ -4,6 +4,8 @@ import { handedOver } from '../hand-over.js';
 import { closer, closing, replaceComments, replaceParts } from '../text/reading.js';
 import { examineParts, whyEmpty, wiringOf } from '../unfinished/pages.js';
 import { findMissingPages, linksInTemplate } from '../unfinished/routes.js';
+import { findMissingPictures } from '../unfinished/pictures.js';
+import { findOpenSignIns } from '../unfinished/sign-in.js';
 import { examinePage, parsePage, phonePages, textOf, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
@@ -104,6 +106,8 @@ export default {
     findTrackers(project, report);
     findPrivacyPage(project, report);
     findMissingPages(project, report, links);
+    findOpenSignIns(project, report);
+    findMissingPictures(project, report);
   },
 };
 
@@ -213,7 +217,9 @@ function findBrokenLinks(page, file, project, hit) {
       const full = normalise(root + path.replace(/^\//, ''));
       return full !== null && (project.paths.has(full) || project.paths.has(`${full}.html`) || project.paths.has(`${full.replace(/\/$/, '')}/index.html`) || project.paths.has(`${full.replace(/\/$/, '')}/index.php`) || [...['.php']].some((e) => project.paths.has(full + e)));
     });
-    const isElsewhere = path.startsWith('/') && [...project.paths].some((p) => p.endsWith(path));
+    // Tools such as Angular put the page of a part into index.html, so its addresses begin there: ../assets/tea.png lies in src/assets.
+    const fromAssets = !isPage && /(?:^|\/)(assets\/.+)$/.exec(path)?.[1];
+    const isElsewhere = (path.startsWith('/') && [...project.paths].some((p) => p.endsWith(path))) || (fromAssets && project.packages.length > 0 && [...project.paths].some((p) => p.endsWith(`/${fromAssets}`)));
     if (exists || isElsewhere || project.incomplete || isLeftOut(project, file, path) || BUILT.test(path)) continue;
     const folded = normalise((path.startsWith('/') || !file.dir ? '' : `${file.dir}/`) + path.replace(/^\//, ''))?.toLowerCase();
     const other = [...project.paths].find((p) => p.toLowerCase() === folded);

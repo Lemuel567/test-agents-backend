@@ -25,6 +25,8 @@ import { createTaint } from './taint.js';
 import { scriptsIn } from './scripts.js';
 import { unfinishedRules } from '../unfinished/react.js';
 import { routeRules } from '../unfinished/routes.js';
+import { pictureRules } from '../unfinished/pictures.js';
+import { signInRules } from '../unfinished/sign-in.js';
 import { noWiring, wiringRules } from '../unfinished/wiring.js';
 
 const FILES = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'].map((e) => `**/*.${e}`);
@@ -79,7 +81,7 @@ const plugin = {
           parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env));
           parts.push(handoverRules(env), routeRules(env));
           if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env));
-          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env));
+          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env));
         }
         return mergeVisitors(parts);
       },
@@ -117,7 +119,7 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart, hasEleme
 }
 
 const linter = new Linter({ configType: 'flat' });
-const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {}, randoms: {}, codesFrom: [], wiring: null, pages: null });
+const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {}, randoms: {}, codesFrom: [], wiring: null, pages: null, signIns: null, pictures: null });
 
 // Reads one script. When a rule cannot handle the code, it is left out, so that the others still do their work.
 function verify(code, options, filename, start) {

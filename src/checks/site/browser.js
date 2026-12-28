@@ -151,6 +151,7 @@ function reportVisit(visit, page, site, report) {
   for (const text of new Set(visit.errors.map((e) => e.replace(/\s+/g, ' ').trim().slice(0, 160)))) report({ rule: 'site-page-errors', ...at, line: undefined, certainty: 'confirmed', note: text });
   for (const [url, kind, answer] of visit.failed.slice(0, 20)) {
     if (/\/favicon\.ico$/.test(url)) continue;
+    if (kind === 'image') (site.toldMissing ??= new Set()).add(url.split('#')[0]);
     report({ rule: kind === 'image' ? 'missing-image' : 'site-failed-requests', url, certainty: 'confirmed', note: `${answer}, needed by ${new URL(page.url).pathname}` });
   }
   if (visit.bytes > 3 * MB) report({ rule: 'site-heavy-page', ...at, certainty: 'confirmed', note: `${(visit.bytes / MB).toFixed(1)} MB in ${visit.files} files` });

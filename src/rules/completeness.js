@@ -14,6 +14,13 @@ export default {
     fix: 'Send or save it first. Show the message only when the answer says that it worked, and a different one when it did not.',
     example: "const answer = await fetch('/api/contact', { method: 'POST', body })\nsetMessage(answer.ok ? 'Thank you! We got it.' : 'That did not work. Please try again.')",
   },
+  'open-sign-in': {
+    field: 'completeness', severity: 'high',
+    title: 'The sign-in accepts every password',
+    why: 'Nobody checks what people type. Whoever knows the address gets in, and sees what is only meant for members.',
+    fix: 'Send the name and the password to a server, and let that one compare them. Open the pages only after its answer, and let the server also check every request that follows. Until then, say on the page that the sign-in is only a demo.',
+    example: "const answer = await fetch('/api/sign-in', { method: 'POST', body: JSON.stringify({ email, password }) })\nif (!answer.ok) return setError('The email address or the password is wrong.')\nnavigate('/account')",
+  },
   'dead-button': {
     field: 'completeness', severity: 'medium',
     title: 'Buttons do nothing',
@@ -27,6 +34,13 @@ export default {
     why: 'They look like the way to another page, but a click opens nothing or jumps back to the top.',
     fix: 'Give each link the address of its page. Take out the links to pages that do not exist yet.',
     example: '<a href="/prices">Prices</a>',
+  },
+  'network-start-page': {
+    field: 'completeness', severity: 'low',
+    title: 'Links to social networks do not lead to your page there',
+    why: 'They open the start page of Facebook, Instagram or another network. People who want to follow you do not find you.',
+    fix: 'Put in the full address of your own page. Take out the networks that you do not use.',
+    example: '<a href="https://www.instagram.com/your-shop">Instagram</a>',
   },
   'looks-clickable': {
     field: 'completeness', severity: 'medium',
@@ -66,6 +80,12 @@ export default {
     title: 'Filler text is still in the pages',
     why: 'Text such as "Lorem ipsum", a made-up phone number or the same sentence again and again tells visitors that nobody finished the page.',
     fix: 'Write the real text, or take the part out.',
+  },
+  'misspelled-word': {
+    field: 'completeness', severity: 'low',
+    title: 'Words are spelled wrong',
+    why: 'Mistakes in buttons, headings and messages make visitors doubt whether they can trust the rest.',
+    fix: 'Correct each word, and read every page once more from top to bottom. Most editors have an add-on that marks such mistakes while you type.',
   },
   'placeholder-image': {
     field: 'completeness', severity: 'low',

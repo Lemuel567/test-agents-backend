@@ -1,6 +1,7 @@
 // Which elements of a page the scripts look for, and what they do when someone clicks them. Kept as facts, for the pages that load the script.
 import { calleeName, getProp, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap } from '../js/ast.js';
 import { createEffects } from './effects.js';
+import { createJudge } from './sign-in.js';
 
 const HAS_PAGE = /\b(?:document|window|jQuery|addEventListener|onclick|onsubmit|querySelector|getElementById|closest|classList)\b|\$\(/;
 const JQUERY_EVENT = /^(?:click|dblclick|submit|change|keyup|keydown|keypress|input|mousedown|mouseup|touchstart|touchend|tap)$/;
@@ -16,6 +17,11 @@ export function wiringRules({ src, taint, facts, side, text }) {
   if (side === 'server') return {};
   const { listeners, lookups, functions } = facts.wiring;
   const effects = createEffects({ find: taint.findVariable, src });
+  const { judge } = createJudge({ src, find: taint.findVariable, effects });
+  const does = (fn) => {
+    const opens = judge(effects.functionBehind(fn));
+    return { ...effects.effectsOf(fn), ...(opens && { letsIn: opens }) };
+  };
   const definition = (id) => taint.findVariable(id)?.defs?.[0] ?? null;
   if (!HAS_PAGE.test(text)) return { 'Program:exit': (program) => collectFunctions(program) };
   const heard = [];
@@ -132,7 +138,7 @@ export function wiringRules({ src, taint, facts, side, text }) {
 
   function collectFunctions(program) {
     const add = (name, fn) => {
-      if (name && isFunction(fn)) functions[name] = effects.effectsOf(fn);
+      if (name && isFunction(fn)) functions[name] = does(fn);
     };
     for (const statement of program.body) {
       const s = /^Export(?:Named|Default)Declaration$/.test(statement.type) && statement.declaration ? statement.declaration : statement;
@@ -194,7 +200,7 @@ export function wiringRules({ src, taint, facts, side, text }) {
       collectFunctions(program);
       for (const { target, event, handler, inner } of heard) {
         const places = inner ? [{ by: 'css', value: inner, isLoose: false }] : placesOf(target);
-        const done = effects.effectsOf(handler);
+        const done = does(handler);
         listeners.push({ places: places === 'page' ? [] : places, isPage: places === 'page', event, done });
       }
       for (const node of looked) if (!used.has(node)) lookups.push(lookupIn(node));

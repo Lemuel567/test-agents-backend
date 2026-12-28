@@ -68,6 +68,19 @@ export const MENU_WORD = /^(?:home|about(?: us)?|contact(?: us)?|services?|produ
 // Icons of these are always meant to lead to a page of the company.
 export const SOCIAL = /(facebook|twitter|instagram|linked-?in|you-?tube|tik-?tok|pinterest|whats-?app|telegram|snapchat|discord|(?<=^|[-_ ])x-twitter)/i;
 
+// Social networks, and what else people put beside them. Those in the second list also have reasons to be linked as they are.
+const NETWORKS = { 'facebook.com': 'Facebook', 'fb.com': 'Facebook', 'instagram.com': 'Instagram', 'twitter.com': 'X (Twitter)', 'x.com': 'X (Twitter)', 'linkedin.com': 'LinkedIn', 'tiktok.com': 'TikTok', 'pinterest.com': 'Pinterest', 'snapchat.com': 'Snapchat', 'youtube.com': 'YouTube', 'whatsapp.com': 'WhatsApp', 'wa.me': 'WhatsApp', 't.me': 'Telegram', 'telegram.org': 'Telegram', 'threads.net': 'Threads', 'threads.com': 'Threads' };
+const ALSO = { 'github.com': 'GitHub', 'discord.com': 'Discord', 'discord.gg': 'Discord', 'medium.com': 'Medium', 'reddit.com': 'Reddit', 'behance.net': 'Behance', 'dribbble.com': 'Dribbble', 'vimeo.com': 'Vimeo', 'twitch.tv': 'Twitch' };
+
+// https://www.facebook.com/ opens Facebook itself, not the page of this app. { name, isSure }, or null.
+export function networkStart(address) {
+  if (!/^\s*(?:https?:)?\/\//i.test(address)) return null;
+  const url = URL.parse(address.trim(), 'https://here.invalid');
+  if (!url || !/^\/*(?:(?:home(?:\.php)?|feed|in|company|channel|user|c)\/*)?$/i.test(url.pathname) || /[?&](?!hl=|lang=|locale=|_rdr|ref=|ref_src=|original_referer=)\w+=/i.test(url.search)) return null;
+  const host = url.hostname.replace(/^(?:www|m|mobile|[a-z]{2}(?:-[a-z]{2})?)\.(?=\w+\.\w+$)/, '');
+  return NETWORKS[host] ? { name: NETWORKS[host], isSure: true } : ALSO[host] ? { name: ALSO[host], isSure: false } : null;
+}
+
 export const shortened = (text, max = 50) => {
   const one = String(text).replace(/\s+/g, ' ').trim();
   return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;

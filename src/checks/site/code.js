@@ -17,7 +17,7 @@ const KEYS = ['leaked-key', 'leaked-webhook', 'test-key', 'browser-api-key', 'pr
 // A build tool changes how a script is written, but not what it does. These flaws look the same afterwards.
 const IN_BUILT = new Set([
   ...KEYS, 'hardcoded-secret', 'hardcoded-login', 'ai-key-in-app', 'password-in-browser-storage', 'token-in-browser-storage', 'html-from-variable', 'xss-from-input', 'code-from-text', 'code-from-input', 'open-redirect', 'message-any-origin', 'predictable-token',
-  'dead-form', 'fake-success', 'dead-button', 'dead-link', 'broken-link', 'no-lost-page', 'looks-clickable', 'field-not-sent', 'template-page', 'placeholder-text', 'placeholder-image',
+  'dead-form', 'fake-success', 'dead-button', 'dead-link', 'broken-link', 'no-lost-page', 'looks-clickable', 'field-not-sent', 'template-page', 'placeholder-text', 'placeholder-image', 'open-sign-in', 'network-start-page', 'misspelled-word',
   'image-no-alt', 'input-no-label', 'no-autofill', 'control-no-name', 'click-no-keyboard', 'fake-link', 'focus-hidden', 'tab-order', 'media-access', 'frame-no-title', 'aria-misuse',
   'hardcoded-localhost', 'unsafe-json-parse', 'fetch-no-status-check', 'promise-no-catch', 'missing-key', 'index-key',
   'password-in-address', 'password-over-http', 'personal-data-in-logs', 'trackers', 'no-privacy-page',
@@ -38,7 +38,8 @@ export default {
   async run({ site, project: handedIn, report, note, progress, signal }) {
     const outside = await readOutside(site, { signal, progress: (part) => progress(part * 0.6) });
     site.outside = outside;
-    const { project, maps, isCut } = outside;
+    const { project, maps, forDevelopers, isCut } = outside;
+    for (const url of forDevelopers.slice(0, 5)) report({ rule: 'development-build', url, certainty: 'confirmed', note: 'This script comes from a server for developers, not from the finished site' });
     if (maps.length) report({ rule: 'public-source-maps', url: maps[0], certainty: 'confirmed', note: `It holds ${outside.sources} original ${outside.sources === 1 ? 'file' : 'files'}, such as ${project.files.find((f) => !f.url)?.path ?? 'the code of the pages'}` });
     if (isCut) note('This site has more scripts than SENTINEL reads in one check, so some of them were left out.', { incomplete: true });
 

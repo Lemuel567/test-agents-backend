@@ -65,7 +65,7 @@ export default {
     for (const url of loose) report({ rule: 'site-not-cached', url, certainty: 'confirmed' });
     // The browser check has already seen these when it ran.
     if (!site.sawInBrowser) {
-      for (const [url, kind, status] of missing) report({ rule: kind === 'image' ? 'missing-image' : 'site-failed-requests', url, certainty: 'confirmed', note: `answer ${status}` });
+      for (const [url, kind, status] of missing) if (!site.toldMissing?.has(url)) report({ rule: kind === 'image' ? 'missing-image' : 'site-failed-requests', url, certainty: 'confirmed', note: `answer ${status}` });
       if (total > 3 * MB) report({ rule: 'site-heavy-page', url: site.url, certainty: 'confirmed', note: `At least ${size(total)} in ${files.length + 1} files` });
     }
   },

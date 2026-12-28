@@ -36,6 +36,13 @@ export default {
     fix: "Import only the function you need, or use what the browser already has.",
     example: "import debounce from 'lodash/debounce'",
   },
+  'development-build': {
+    field: 'performance', severity: 'medium',
+    title: 'Visitors get the version that is meant for developers',
+    why: 'It is much larger and slower than the finished version, and it tells every visitor more about the inside of the app.',
+    fix: 'Build the app for production, and put only the result online. When a page loads a library from another address, take the file whose name ends in .min.js or .production.min.js.',
+    example: 'npm run build   # then serve the folder dist, build or .next',
+  },
   'large-image': {
     field: 'performance', severity: 'medium',
     title: 'Some images or media files are very large',
@@ -251,6 +258,12 @@ export default {
     title: 'Some links lead to a missing page',
     why: 'Visitors hit a dead end and lose trust in the site.',
     fix: 'Correct or remove each link.',
+  },
+  'page-lost-on-reload': {
+    field: 'web', severity: 'medium',
+    title: 'Pages show an error when people open them directly',
+    why: 'A click inside the site shows these pages, but the server does not know them. Whoever reloads such a page, comes back with a bookmark or gets the link from a friend sees an error.',
+    fix: 'Tell your host to answer every unknown address with the start page of the app. At Render, Vercel and Firebase this is called a rewrite, from /* to /index.html. At Netlify, put the line "/* /index.html 200" into a file named _redirects. At GitHub Pages, copy index.html to 404.html.',
   },
   'missing-image': {
     field: 'web', severity: 'low',

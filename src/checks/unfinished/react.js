@@ -2,8 +2,10 @@
 import { isFunction, unwrap } from '../js/ast.js';
 import { claimsSuccess, createEffects, whyNothing } from './effects.js';
 import { createElements } from './elements.js';
+import { createJudge, noteOf, saysSignIn, saysSignUp } from './sign-in.js';
+import { isEnglish, speller } from './spelling.js';
 import { pointers } from './styles.js';
-import { fillerIn, FILLER_PICTURE, genericIn, MENU_WORD, saysLater, shortened, SOCIAL, startPageIn } from './words.js';
+import { fillerIn, FILLER_PICTURE, genericIn, MENU_WORD, networkStart, saysLater, shortened, SOCIAL, startPageIn } from './words.js';
 
 const UI = /^(?:@mui\/(?:material|joy|lab)|@material-ui\/core|react-bootstrap|reactstrap|antd|@chakra-ui\/react|@mantine\/core|semantic-ui-react|@nextui-org\/[\w-]+|@heroui\/[\w-]+|flowbite-react|@radix-ui\/themes|primereact|rsuite|@headlessui\/react|react-native|react-native-paper|native-base|@rneui\/themed|react-native-elements)(?:\/|$)/;
 const OWN_UI = /(?:^|\/)(?:ui|components)\/button$/i; // The way shadcn/ui puts its button into an app
@@ -18,10 +20,12 @@ const isHandler = (name) => /^on[A-Z]/.test(name) && !/^on(?:Load|Error|Animatio
 
 export function unfinishedRules({ src, hit, taint, text, project, file }) {
   const effects = createEffects({ find: taint.findVariable, src });
+  const { judgeHandler } = createJudge({ src, find: taint.findVariable, effects });
   const isBuilt = Boolean(file.isBuilt);
   const { isElement, elementOf, allAround, around, isPartOfOther, inside, words, textOf, moduleOf, isPlain, isComponent } = createElements({ src, taint, isBuilt });
   const told = new Set(); // Elements that belong to a finding already
   const generic = [];
+  const spell = speller((node, note) => hit('misspelled-word', node, 'likely', note), isEnglish(text));
 
   const handlersOf = (el) => [...el.props].filter(([name, value]) => isHandler(name) && value !== true);
   const doesSomething = (el) => el.hasSpread || [...el.props.keys()].some((name) => DOES_BY_NAME.test(name)) || handlersOf(el).some(([, value]) => !whyNothing(effects.effectsOf(value)));
@@ -70,6 +74,11 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
     const handlers = handlersOf(el);
     if (!handlers.length && [...el.props.keys()].some((name) => DOES_BY_NAME.test(name))) return;
     if (isDrawnByOthers(el) || isPartOfOther(el) || inside(el).some((p) => handlersOf(p).length)) return;
+    // Without a form around it: <input type="password"/> <button onClick={signIn}>Sign in</button>
+    if (handlers.length && saysSignIn(textOf(el)) && !saysSignUp(textOf(el)) && (text.match(/\btype=["'{]*password\b/g) ?? []).length === 1) {
+      const opens = handlers.map(([, value]) => judgeHandler(value)).find(Boolean);
+      if (opens) return void hit('open-sign-in', el.at, 'likely', noteOf(opens));
+    }
     const { form, isAlive, certainty } = surroundings(el);
     if (form && kind !== 'button') return; // It sends the form. See examineForm.
     if (handlers.length) {
@@ -101,9 +110,12 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
     const isSearch = /search|filter|find\b|query|keyword/i.test(all);
     const about = `The form with ${fields.length === 1 ? 'the field' : `${fields.length} fields, such as`} ${nameOfField(fields[0])}`;
     const handler = ['onSubmit', 'onFinish', 'onSubmitCapture', 'action'].map((name) => [name, el.props.get(name)]).find(([, value]) => value && value !== true);
+    const signsIn = isSignIn(el, parts, buttons);
+    const opens = signsIn ? [...(handler ? [handler[1]] : []), ...buttons.flatMap((b) => handlersOf(b).map(([, value]) => value))].map(judgeHandler).find(Boolean) ?? opensPage(buttons) : null;
+    if (opens) return void tell('open-sign-in', 'likely', noteOf(opens));
     if (handler && handler[0] !== 'action') {
       const done = effects.effectsOf(handler[1]);
-      if (done.does || done.keeps) return;
+      if (done.does || done.keeps || (signsIn && done.moves !== null)) return; // It compares the password with something.
       const claim = claimsSuccess(done, { isForm: true });
       if (claim) return void tell('fake-success', 'likely', `${about}. ${claim}, but what people typed is never sent or kept`);
       if (isSearch || !buttons.length || isSentByButton(parts)) return; // Without a button, something watches the fields.
@@ -121,6 +133,24 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
     tell('dead-form', isOpen ? 'potential' : 'confirmed', `${about}. Nothing takes what people typed: the page just loads again`);
   }
 
+  // One field for a password, and nothing about a new account
+  const isPassword = (p) => words(p, 'type') === 'password' || /^(?:Input\.Password|PasswordInput|InputPassword)$/.test(p.tag);
+  const isSignIn = (el, parts, buttons) => {
+    const said = buttons.map((b) => textOf(b) || words(b, 'value') || '').join(' ');
+    return parts.filter(isPassword).length === 1 && !saysSignUp(said) && (saysSignIn(said) || /log-?in|sign-?in/i.test(file.path));
+  };
+
+  // <Link to="/home"><button>Sign in</button></Link>
+  const opensPage = (buttons) => {
+    for (const b of buttons) {
+      if (handlersOf(b).length) continue;
+      const link = [around(b)?.el, ...inside(b)].find((p) => p && isLinkLike(p));
+      const to = link ? words(link, 'to') ?? words(link, 'href') : null;
+      if (to && /^[/\w]/.test(to)) return [`opens "${shortened(to, 40)}"`];
+    }
+    return null;
+  };
+
   const isSentByButton = (parts) => parts.some((p) => handlersOf(p).some(([name, value]) => /^on(?:Click|Press|KeyDown|KeyUp|KeyPress|Submit|Search|Select|Success|Approve)$/.test(name) && !whyNothing(effects.effectsOf(value))));
 
   const nameOfField = (el) => {
@@ -137,6 +167,8 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
     if (!goal && (el.tag !== 'a' || el.props.has('id') || el.props.has('name') || el.props.get('role'))) return;
     if ([...el.props.keys()].some((n) => /^data-(?:bs-)?(?:toggle|target|dismiss|slide)/.test(n) || n === 'ref' || n === 'as' || n === 'download') || isLookedFor(el)) return;
     const where = (target ?? '').trim();
+    const network = networkStart(where);
+    if (network && isNamedAfter(network, textOf(el))) return void networks.push({ node: el.at, where, ...network });
     const isEmpty = !goal || where === '' || where === '#' || where === '#!' || /^javascript:\s*(?:void\(?\s*0?\s*\)?|;)?;?\s*$/i.test(where);
     const handlers = handlersOf(el);
     if (handlers.length) {
@@ -152,6 +184,13 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
       hit('dead-link', el.at, 'confirmed', `${nameOf(el)} ${goal ? `leads to "${where}"` : 'has no address'}`);
     } else if (/^#[\w-]+$/.test(where) && !hasPlace(where.slice(1))) hit('dead-link', el.at, 'likely', `${nameOf(el)} leads to "${where}", but nothing in the app has that id`);
   }
+
+  // An icon, or the name of the network. "We are on GitHub" in a sentence says something else.
+  const networks = [];
+  const isNamedAfter = ({ name }, said) => {
+    const plain = said.replace(/[^\p{L}\d ]/gu, '').trim();
+    return !plain || (plain.length <= 40 && (new RegExp(`${name.split(' ')[0]}\\b|follow|social`, 'i').test(plain) || SOCIAL.test(plain)));
+  };
 
   // <div className="dropdown"><Link to="#">Me</Link><ul>…</ul></div>: the menu under it opens by itself when the mouse is there.
   const opensMenu = (el) => {
@@ -225,6 +264,7 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
 
   // Text in the page, and text in lists that the page is made from.
   function examineText(node, said, isShown) {
+    if (isShown || /\S\s+\S/.test(said) || /^[A-Z][a-z]+$/.test(said)) spell(node, said);
     const filler = isShown || /\S\s+\S/.test(said) ? fillerIn(said) : null;
     if (filler) hit('placeholder-text', node, isShown || filler.name === 'Lorem ipsum' ? 'confirmed' : 'likely', filler.name ? `${filler.name}: "${filler.found}"` : `"${filler.found}"`);
     else if (genericIn(said) && (isShown || /^[A-Z]/.test(said.trim()))) generic.push({ node, said: said.trim() });
@@ -252,10 +292,16 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
     'Literal'(node) {
       if (typeof node.value !== 'string' || node.value.length < 4 || !/[a-z\d]/i.test(node.value)) return;
       const p = node.parent;
+      // const social = [{ icon: <FaFacebook />, href: 'https://facebook.com' }]
+      if (p.type === 'Property' && p.value === node && p.parent.properties.length > 1 && /^(?:href|url|link|to|path|address)$/i.test(src.getText(p.key).replace(/['"]/g, ''))) {
+        const network = networkStart(node.value);
+        if (network) networks.push({ node, where: node.value.trim(), ...network });
+      }
       if (/^(?:ImportDeclaration|ExportNamedDeclaration|ExportAllDeclaration|ImportExpression|SwitchCase|TSLiteralType|TSEnumMember)$/.test(p.type) || (p.type === 'BinaryExpression' && /^[=!]==?$/.test(p.operator))) return;
       // A picture of the app's own with such a name often stands in for one that is missing.
       if (FILLER_PICTURE.test(node.value) && !/^(?:JSXAttribute)$/.test(p.type)) return void (/^(?:https?:)?\/\//.test(node.value) && hit('placeholder-image', node, 'likely', shortened(node.value, 80)));
       const name = p.type === 'JSXAttribute' ? src.getText(p.name) : p.type === 'Property' && p.value === node ? src.getText(p.key).replace(/['"]/g, '') : '';
+      if (name === 'placeholder') spell(node, node.value);
       if (/^(?:className|class|id|key|type|name|placeholder|htmlFor|for|style|rel|target|role|pattern|autoComplete|data-[\w-]+|path|exact|variant|size|color|fill|stroke|d|viewBox)$/.test(name)) return;
       if (p.type === 'CallExpression' && /^(?:require|test|describe|it|expect|getItem|setItem|log|error|warn)$/.test(p.callee.property?.name ?? p.callee.name ?? '')) return;
       examineText(node, node.value, p.type === 'JSXAttribute' || p.type === 'JSXExpressionContainer');
@@ -272,6 +318,7 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
         else examineOther(el);
         if (/^(?:img|Image|Avatar|CardMedia|Card\.Img)$/.test(el.tag)) examinePicture(el);
       }
+      if (networks.some((n) => n.isSure)) for (const { node, where, name } of networks) hit('network-start-page', node, 'likely', `The link to ${name} only opens ${where}`);
       const names = new Set(generic.map((g) => g.said.toLowerCase().replace(/\d+|\b(?:one|two|three|four)\b/g, '#')));
       for (const like of names) {
         const all = generic.filter((g) => g.said.toLowerCase().replace(/\d+|\b(?:one|two|three|four)\b/g, '#') === like);

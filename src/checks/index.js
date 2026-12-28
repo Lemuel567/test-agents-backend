@@ -28,12 +28,14 @@ import packageLists from './packages/lists.js';
 import packageProblems from './packages/problems.js';
 import versions from './packages/versions.js';
 import pages from './web/pages.js';
+import texts from './unfinished/texts.js';
 import siteConnection from './site/connection.js';
 import siteHeaders from './site/headers.js';
 import siteCode from './site/code.js';
 import siteBrowser from './site/browser.js';
 import sitePages from './site/pages.js';
 import siteLinks from './site/links.js';
+import sitePictures from './site/pictures.js';
 import siteSpeed from './site/speed.js';
 import siteVersions from './site/versions.js';
 
@@ -63,6 +65,7 @@ export const CODE_CHECKS = [
   { check: serverSettings, step: 'Reading the server and cloud settings', share: 1 },
   { check: tables, step: 'Reading the database tables', share: 1 },
   { check: pages, step: 'Checking the pages and styles', share: 6 },
+  { check: texts, step: 'Reading the messages of the app', share: 1 },
   { check: upkeep, step: 'Looking for copies and leftovers', share: 4 },
   { check: tests, step: 'Looking at the tests', share: 2 },
   { check: docs, step: 'Checking the docs and setup', share: 2 },
@@ -78,6 +81,7 @@ export const SITE_CHECKS = [
   { check: siteBrowser, step: 'Opening the pages in a browser', share: 40 },
   { check: sitePages, step: 'Reading the live pages', share: 8 },
   { check: siteLinks, step: 'Following the links', share: 20 },
+  { check: sitePictures, step: 'Looking for missing pictures', share: 8 },
   { check: siteSpeed, step: 'Checking the speed', share: 12 },
   { check: siteVersions, step: 'Looking up the versions that the site shows', share: 4 },
 ];

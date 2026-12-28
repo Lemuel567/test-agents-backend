@@ -124,6 +124,8 @@ export function examinePage(page, hit, { isLive = false, isTemplate = false, isS
     if (source && /^(script|link|img|iframe|video|audio|source|embed)$/.test(tag)) {
       if (/^http:\/\/(?!localhost|127\.|0\.0\.0\.0|\[)/i.test(source)) hit('site-mixed-content', el, 'confirmed', source.slice(0, 100));
       if (/^(script|link)$/.test(tag) && FIXED_FILE_HOSTS.test(source) && !attrs.integrity) hit('script-no-integrity', el, 'confirmed', source.slice(0, 100));
+      const development = tag === 'script' || (tag === 'link' && /less/.test(attrs.rel ?? '')) ? developmentBuild(source) : null;
+      if (development) hit('development-build', el, 'confirmed', development);
       if (tag === 'script' && /cdn\.tailwindcss\.com|@tailwindcss\/browser/.test(source)) hit('whole-library', el, 'confirmed', 'This version of Tailwind is only meant for trying things out. It builds the styles on every visit');
     }
     if (tag === 'form') examineForm(el, hit);
@@ -134,6 +136,20 @@ export function examinePage(page, hit, { isLive = false, isTemplate = false, isS
   if (!page.isFull || !page.hasHead) return;
   examineHead(page, hit, { isLive, isSpa, hasIconFile, isInApp });
 }
+
+// Libraries that come in two versions, and what the servers of the tools for developers put into a page
+const DEVELOPMENT = [
+  [/\/@vite\/client\b/, 'This is the server of Vite for developers, not the finished site'],
+  [/\/_next\/static\/(?:development\/|chunks\/react-refresh)|\/_next\/static\/chunks\/main(?:-app)?\.js\?v=/, 'This is the server of Next.js for developers, not the finished site'],
+  [/\/__(?:nuxt_devtools|webpack_dev_server)__\/|\/webpack-dev-server(?:\.js)?\b/, 'This is a server for developers, not the finished site'],
+  [/\breact(?:-dom)?\b[\w./@^~-]*\.development\.js/, 'The version of React for developers'],
+  [/\/vue(?:@[\w.^~-]+)?(?:\/dist)?\/vue(?:\.runtime)?(?:\.(?:global|esm-browser|esm-bundler|esm|common))?\.js(?:$|\?)|(?:unpkg\.com|cdn\.jsdelivr\.net\/npm)\/vue(?:@[\w.^~-]+)?\/?$|(?:^|\/)vue\.(?:global|esm-browser)\.js(?:$|\?)/, 'The version of Vue for developers'],
+  [/@babel\/standalone|babel-standalone|\/browser\.min\.js.*babel|babel-core[\w./@-]*browser/, 'Babel translates the code of the app again on every visit'],
+  [/\/less(?:@[\w.^~-]+)?(?:\/dist)?\/less(?:\.min)?\.js|(?:unpkg\.com|cdn\.jsdelivr\.net\/npm)\/less(?:@[\w.^~-]+)?\/?$/, 'The browser has to work out the styles again on every visit'],
+];
+export const developmentBuild = (source) => DEVELOPMENT.find(([pattern]) => pattern.test(source))?.[1] ?? null;
+// What the scripts of such servers hold
+export const FOR_DEVELOPERS = /\bwebpackHotUpdate\w*|webpack-internal:\/\/\/|\/node_modules\/react-dom\/cjs\/react-dom(?:-client)?\.development\.js/;
 
 // The ways in which templates and frameworks name a field
 const NAMES = ['name', 'id', 'asp-for', 'th:field', 'formcontrolname', 'v-model', 'v-model.trim', '[(ngmodel)]', 'ng-model', 'x-model', 'wire:model', 'bind:value', 'placeholder'];

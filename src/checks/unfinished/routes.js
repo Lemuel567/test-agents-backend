@@ -206,6 +206,27 @@ function patternOf(path) {
   return new RegExp(`^${parts.join('')}\\/?$`, 'i');
 }
 
+// The address stands behind a #, or the router only uses real addresses when it is told to.
+const BEHIND_HASH = /\b(?:createHashRouter|HashRouter|createWebHashHistory)\b|\buseHash\s*:\s*(?:true|!0)|\bmode\s*:\s*["'`]hash["'`]|\blocation\.hash\.(?:substr|substring|slice)\(1\)/;
+const OLD_VUE = /\bcase\s*["'`]abstract["'`]|\bnew VueRouter\(/;
+const isPlainPath = (path) => /^\/[\w./~-]*\w$/.test(path) && !/\.\w{2,5}$/.test(path);
+
+// The pages that the scripts of an app show by themselves, without asking the server: { paths, base, has(path) }, or null when nobody can tell.
+export function ownPages(project) {
+  const files = project.files.filter((f) => project.facts?.get(f.path)?.pages && !f.isTest);
+  const all = files.map((f) => project.facts.get(f.path).pages);
+  const routes = all.flatMap((p) => p.routes);
+  if (!routes.length || !(all.some((p) => p.hasRouter) || files.some((f) => f.isBuilt))) return null;
+  const isBehindHash = project.ask('pages behind a #', (code) => BEHIND_HASH.test(code) || (OLD_VUE.test(code) && !/\bmode\s*:\s*["'`]history["'`]/.test(code)));
+  if (isBehindHash) return null;
+  const patterns = routes.filter((r) => r.path !== '/').map((r) => patternOf(r.rest ? `${r.path}/*` : r.path));
+  return {
+    paths: [...new Set(routes.map((r) => r.path))].filter(isPlainPath),
+    base: all.map((p) => p.base).find((b) => b && b !== '/')?.replace(/\/$/, '') ?? null,
+    has: (path) => patterns.some((p) => p.test(path)),
+  };
+}
+
 // The links in a template: <router-link to="/about">, <a routerLink="/about">, <NuxtLink to="/about">, <a href="/about">
 export function linksInTemplate(page, textOf) {
   const links = [];

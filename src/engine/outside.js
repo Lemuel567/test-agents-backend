@@ -1,7 +1,7 @@
 // Collects the code that a live site hands to every visitor: its pages, scripts and styles, and makes a project out of them that the checks for code can read.
 // Many sites also hand out source maps. The original files are in them. Without one, packed scripts are made readable again.
 import v8 from 'node:v8';
-import { parsePage } from '../checks/web/examine.js';
+import { FOR_DEVELOPERS, parsePage } from '../checks/web/examine.js';
 import { chunksIn } from './chunks.js';
 import { notHandWritten } from './files.js';
 import { isSameSite } from './net.js';
@@ -14,7 +14,7 @@ const MOST_PAGES = 30;
 const MOST_SCRIPTS = 160;
 const MOST_STYLES = 25;
 const MOST_TIME = 120_000;
-const KEPT_REQUESTS = 90; // For the checks that come after this
+const KEPT_REQUESTS = 160; // For the checks that come after this
 const LARGEST = Math.min(20_000_000, v8.getHeapStatistics().heap_size_limit / 16); // A small server has little room.
 const MOST_TEXT = LARGEST * 1.5;
 // Files that hold nothing but the framework
@@ -72,7 +72,7 @@ async function openPages(site) {
   }
 }
 
-// Returns { project, scripts, styles, sources, maps, isCut }, or null when the address shows no page.
+// Returns { project, scripts, styles, sources, maps, forDevelopers, isCut }, or null when the address shows no page.
 // sources: how many original files came out of source maps. maps: the addresses of those
 // progress: gets a number from 0 to 1. usesMaps: false reads the packed scripts although their original files are known, to compare the two.
 export async function readOutside(site, { progress = async () => {}, signal, usesMaps = true } = {}) {
@@ -86,6 +86,7 @@ export async function readOutside(site, { progress = async () => {}, signal, use
   const queue = [];
   const styles = new Set();
   const maps = [];
+  const forDevelopers = []; // Scripts that come from a server for developers
   const packages = new Map();
   let size = 0;
   let isCut = false;
@@ -136,6 +137,7 @@ export async function readOutside(site, { progress = async () => {}, signal, use
     const got = await load(url);
     if (!got) continue;
     const { text, answer } = got;
+    if (FOR_DEVELOPERS.test(text)) forDevelopers.push(url);
     chunksIn(text, url, new URL(site.url)).forEach(want);
     const named = /[#@]\s*sourceMappingURL=(\S+)\s*(?:\*\/)?\s*$/.exec(text.slice(-1_000_000))?.[1] ?? answer.headers.sourcemap ?? answer.headers['x-sourcemap'];
     const found = named && usesMaps ? await readMap(named, url, site, load) : null;
@@ -151,7 +153,7 @@ export async function readOutside(site, { progress = async () => {}, signal, use
   }
 
   const project = new Project({ name: site.host, origin: 'site', texts: [...texts.values()], incomplete: true, packages: packages.size ? Object.fromEntries(packages) : null });
-  return { project, scripts: [...scripts.values()].filter(Boolean).length, styles: styles.size, sources: [...texts.values()].filter((t) => t.isSource).length, maps, isCut };
+  return { project, scripts: [...scripts.values()].filter(Boolean).length, styles: styles.size, sources: [...texts.values()].filter((t) => t.isSource).length, maps, forDevelopers, isCut };
 }
 
 async function readMap(named, scriptUrl, site, load) {

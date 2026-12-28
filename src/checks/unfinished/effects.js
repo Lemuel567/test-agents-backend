@@ -3,21 +3,21 @@ import { calleeName, isFunction, keyName, pathOf, propName, receiverOf, staticSt
 import { saysDone, saysLater, shortened } from './words.js';
 
 // These only look at something.
-const LOOKS = new Set(`preventDefault stopPropagation stopImmediatePropagation persist querySelector querySelectorAll getElementById getElementsByClassName getElementsByTagName getElementsByName
+export const LOOKS = new Set(`preventDefault stopPropagation stopImmediatePropagation persist querySelector querySelectorAll getElementById getElementsByClassName getElementsByTagName getElementsByName
   closest matches contains getAttribute hasAttribute getBoundingClientRect getComputedStyle checkValidity reportValidity setCustomValidity trim trimStart trimEnd toLowerCase toUpperCase toString toFixed test exec match matchAll includes
   indexOf lastIndexOf startsWith endsWith split join slice substring substr replace replaceAll padStart padEnd charAt charCodeAt concat flat at keys entries values from fromEntries stringify parse
   now getTime getFullYear getMonth getDate getHours getMinutes getSeconds toISOString toLocaleString toLocaleDateString toLocaleTimeString toDateString floor round ceil random abs max min pow sqrt
   Number String Boolean parseInt parseFloat isNaN isFinite isInteger isArray hasOwnProperty hasOwn confirm prompt getItem serialize serializeArray`.split(/\s+/));
-const LIST = /^(?:map|filter|find|findIndex|findLast|some|every|reduce|forEach|flatMap|sort|each)$/;
-const TIMER = /^(?:setTimeout|setInterval|requestAnimationFrame|requestIdleCallback|queueMicrotask|then|catch|finally|startTransition|flushSync)$/;
-const MESSAGE = /^(?:toast\w*|notify|swal|sweetAlert|snackbar|enqueueSnackbar|show(?:Toast|Message|Alert|Notification|Snackbar)|addToast|openSnackbar|displayMessage)$/i;
-const MESSAGES = /^(?:toast|toastr|message|notification|notifications|swal|sweetalert2?|snackbar|izitoast|notyf|alertify|bootbox|messageApi)$/i;
-const CHANGES_PAGE = /^(?:add|remove|toggle|replace|setAttribute|removeAttribute|toggleAttribute|append|appendChild|prepend|after|before|insertBefore|insertAdjacentHTML|insertAdjacentElement|insertAdjacentText|removeChild|replaceChildren|replaceWith|cloneNode|createElement|show|hide|fadeIn|fadeOut|fadeToggle|slideUp|slideDown|slideToggle|toggleClass|addClass|removeClass|html|text|val|css|attr|prop|animate|empty|setProperty|showModal|close|scrollTo|scrollBy|scroll|scrollIntoView|play|pause|focus|blur|select|reset)$/;
-const MOVES = /^(?:navigate|push|replace|assign|reload|open|back|forward|go|print|redirect|visit)$/;
-const MOVER = /^(?:navigate|navigation|router|history|location|window|document|route)$/i;
+export const LIST = /^(?:map|filter|find|findIndex|findLast|some|every|reduce|forEach|flatMap|sort|each)$/;
+export const TIMER = /^(?:setTimeout|setInterval|requestAnimationFrame|requestIdleCallback|queueMicrotask|then|catch|finally|startTransition|flushSync)$/;
+export const MESSAGE = /^(?:toast\w*|notify|swal|sweetAlert|snackbar|enqueueSnackbar|show(?:Toast|Message|Alert|Notification|Snackbar)|addToast|openSnackbar|displayMessage)$/i;
+export const MESSAGES = /^(?:toast|toastr|message|notification|notifications|swal|sweetalert2?|snackbar|izitoast|notyf|alertify|bootbox|messageApi)$/i;
+export const CHANGES_PAGE = /^(?:add|remove|toggle|replace|setAttribute|removeAttribute|toggleAttribute|append|appendChild|prepend|after|before|insertBefore|insertAdjacentHTML|insertAdjacentElement|insertAdjacentText|removeChild|replaceChildren|replaceWith|cloneNode|createElement|show|hide|fadeIn|fadeOut|fadeToggle|slideUp|slideDown|slideToggle|toggleClass|addClass|removeClass|html|text|val|css|attr|prop|animate|empty|setProperty|showModal|close|scrollTo|scrollBy|scroll|scrollIntoView|play|pause|focus|blur|select|reset)$/;
+export const MOVES = /^(?:navigate|push|replace|assign|reload|open|back|forward|go|print|redirect|visit)$/;
+export const MOVER = /^(?:navigate|navigation|router|history|location|window|document|route)$/i;
 const TELLS_STATE = /err|valid|load|status|step|page|tab|open|show|visib|active|index|touched|dirty|focus|hover|submitting|sending|sent|submitted|success|done|message|alert|modal|popup|menu|disabled/i;
 const WORDS_OF_SUCCESS = /sent|submitted|success|done|thank|complete|subscribed|booked|ordered|registered/i;
-const ONLY_ASKS = /^(?:validate|is|has|format|parse|compute|calc|calculate)(?:[A-Z_]\w*)?$/;
+export const ONLY_ASKS = /^(?:validate|is|has|format|parse|compute|calc|calculate)(?:[A-Z_]\w*)?$/;
 
 const nothing = () => ({ does: false, keeps: false, shows: false, clears: false, moves: null, logs: false, waits: false, says: [], sets: [] });
 
@@ -238,6 +238,7 @@ export function createEffects({ find, src = null, outside = null }) {
       out.says.push(...other.says);
       out.sets.push(...other.sets);
       out.note ??= other.note;
+      out.letsIn ??= other.letsIn;
       return;
     }
     if (ONLY_ASKS.test(name) && !on) return;

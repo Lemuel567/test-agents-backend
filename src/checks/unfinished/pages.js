@@ -4,9 +4,11 @@ import { isPasted } from '../js/scripts.js';
 import { textOf } from '../web/examine.js';
 import { claimsSuccess, createEffects, whyNothing } from './effects.js';
 import { classesOf, isMeant, parseSelector } from './selectors.js';
+import { noteOf, saysSignIn, saysSignUp } from './sign-in.js';
+import { isEnglish, speller } from './spelling.js';
 import { pointers } from './styles.js';
 import { noWiring } from './wiring.js';
-import { fillerIn, FILLER_PICTURE, genericIn, MENU_WORD, saysLater, shortened, SOCIAL, startPageIn } from './words.js';
+import { fillerIn, FILLER_PICTURE, genericIn, MENU_WORD, networkStart, saysLater, shortened, SOCIAL, startPageIn } from './words.js';
 
 // Attributes with which frameworks and libraries give an element something to do
 const BY_ATTRIBUTE = /^(?:@[\w.:-]+|v-on:[\w.:-]+|v-bind|v-slot.*|\(\w[\w.-]*\)|\[[\w.-]+\]|\*ng\w+|#\w+|routerlink|ng-(?!class|show|hide|if|repeat|style|cloak|bind)[\w-]+|x-on:[\w.:-]+|x-bind.*|x-data|:[\w-]*(?:click|href)[\w-]*|hx-[\w-]+|data-hx-[\w-]+|wire:[\w.:-]+|up-[\w-]+|data-(?:action|controller|turbo[\w-]*|remote|method|ajax[\w-]*|fancybox|lightbox|gallery|bs-[\w-]+|toggle|target|dismiss|slide|slide-to|modal[\w-]*|drawer[\w-]*|collapse[\w-]*|dropdown[\w-]*|tabs?[\w-]*|carousel[\w-]*|popover[\w-]*|uk-[\w-]+|hs-[\w-]+|te-[\w-]+|w-[\w-]+|scroll[\w-]*|filter|sort|clipboard[\w-]*|share[\w-]*|href|url|link|netlify[\w-]*|wp-[\w-]+|elementor[\w-]*|open|close|trigger|event|cal-[\w-]+|tf-[\w-]+|tally[\w-]*|formkit[\w-]*|paystack[\w-]*)|uk-[\w-]+|hs-[\w-]+|popovertarget|commandfor|command|formaction|form|formtarget|jsaction|is|ref|bind:this|use:[\w.:-]+|on:[\w|:.-]+|asp-[\w-]+|th:(?:on\w+|href|action|attr)|netlify|\{.*)$/i;
@@ -255,6 +257,9 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     const form = inside(el, (p) => p.tag === 'form') ?? openForm(el);
     if (form && !/^button$/i.test(el.attrs.type ?? '')) return;
     if (isTemplate && !/^button$/i.test(el.attrs.type ?? '') && (/^submit$/i.test(el.attrs.type ?? '') || /<form|form_(?:tag|for|with|start|open)|simple_form|Form::|BeginForm|form:form|h:form/i.test(page.source))) return; // Another template can hold the form.
+    // Without a form: <input type="password"> <button onclick="signIn()">Sign in</button>
+    const opens = !form && saysSignIn(words(el)) && page.isFull ? letsEverybodyIn(elements.find((e) => e.tag === 'body') ?? elements[0], [el]) : null;
+    if (opens) return void hit('open-sign-in', el, 'likely', noteOf(opens));
     const click = clickOn(el);
     if (click?.isAlive || takenAround(el) || below(el).some((p) => clickOn(p)?.isAlive && !isShownOnly(p))) return;
     if (click?.claim) return void hit('fake-success', el, 'likely', `${nameOf(el)}: ${lowerFirst(click.claim)}, and nothing else happens`);
@@ -262,17 +267,46 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     hit('dead-button', el, unsure('confirmed'), `${nameOf(el)} has no handler${isLater(words(el)) ? '' : ', so nothing happens when someone clicks it'}`);
   }
 
+  // The class behind an Angular template: login.component.ts beside login.component.html
+  const besides = project.facts?.get(file.path.replace(/\.html$/, '.ts'))?.signIns?.made ?? [];
+  // What a script does when somebody signs in, if it asks nobody whether the password is right
+  const HANDLERS = /^(?:onsubmit|onclick|(?:@|v-on:|x-on:|on:)(?:submit|click)[\w.|]*|\((?:ngsubmit|submit|click)\))$/;
+  function lettingIn(el, events) {
+    for (const [name, code] of Object.entries(el.attrs)) {
+      if (!HANDLERS.test(name) || !code) continue;
+      const called = [...code.matchAll(/(?<![\w.$])(\w+)\s*(?=[(;}]|$)/g)].map((m) => wiring.functions[m[1]]?.letsIn ?? besides.find((s) => s.name === m[1])?.opens).find(Boolean);
+      if (called) return called;
+      const e = /^on/.test(name) && !name.includes(':') ? inlineEffects(code, wiring.functions) : null;
+      if (e && e.moves !== null && !e.does && !e.missing.length) return [e.moves ? `opens "${shortened(e.moves, 40)}"` : 'opens the next page'];
+    }
+    const heard = wiring.listeners.find((l) => l.done.letsIn && events.test(l.event) && l.places?.some((p) => means(p, el)));
+    if (heard) return heard.done.letsIn;
+    // <button><a href="shop.html">Sign in</a></button>
+    const link = el.tag === 'form' ? null : [el.parent, ...below(el)].find((p) => p?.tag === 'a' && /^[\w./]/.test(p.attrs.href ?? ''));
+    return link && !isDynamic(link.attrs.href) ? [`opens "${shortened(link.attrs.href, 40)}"`] : null;
+  }
+
+  // el: the form, or the part of the page that holds the fields
+  function letsEverybodyIn(el, buttons) {
+    const said = buttons.map((b) => words(b) || b.attrs.value || '').join(' ');
+    if (below(el).filter((p) => p.tag === 'input' && /^password$/i.test(p.attrs.type ?? '')).length !== 1 || saysSignUp(said)) return null;
+    if (!saysSignIn(said) && !/log-?in|sign-?in/i.test(`${file.path} ${el.attrs.id ?? ''} ${el.attrs.class ?? ''}`)) return null;
+    return (el.tag === 'form' ? lettingIn(el, /^submit$/) : null) ?? buttons.map((b) => lettingIn(b, CLICK)).find(Boolean) ?? null;
+  }
+
   function examineForm(form) {
     if (wiring.isUnsure) return;
     const parts = below(form);
     const fields = parts.filter((p) => (p.tag === 'input' && TYPED.test(p.attrs.type ?? '')) || p.tag === 'textarea');
     const isOutside = form.attrs.id ? elements.filter((e) => e.attrs.form === form.attrs.id) : [];
-    if (!fields.length || Object.keys(form.attrs).some((k) => BY_ATTRIBUTE.test(k) && k !== 'form') || isDynamic(form.attrs.action)) return;
     const buttons = parts.filter(isButton);
     const tell = (rule, certainty, note) => {
       hit(rule, form, certainty, note);
       for (const b of buttons) told.add(b);
     };
+    const opens = NO_GOAL.test((form.attrs.action ?? '').trim()) ? letsEverybodyIn(form, buttons) : null;
+    if (opens) return void tell('open-sign-in', 'likely', noteOf(opens));
+    if (!fields.length || Object.keys(form.attrs).some((k) => BY_ATTRIBUTE.test(k) && k !== 'form') || isDynamic(form.attrs.action)) return;
     const first = fields[0];
     const label = first.attrs.placeholder || first.attrs['aria-label'] || first.attrs.name || first.attrs.id || first.attrs.type;
     const about = `The form with ${fields.length === 1 ? 'the field' : `${fields.length} fields, such as`} ${label ? `"${shortened(label, 40)}"` : 'a text field'}`;
@@ -336,7 +370,23 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
   const title = shortened(textOf(elements.find((e) => e.tag === 'title')?.node ?? { childNodes: [] }).trim(), 60);
   // <li class="dropdown"><a href="#">Products</a><ul>…</ul></li>: the menu under it opens by itself when the mouse is there.
   const opensMenu = (el) => Boolean(el.parent) && !/^(?:ul|ol|nav|header|footer|body)$/.test(el.parent.tag) && [...el.parent.children, ...(el.parent.children.length < 3 ? el.parent.parent?.children ?? [] : [])].some((c) => c !== el && c !== el.parent && (/^(?:ul|ol)$/.test(c.tag) || /drop-?down|sub-?menu|mega/i.test(c.attrs.class ?? '')) && below(c).some((x) => x.tag === 'a'));
+  // An icon, or a word with nothing else around it. "Built with GitHub" in a sentence is no way to the company.
+  const networks = [];
+  function examineNetwork(el) {
+    const network = networkStart(el.attrs.href ?? '');
+    if (!network || isHidden(el)) return;
+    const said = words(el).replace(/[^\p{L}\d ]/gu, '').trim();
+    const isInText = /^(?:p|dd|td|h\d|blockquote|figcaption)$/.test(el.parent?.tag ?? '') && words(el.parent).length > said.length + 40;
+    if (said.length > 40 || (said && (isInText || !new RegExp(`${network.name.split(' ')[0]}|follow|social`, 'i').test(said) && !SOCIAL.test(said)))) return;
+    networks.push({ el, ...network });
+  }
+  function reportNetworks() {
+    if (!networks.some((n) => n.isSure)) return;
+    for (const { el, name } of networks) hit('network-start-page', el, 'likely', `The link to ${name} only opens ${el.attrs.href.trim()}`);
+  }
+
   function examineLink(el) {
+    if (/^\s*(?:https?:)?\/\//i.test(el.attrs.href ?? '')) return void examineNetwork(el);
     if (wiring.isUnsure || told.has(el) || isOutermost(el) || isHidden(el) || opensMenu(el)) return;
     const { attrs } = el;
     const bound = Object.keys(attrs).some((k) => /^(?::href|v-bind:href|\[href\]|\[routerlink\]|routerlink|th:href|asp-|ng-href|x-bind:href|xlink:href|\{)/i.test(k));
@@ -417,10 +467,13 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     const seen = new Map();
     const generic = new Map();
     const at = (el) => (el && !/^(?:script|style|template|noscript|code|pre|textarea|option)$/.test(el.tag) ? el : null);
+    const own = (el) => (el.node.childNodes ?? []).filter((c) => c.nodeName === '#text').map((c) => c.value).join(' ').replace(/\s+/g, ' ').trim();
+    const spell = speller((el, note) => hit('misspelled-word', el, 'likely', note), isEnglish(elements.filter(at).map(own).join(' ')));
     for (const el of elements) {
       if (!at(el) || /^(?:slot)$/.test(el.tag) || inside(el, (p) => /^(?:code|pre|svg|template|noscript|head|slot)$/.test(p.tag))) continue;
-      const own = (el.node.childNodes ?? []).filter((c) => c.nodeName === '#text').map((c) => c.value).join(' ').replace(/\s+/g, ' ').trim();
-      for (const said of [own, el.attrs.alt, el.tag === 'input' && /^(?:button|submit)$/i.test(el.attrs.type ?? '') ? el.attrs.value : null, /^(?:mailto|tel):/i.test(el.attrs.href ?? '') ? el.attrs.href.replace(/^\w+:/, '') : null]) {
+      const text = own(el);
+      for (const said of [text, el.attrs.alt, el.attrs.placeholder, el.attrs.title, el.tag === 'input' && /^(?:button|submit)$/i.test(el.attrs.type ?? '') ? el.attrs.value : null]) if (said) spell(el, said);
+      for (const said of [text, el.attrs.alt, el.tag === 'input' && /^(?:button|submit)$/i.test(el.attrs.type ?? '') ? el.attrs.value : null, /^(?:mailto|tel):/i.test(el.attrs.href ?? '') ? el.attrs.href.replace(/^\w+:/, '') : null]) {
         if (!said) continue;
         const filler = fillerIn(said);
         if (filler) {
@@ -432,9 +485,9 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
           (generic.get(like) ?? generic.set(like, []).get(like)).push({ el, said });
         }
       }
-      if (own.length > 3 && /[a-z]/i.test(own) && !isDynamic(own) && !/[{}]|^@/.test(own) && !inside(el, (p) => /^(?:a|button|select|nav|footer|table)$/.test(p.tag)) && !/^(?:a|button|option|label|th|td|title)$/.test(el.tag)) (seen.get(own) ?? seen.set(own, []).get(own)).push(el);
+      if (text.length > 3 && /[a-z]/i.test(text) && !isDynamic(text) && !/[{}]|^@/.test(text) && !inside(el, (p) => /^(?:a|button|select|nav|footer|table)$/.test(p.tag)) && !/^(?:a|button|option|label|th|td|title)$/.test(el.tag)) (seen.get(text) ?? seen.set(text, []).get(text)).push(el);
       if (el.tag === 'img' && FILLER_PICTURE.test(el.attrs.src ?? '')) hit('placeholder-image', el, 'confirmed', shortened(el.attrs.src, 80));
-      const repeated = /\b(\w{4,20})(?:\W+\1\b){5,}/i.exec(own);
+      const repeated = /\b(\w{4,20})(?:\W+\1\b){5,}/i.exec(text);
       if (repeated) hit('placeholder-text', el, 'confirmed', `"${repeated[1]}", again and again`);
     }
     for (const all of generic.values()) if (all.length > 1) hit('placeholder-text', all[0].el, 'likely', `"${shortened(all[0].said)}", ${all.length} times`);
@@ -458,6 +511,7 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     else if (el.tag === 'a') examineLink(el);
     else examineOther(el);
   }
+  reportNetworks();
   if (!start) examineTexts();
   return { isDeadLink: (el) => el.tag === 'a' && told.has(el), isLive };
 }
