@@ -9,7 +9,7 @@ const UI = /^(?:@mui\/(?:material|joy|lab)|@material-ui\/core|react-bootstrap|re
 const OWN_UI = /(?:^|\/)(?:ui|components)\/button$/i; // The way shadcn/ui puts its button into an app
 const BUTTON = /^(?:Button|IconButton|Fab|ActionIcon|LoadingButton|MDBBtn|TouchableOpacity|TouchableHighlight|TouchableNativeFeedback|Pressable|FAB)$/;
 const FORM_PACKAGE = /^(?:react-bootstrap|reactstrap|semantic-ui-react|antd)(?:\/|$)/;
-const DOES_BY_NAME = /^(?:popovertarget|commandfor|command|formaction|form|href|to|as|component|asChild|render|data-(?:bs-)?(?:toggle|target|dismiss|slide|slide-to)|data-(?:modal|drawer|collapse|dropdown|tabs|carousel|dismiss|popover|tooltip)-[\w-]+|hx-[\w-]+|ref|slot|dangerouslySetInnerHTML)$/i;
+const DOES_BY_NAME = /^(?:popovertarget|commandfor|command|formaction|form|href|to|as|component|asChild|render|data-(?:bs-)?(?:toggle|target|dismiss|slide|slide-to)|data-(?:modal|drawer|collapse|dropdown|tabs|carousel|dismiss|popover|tooltip)-[\w-]+|hx-[\w-]+|v-(?!show$|model$|text$|cloak$|once$|if$|for$|bind$)[\w-]+|ref|slot|dangerouslySetInnerHTML)$/i;
 const GIVES_HANDLER = /Trigger|Link$|^(?:Link|NavLink|Upload|Dropzone|Popup|Popover|Dropdown|Menu|Tooltip|Dialog|Modal|CopyToClipboard|PDFDownloadLink|CSVLink|GoogleLogin|Disclosure|Listbox|Combobox|Tab|ReactToPrint|PayPal\w*|PaystackButton|Checkout)|\.(?:Button|Trigger|Target|Close|Toggle)$|Provider$|Button$/;
 const FIELD = /^(?:input|textarea|select)$|(?:Input|TextField|TextArea|Textarea|Field|FormControl|Form\.Control|Select|Autocomplete|DatePicker)$/;
 const ICON = /Icon$|^Icon|^(?:Fa|Md|Io|Bi|Ai|Fi|Hi|Bs|Ri|Tb|Lu|Gi|Ci|Cg|Si|Go|Im|Ti|Vsc|Rx|Pi|Sl|Fc|Gr|Di|Wi)[A-Z]\w+$/;
@@ -18,10 +18,10 @@ const isHandler = (name) => /^on[A-Z]/.test(name) && !/^on(?:Load|Error|Animatio
 
 export function unfinishedRules({ src, hit, taint, text, project, file }) {
   const effects = createEffects({ find: taint.findVariable, src });
-  const { isElement, elementOf, allAround, around, inside, words, textOf, moduleOf, isPlain, isComponent } = createElements({ src, taint, isBuilt: Boolean(file.isBuilt) });
+  const isBuilt = Boolean(file.isBuilt);
+  const { isElement, elementOf, allAround, around, isPartOfOther, inside, words, textOf, moduleOf, isPlain, isComponent } = createElements({ src, taint, isBuilt });
   const told = new Set(); // Elements that belong to a finding already
   const generic = [];
-  const isBuilt = Boolean(file.isBuilt);
 
   const handlersOf = (el) => [...el.props].filter(([name, value]) => isHandler(name) && value !== true);
   const doesSomething = (el) => el.hasSpread || [...el.props.keys()].some((name) => DOES_BY_NAME.test(name)) || handlersOf(el).some(([, value]) => !whyNothing(effects.effectsOf(value)));
@@ -30,7 +30,16 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
   const isLinkLike = (el) => /^(?:a|label|summary|option)$/.test(el.tag) || /Link$/.test(el.tag);
   const nameOf = (el) => {
     const said = textOf(el).replace(/…/g, '').trim() || words(el, 'title') || words(el, 'aria-label') || words(el, 'value') || words(el, 'label') || words(el, 'text');
-    return said ? `"${shortened(said, 40)}"` : `This ${isForm(el) ? 'form' : isButton(el) ? 'button' : 'part'}`;
+    const kind = isForm(el) ? 'form' : isButton(el) ? 'button' : el.tag === 'a' ? 'link' : 'part';
+    if (said) return `"${shortened(said, 40)}"`;
+    const icon = [el, ...inside(el)].map((p) => iconName(p)).find(Boolean);
+    return icon ? `The ${kind} with the icon "${icon}"` : `This ${kind}`;
+  };
+  // <ShoppingCartIcon/>, <FaShoppingCart/>, <i className="fa fa-shopping-cart"/>
+  const iconName = (el) => {
+    const name = /^(?!Svg)([A-Z]\w{1,40})Icon$/.exec(el.tag)?.[1] ?? /^(?:Fa|Md|Io(?:Ios|Md)?|Bi|Ai|Fi|Hi|Bs|Ri|Tb|Lu|Gi|Ci|Cg)(?:Outline|Fill|Regular|Solid|Logo)?([A-Z][A-Za-z]{2,40}?)(?:Outlined?|Filled?|Line|Rounded|Sharp|\d+)?$/.exec(el.tag)?.[1]
+      ?? /(?:^|\s)(?:fa|bi|ri|bx|ti|icon)-(?!solid|regular|brands|lg|\dx|fw|spin)([a-z][\w-]{2,40})/.exec(words(el, 'className') ?? words(el, 'class') ?? '')?.[1];
+    return name?.replace(/(?<=[a-z])(?=[A-Z])|[-_]+/g, ' ').trim().toLowerCase() ?? null;
   };
   // Whether a script elsewhere looks for this element by its id.
   const isLookedFor = (el) => {
@@ -60,12 +69,12 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
     if (kind === 'reset') return;
     const handlers = handlersOf(el);
     if (!handlers.length && [...el.props.keys()].some((name) => DOES_BY_NAME.test(name))) return;
-    if (isDrawnByOthers(el) || inside(el).some((p) => handlersOf(p).length)) return;
+    if (isDrawnByOthers(el) || isPartOfOther(el) || inside(el).some((p) => handlersOf(p).length)) return;
     const { form, isAlive, certainty } = surroundings(el);
     if (form && kind !== 'button') return; // It sends the form. See examineForm.
     if (handlers.length) {
       const done = handlers.map(([, value]) => effects.effectsOf(value));
-      const reasons = done.map(whyNothing);
+      const reasons = done.map((d) => whyNothing(d));
       if (isAlive && !form && reasons.every(Boolean)) return; // It only keeps the click from the part around it.
       if (reasons.every(Boolean)) return void hit('dead-button', el.at, 'confirmed', `${nameOf(el)}: ${lowerFirst(reasons[0])}`);
       const claim = done.length === 1 ? claimsSuccess(done[0]) : null;
@@ -98,7 +107,7 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
       const claim = claimsSuccess(done, { isForm: true });
       if (claim) return void tell('fake-success', 'likely', `${about}. ${claim}, but what people typed is never sent or kept`);
       if (isSearch || !buttons.length || isSentByButton(parts)) return; // Without a button, something watches the fields.
-      const why = whyNothing(done);
+      const why = whyNothing(done, { isForm: true });
       if (why || done.shows || done.moves !== null || done.says.length) tell('dead-form', why ? 'confirmed' : 'likely', `${about}. ${why ?? 'What people typed is never sent or kept'}`);
       return;
     }
@@ -136,7 +145,7 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
       return;
     }
     for (const { el: up, isGiven } of allAround(el)) if (isGiven || isLinkLike(up) || GIVES_HANDLER.test(up.tag) || handlersOf(up).length) return;
-    if (opensMenu(el)) return;
+    if (opensMenu(el) || isPartOfOther(el) || (isEmpty && inside(el).some((p) => handlersOf(p).length))) return;
     const said = textOf(el);
     if (isEmpty) {
       if (isToTop(said, el)) return;
@@ -165,7 +174,7 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
   function examineOther(el) {
     if (el.hasSpread || told.has(el.node) || isLookedFor(el)) return;
     const isIcon = ICON.test(el.tag) || /^(?:i|svg|img)$/.test(el.tag);
-    if (isComponent(el) && !(isIcon && /react-icons|icons?|lucide|feather|fortawesome/i.test(moduleOf(el) ?? ''))) return;
+    if (isComponent(el) && !(isIcon && (isBuilt || /react-icons|icons?|lucide|feather|fortawesome/i.test(moduleOf(el) ?? '')))) return;
     if (/^(?:input|select|textarea|option|label|body|html|head|title|style|meta|link|br|hr|canvas|video|audio|iframe|summary|details|dialog)$/.test(el.tag)) return;
     const own = classes(el);
     const isPointer = /(?:^|\s)cursor-pointer(?=\s|$)/.test(own) || /cursor\s*:\s*['"]pointer/.test(styleOf(el)) || pointers(project).classesIn(own).some((c) => !isOnButton(c));
@@ -253,7 +262,7 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
     },
     'Program:exit'(program) {
       const start = startPageIn(text);
-      if (start && !isBuilt) hit('template-page', program, 'confirmed', `It still shows the start page of ${start}`);
+      if (start) hit('template-page', program, 'confirmed', `It still shows the start page of ${start}`);
       for (const el of forms) examineForm(el);
       for (const el of lists) examineList(el);
       for (const el of others) {

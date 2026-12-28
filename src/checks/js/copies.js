@@ -29,7 +29,7 @@ export function copyRules({ src, taint, hit, side, file, project }) {
     for (const node of list) {
       const left = unwrap(node.left);
       const key = unwrap(left.property);
-      if (isNumber(key) || isEmpty(node.right, left)) continue;
+      if (isNumber(key) || isEmpty(node.right, left) || staysInPlace(left, node.right, fn)) continue;
       const from = originsOf(key);
       const input = from.map((id) => taintOf(id)).find(Boolean) ?? null;
       if (!from.length || (side === 'browser' && !input)) continue;
@@ -46,6 +46,14 @@ export function copyRules({ src, taint, hit, side, file, project }) {
     if (best.guard === HALF) hit('prototype-pollution', best.node, 'potential', `${who} only leaves out "__proto__", but "constructor" leads there as well`);
     else if (best.input) hit('prototype-pollution', best.node, 'likely', `${named(best.input)} decides which property is changed, also one called "__proto__"`);
     else hit('prototype-pollution', best.node, 'potential', `${who} also changes a property called "__proto__"`);
+  }
+
+  // node[key] = rebuild(node[key], change): what was there is changed and put back. Nothing comes from another object.
+  function staysInPlace(left, right, fn) {
+    const call = unwrap(right);
+    if (call?.type !== 'CallExpression' || !call.arguments.length) return false;
+    const isSame = (n) => textOf(n) === textOf(left) || (n.type === 'Identifier' && Boolean(findVariable(n)?.defs[0]?.node?.init) && textOf(findVariable(n).defs[0].node.init) === textOf(left));
+    return call.arguments.some(isSame) && call.arguments.every((a, i) => isSame(a) || a.type === 'Literal' || (a.type === 'Identifier' && fn.params[i]?.name === a.name));
   }
 
   // "constructor" only leads further when functions are treated like other objects.

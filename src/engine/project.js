@@ -99,7 +99,9 @@ export class Project {
   #languages = null;
   hidden = new Map(); // path → the passwords that a check met there, as { line, value }
 
-  constructor({ name, origin, texts, assets = [], copies = [], copied = [], copiedFiles = new Map(), skippedFolders = [], notes = [], incomplete = false }) {
+  // texts: { path, text }. For what a live site hands out, also: url, isBuilt (a packed script that was made readable again), isPacked (the script as it came), isLive (a page), isMade.
+  // packages: name → version, when no package.json lists them
+  constructor({ name, origin, texts, assets = [], copies = [], copied = [], copiedFiles = new Map(), skippedFolders = [], notes = [], incomplete = false, packages = null }) {
     this.name = name;
     this.origin = origin;
     this.assets = assets;
@@ -114,9 +116,10 @@ export class Project {
     const makers = [...given].filter((p) => /(^|\/)package\.json$/.test(p) && !IN_LIBRARIES.test(p)).map((p) => p.slice(0, -'package.json'.length));
     const hasTools = (p) => makers.some((dir) => p.startsWith(dir));
     const hasTwin = (p) => /\.(?:js|css)$/i.test(p) && given.has(p.replace(/\.(\w+)$/, '.min.$1')) && !hasTools(p);
-    for (const { path, text } of texts) {
-      const file = new SourceFile(path, text);
-      const reason = copiedFiles.get(path) ?? notHandWritten(path, file.text, hasTools(path)) ?? (hasTwin(path) ? 'copy of a library' : null);
+    for (const { path, text, url = null, isBuilt = false, isPacked = false, isLive = false, isMade = false } of texts) {
+      const file = new SourceFile(path, text, { isMade: isMade || isBuilt || isPacked });
+      if (url) Object.assign(file, { url, isBuilt, isPacked, isLive, isTest: false, isExample: false });
+      const reason = isPacked ? 'compressed file' : isBuilt || isLive ? null : copiedFiles.get(path) ?? notHandWritten(path, file.text, hasTools(path)) ?? (hasTwin(path) ? 'copy of a library' : null);
       this.all.push(file);
       if (reason === TRANSLATIONS) file.text = ''; // Thousands of them would fill the memory of a small server.
       if (reason) this.skippedFiles.push({ path, reason });
@@ -133,6 +136,8 @@ export class Project {
       .map((file) => ({ file, dir: file.dir, json: parseJson(file.text) }))
       .filter((p) => p.json && typeof p.json === 'object' && !Array.isArray(p.json))
       .sort((a, b) => a.dir.length - b.dir.length);
+    if (packages && !this.packages.length) this.packages.push({ file: new SourceFile('package.json', '{}'), dir: '', json: { dependencies: packages } });
+    this.byUrl = new Map(this.files.filter((f) => f.url).map((f) => [f.url, f.path]));
   }
 
   // Where an import leads: { kind, path?, actual? }. See resolve.js.

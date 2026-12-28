@@ -20,7 +20,7 @@ const CLEAN = {
   '/': `${HEAD('Kofi bakes bread', '<script src="/app.js" defer></script>')}<body><main><h1>Kofi bakes bread</h1><p>Fresh every morning.</p><img src="/icon.svg" alt="A loaf of bread" width="40" height="40"><h2>More</h2><p><a href="/about">About the bakery</a></p></main></body></html>`,
   '/about': `${HEAD('About the bakery')}<body><main><h1>About the bakery</h1><p>We started in 2019.</p><p><a href="/">Back to the start</a></p></main></body></html>`,
   '/style.css': 'body{font:18px/1.6 sans-serif;color:#222;background:#fff;margin:2rem}a{color:#0645ad;text-decoration:underline;display:inline-block;padding:6px 0}',
-  '/app.js': 'document.title = document.title;',
+  '/app.js': "document.documentElement.classList.add('ready');",
   '/icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#a52"/></svg>',
 };
 const TYPES = { css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' };

@@ -14,7 +14,7 @@ import others from '../src/checks/text/others.js';
 import python from '../src/checks/text/python.js';
 import pages from '../src/checks/web/pages.js';
 import { isSampleData } from '../src/engine/files.js';
-import { tidy } from '../src/engine/scan.js';
+import { tidy } from '../src/engine/tidy.js';
 import { makeProject, rulesOf, runCheck } from './helpers.js';
 
 const run = async (files, dependencies = { express: '^5.0.0', mongoose: '^9.0.0' }) => runCheck(js, makeProject(files, { pkg: { dependencies } }));

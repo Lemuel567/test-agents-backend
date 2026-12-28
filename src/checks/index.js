@@ -30,6 +30,7 @@ import versions from './packages/versions.js';
 import pages from './web/pages.js';
 import siteConnection from './site/connection.js';
 import siteHeaders from './site/headers.js';
+import siteCode from './site/code.js';
 import siteBrowser from './site/browser.js';
 import sitePages from './site/pages.js';
 import siteLinks from './site/links.js';
@@ -73,6 +74,7 @@ export const CODE_CHECKS = [
 export const SITE_CHECKS = [
   { check: siteConnection, step: 'Checking the secure connection', share: 2 },
   { check: siteHeaders, step: 'Checking the safety headers and cookies', share: 2 },
+  { check: siteCode, step: 'Reading the pages, scripts and styles', share: 40 },
   { check: siteBrowser, step: 'Opening the pages in a browser', share: 40 },
   { check: sitePages, step: 'Reading the live pages', share: 8 },
   { check: siteLinks, step: 'Following the links', share: 20 },

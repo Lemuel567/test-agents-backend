@@ -14,7 +14,7 @@ export const RULES = { ...security, ...decisions, ...cloud, ...phone, ...ai, ...
 // OWASP Top 10:2025 category for each weakness type used above, from the lists in its official text.
 // Not on those lists, and placed with their closest relatives: 134, 184, 204, 208, 250, 697, 698, 770, 943, 1188, 1236, 1284, 1321, 1336, 1385 and 1427.
 const OWASP = {
-  'A01:2025 Broken Access Control': [22, 200, 201, 283, 352, 538, 548, 552, 601, 639, 668, 698, 749, 862, 918, 922],
+  'A01:2025 Broken Access Control': [22, 200, 201, 283, 352, 538, 540, 548, 552, 601, 639, 668, 698, 749, 862, 918, 922],
   'A02:2025 Security Misconfiguration': [250, 489, 611, 614, 942, 1004, 1188],
   'A03:2025 Software Supply Chain Failures': [1104, 1357, 1395],
   'A04:2025 Cryptographic Failures': [319, 321, 326, 327, 328, 334, 338, 347, 760, 780, 916],

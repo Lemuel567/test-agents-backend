@@ -9,6 +9,7 @@ const BROWSER_PATH = /(^|\/)(client|frontend|public|static|assets|www|web|compon
 const ANSWERS = /\bexport\s+default\s*\{\s*(?:async\s+)?fetch\s*[(:]|\b(?:Bun|Deno)\.serve\(/;
 
 export function sideOf(file, project) {
+  if (project.origin === 'site') return 'browser'; // Every visitor gets it.
   const text = file.text;
   const head = text.slice(0, 400);
   const directive = /^\s*(?:\/\*(?:[^*]|\*(?!\/))*\*\/\s*|\/\/.*\n\s*)*['"]use (client|server)['"]/.exec(head)?.[1];

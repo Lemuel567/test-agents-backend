@@ -19,7 +19,7 @@ const TELLS_STATE = /err|valid|load|status|step|page|tab|open|show|visib|active|
 const WORDS_OF_SUCCESS = /sent|submitted|success|done|thank|complete|subscribed|booked|ordered|registered/i;
 const ONLY_ASKS = /^(?:validate|is|has|format|parse|compute|calc|calculate)(?:[A-Z_]\w*)?$/;
 
-const nothing = () => ({ does: false, keeps: false, shows: false, moves: null, logs: false, waits: false, says: [], sets: [] });
+const nothing = () => ({ does: false, keeps: false, shows: false, clears: false, moves: null, logs: false, waits: false, says: [], sets: [] });
 
 // find(identifier) → the variable, or null. src: only needed for the notes that programmers leave.
 // outside(name) → what a function of another script does, or null. Pages use it for onclick="buy()".
@@ -153,6 +153,16 @@ export function createEffects({ find, src = null, outside = null }) {
     return fn?.parent?.type === 'NewExpression' && calleeName(fn.parent) === 'Promise';
   };
 
+  // form.reset(), event.target.reset(), $('form')[0].reset(), and what the form packages of React have for it
+  function isClearing(node, callee, name, on, path) {
+    if (/^(?:resetForm|resetFields)$/.test(name)) return true;
+    if (name !== 'reset') return false;
+    if (callee.type === 'Identifier') return /^use\w*Form$/.test(calleeName(unwrap(definition(callee)?.node?.init)) ?? '');
+    const from = unwrap(on?.type === 'MemberExpression' && on.computed ? on.object : on);
+    return from?.type === 'ThisExpression' || /form|^(?:e|ev|evt|event|target|currentTarget)$/i.test(path.at(-2) ?? '')
+      || (from?.type === 'CallExpression' && /^(?:getElementById|querySelector|\$|jQuery)$/.test(calleeName(from) ?? '')) || (from?.type === 'MemberExpression' && propName(from) === 'forms');
+  }
+
   function call(node, out, top, seen, depth) {
     const callee = unwrap(node.callee);
     const name = calleeName(node) ?? '';
@@ -178,6 +188,7 @@ export function createEffects({ find, src = null, outside = null }) {
       for (const a of node.arguments) if (functionBehind(a) || (unwrap(a)?.type === 'Identifier' && !isConstant(a))) run(a, out, top, seen, depth);
       return;
     }
+    if (isClearing(node, callee, name, on, path)) return void (out.clears = true);
     if (LIST.test(name) && on) return void runAll();
     if (name === 'get' && /form|data|params|map/i.test(path.at(-2) ?? '')) return;
     if (LOOKS.has(name) && !(name === 'replace' && MOVER.test(path.at(-2) ?? ''))) return;
@@ -222,7 +233,7 @@ export function createEffects({ find, src = null, outside = null }) {
     }
     const other = outside && callee.type === 'Identifier' ? outside(name) : null;
     if (other) {
-      for (const key of ['does', 'keeps', 'shows', 'logs', 'waits']) out[key] ||= other[key];
+      for (const key of ['does', 'keeps', 'shows', 'clears', 'logs', 'waits']) out[key] ||= other[key];
       out.moves ??= other.moves;
       out.says.push(...other.says);
       out.sets.push(...other.sets);
@@ -305,15 +316,15 @@ export function createEffects({ find, src = null, outside = null }) {
 
 const quote = (text) => `"${shortened(text)}"`;
 
-// Why a click leads to nothing, or null when it does something.
-export function whyNothing(e) {
-  if (e.does || e.keeps || e.shows || e.moves !== null) return null;
+// Why a click leads to nothing, or null when it does something. A button may empty the fields, but a form that is sent has to do more.
+export function whyNothing(e, { isForm = false } = {}) {
+  if (e.does || e.keeps || e.shows || e.moves !== null || (e.clears && !isForm)) return null;
   const later = saysLater(e.says);
   if (later) return `It only says ${quote(later)}`;
   if (saysDone(e.says)) return null; // That is worse: see claimsSuccess.
   if (e.says.length) return /\b(?:click\w*|test|hello|hi|works?|working|button|pressed|here)\b/i.test(e.says[0]) && !/\bplease\b/i.test(e.says[0]) ? `It only shows ${quote(e.says[0])}` : null;
   if (e.note) return `Its code only holds the note ${quote(e.note)}`;
-  return e.logs ? "It only writes to the browser's console, which visitors never see" : 'Its code is empty';
+  return e.logs ? "It only writes to the browser's console, which visitors never see" : e.clears ? 'It only empties the fields' : 'Its code is empty';
 }
 
 // "Thank you, we got your message", although nothing was sent or kept. Returns what it says, or null.

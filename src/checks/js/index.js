@@ -24,6 +24,7 @@ import { sideOf, usesReact } from './side.js';
 import { createTaint } from './taint.js';
 import { scriptsIn } from './scripts.js';
 import { unfinishedRules } from '../unfinished/react.js';
+import { routeRules } from '../unfinished/routes.js';
 import { noWiring, wiringRules } from '../unfinished/wiring.js';
 
 const FILES = ['js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts'].map((e) => `**/*.${e}`);
@@ -76,7 +77,7 @@ const plugin = {
         }];
         if (!file.isTest) {
           parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env));
-          parts.push(handoverRules(env));
+          parts.push(handoverRules(env), routeRules(env));
           if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env));
           if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env));
         }
@@ -88,11 +89,12 @@ const plugin = {
 
 const coreRules = Object.fromEntries(Object.entries(CORE).map(([id, [, options = []]]) => [id, ['error', ...options]]));
 
-function configFor({ typescript, jsx, sourceType, isTest, side, isPart, hasElements, isReact }) {
-  const rules = isTest ? {} : { ...coreRules };
+function configFor({ typescript, jsx, sourceType, isTest, side, isPart, hasElements, isReact, isBuilt }) {
+  // What a build tool has written needs no good names or habits. Only what it does counts.
+  const rules = isTest ? {} : isBuilt ? Object.fromEntries(Object.entries(coreRules).filter(([id]) => id.startsWith('jsx-a11y/'))) : { ...coreRules };
   if (typescript) for (const id of NOT_FOR_TYPESCRIPT) delete rules[id];
   const plugins = { sentinel: plugin };
-  for (const [name, isNeeded] of [['jsx-a11y', hasElements && side !== 'server' && !isTest], ['react-hooks', isReact && !isTest]]) {
+  for (const [name, isNeeded] of [['jsx-a11y', hasElements && side !== 'server' && !isTest], ['react-hooks', isReact && !isTest && !isBuilt]]) {
     if (isNeeded) plugins[name] = load(`eslint-plugin-${name}`);
     else for (const id of Object.keys(rules)) if (id.startsWith(`${name}/`)) delete rules[id];
   }
@@ -115,7 +117,7 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart, hasEleme
 }
 
 const linter = new Linter({ configType: 'flat' });
-const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {}, randoms: {}, codesFrom: [], wiring: null });
+const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {}, randoms: {}, codesFrom: [], wiring: null, pages: null });
 
 // Reads one script. When a rule cannot handle the code, it is left out, so that the others still do their work.
 function verify(code, options, filename, start) {
@@ -292,7 +294,7 @@ export default {
             current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, graphql, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
           };
           const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
-          messages = verify(attempt.code, { ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart), hasElements, isReact }, name, start);
+          messages = verify(attempt.code, { ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart), hasElements, isReact, isBuilt: Boolean(file.isBuilt) }, name, start);
           const fatal = messages.find((m) => m.fatal);
           if (!fatal) {
             failure = null;

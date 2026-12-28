@@ -116,7 +116,7 @@ export class Visitor {
   #agents = { 'http:': new http.Agent({ keepAlive: true, maxSockets: 4 }), 'https:': new https.Agent({ keepAlive: true, maxSockets: 4 }) };
   count = 0;
 
-  constructor({ allowLocal = false, signal, most = 120, perSecond = 5 } = {}) {
+  constructor({ allowLocal = false, signal, most = 400, perSecond = 5 } = {}) {
     this.#allowLocal = allowLocal;
     this.#signal = signal;
     this.#most = most;
@@ -132,13 +132,14 @@ export class Visitor {
   }
 
   // One request, without following redirects. With `sizeOnly`, the body is not read when its size is known.
-  async open(address, { method = 'GET', headers = {}, maxBytes = 3_000_000, timeout = 15_000, sizeOnly = false } = {}) {
+  // isFile: a script or a style. Every visitor loads many of them at once, so these may follow each other faster. largest: its size when unpacked.
+  async open(address, { method = 'GET', headers = {}, maxBytes = 3_000_000, timeout = 15_000, sizeOnly = false, isFile = false, largest = 20_000_000 } = {}) {
     const url = new URL(address);
     checkTarget(url.hostname, portOf(url), this.#allowLocal);
     if (this.left <= 0) throw Object.assign(new Error('The request limit was reached.'), { code: 'LIMIT' });
     this.count++;
     const now = performance.now();
-    this.#next = Math.max(now, this.#next + this.#gap);
+    this.#next = Math.max(now, this.#next + (isFile ? this.#gap / 4 : this.#gap));
     if (this.#next > now) await new Promise((r) => setTimeout(r, this.#next - now));
     this.#signal?.throwIfAborted();
 
@@ -170,7 +171,7 @@ export class Visitor {
           clearTimeout(timer);
           resolve({
             url: url.href, status: response.statusCode, headers: response.headers, cookies: response.headers['set-cookie'] ?? [], wait, encoding,
-            size: Number.isFinite(announced) && announced >= 0 && (sizeOnly || cut) ? announced : size, cut, body: sizeOnly ? Buffer.alloc(0) : decompress(Buffer.concat(chunks), encoding, 20_000_000),
+            size: Number.isFinite(announced) && announced >= 0 && (sizeOnly || cut) ? announced : size, cut, body: sizeOnly ? Buffer.alloc(0) : decompress(Buffer.concat(chunks), encoding, largest),
             certificate: certificate?.valid_to ? { until: new Date(certificate.valid_to).toISOString(), issuer: certificate.issuer?.O ?? null } : null,
           });
         };

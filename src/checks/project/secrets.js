@@ -71,7 +71,7 @@ function findKeys(file, project, report) {
       }
       if (isPrivateEnv || isMadeUp(m[0])) continue;
       if (level === 'public') {
-        if (!/firebase|authDomain|messagingSenderId|maps\.googleapis/i.test(file.text)) hit('browser-api-key', m.index, 'potential', name, m[0]);
+        if (!/firebase|authDomain|messagingSenderId|identitytoolkit|securetoken\.googleapis|maps\.googleapis/i.test(file.text)) hit('browser-api-key', m.index, 'potential', name, m[0]);
         else if (/maps\.googleapis/i.test(file.text)) hit('browser-api-key', m.index, 'likely', name, m[0]);
       } else hit(level === 'low' ? 'test-key' : /webhook|bot token/i.test(name) ? 'leaked-webhook' : 'leaked-key', m.index, 'confirmed', name, m[0]);
     }

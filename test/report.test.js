@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildReport, inTodaysWords, judge } from '../src/engine/report.js';
-import { scanApp, tidy } from '../src/engine/scan.js';
+import { scanApp } from '../src/engine/scan.js';
+import { tidy } from '../src/engine/tidy.js';
 import { toMarkdown } from '../src/report/markdown.js';
 import { makeProject } from './helpers.js';
 

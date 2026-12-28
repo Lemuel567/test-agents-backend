@@ -341,6 +341,54 @@ cases([
   },
 ]);
 
+cases([
+  {
+    rule: 'dead-form', about: 'a form that only empties its fields', pkg: react,
+    fine: [
+      { 'index.html': page('<form id="news"><label>Email <input type="email" name="email"></label><button>Join</button></form>\n<script>const form = document.querySelector("#news");\nform.addEventListener("submit", (event) => { event.preventDefault(); fetch("/api/news", { method: "POST", body: new FormData(form) }); form.reset(); });</script>') },
+      { 'index.html': page('<form id="clock"><label>Seconds <input type="number" name="seconds"></label><button>Start</button></form>\n<script>document.querySelector("#clock").addEventListener("submit", (event) => { event.preventDefault(); timer.reset(); });</script>') },
+    ],
+    flawed: [
+      { 'index.html': page('<form id="news"><label>Email <input type="email" name="email"></label><button>Join</button></form>\n<script>const form = document.querySelector("#news");\nform.addEventListener("submit", (event) => { event.preventDefault(); form.reset(); });</script>') },
+      { 'src/Shop.jsx': part('<form onSubmit={(e) => { e.preventDefault(); e.target.reset(); }}><input type="email" aria-label="Email" /><button>Join</button></form>') },
+      { 'src/Shop.jsx': part('<form onSubmit={handleSubmit(() => reset())}><input type="email" aria-label="Email" {...register("email")} /><button>Join</button></form>', "import { useForm } from 'react-hook-form';", 'const { register, handleSubmit, reset } = useForm();') },
+    ],
+  },
+  {
+    rule: 'dead-button', about: 'buttons that another part gives their work', pkg: react,
+    fine: [
+      { 'src/Shop.jsx': part('<Slider {...settings}><p>Bread</p></Slider>', "import Slider from 'react-slick';", 'const settings = { dots: true, prevArrow: <button className="left">Back</button>, nextArrow: <button className="right">Next</button> };') },
+      { 'src/Shop.vue': '<template>\n  <button v-b-toggle.menu type="button">Menu</button>\n</template>\n' },
+      { 'src/Shop.jsx': part('<form onSubmit={onSave}><button type="reset">Empty all fields</button><button type="button" onClick={(e) => e.target.form.reset()}>Start again</button></form>') },
+    ],
+    flawed: [
+      { 'src/Shop.jsx': part('{parts.top}', '', 'const parts = { top: <button className="buy">Buy</button> };') },
+      { 'src/Shop.vue': '<template>\n  <button v-show="open" type="button">Menu</button>\n</template>\n' },
+    ],
+  },
+  {
+    rule: 'dead-link', about: 'a link around a part that works', pkg: react,
+    fine: { 'src/Shop.jsx': part('<a href="#"><i className="fa fa-heart" onClick={onSave} /></a>') },
+    flawed: { 'src/Shop.jsx': part('<a href="#"><i className="fa fa-heart" /></a>') },
+  },
+  {
+    rule: 'placeholder-text', about: 'units and stickers that stand next to many things',
+    fine: [
+      { 'index.html': page(Array.from({ length: 14 }, (_, i) => `<div class="card"><h3>Bread ${i}</h3><p class="price">7${i} <span>Dollars only</span></p></div>`).join('\n')) },
+      { 'index.html': page(Array.from({ length: 14 }, (_, i) => `<div class="card"><span class="badge">Special price</span><h3>Bread ${i}</h3></div>`).join('\n')) },
+    ],
+    flawed: { 'index.html': page(Array.from({ length: 14 }, () => '<div class="card"><h3 class="title">Product name</h3></div>').join('\n')) },
+  },
+]);
+
+test('a button without words is named by its icon', async () => {
+  const notes = async (body, before = '') => (await look({ 'src/Shop.jsx': part(body, before) }, react)).hits.filter((h) => /^dead-/.test(h.rule)).map((h) => h.note);
+  assert.match((await notes('<button className="round"><FaShoppingCart /></button>', "import { FaShoppingCart } from 'react-icons/fa';"))[0], /^The button with the icon "shopping cart"/);
+  assert.match((await notes('<button className="round"><i className="fa fa-search" /></button>'))[0], /^The button with the icon "search"/);
+  assert.match((await notes('<button className="round"><TrashIcon /></button>', "import { TrashIcon } from '@heroicons/react/24/outline';"))[0], /^The button with the icon "trash"/);
+  assert.match((await notes('<button className="round"><img src={logo} alt="" /></button>', "import logo from './logo.svg';"))[0], /^This button/);
+});
+
 test('a script is also found when the folders were lost in an upload', async () => {
   const files = { 'index.html': page('<button id="add">Add</button>\n<button id="pay">Pay now</button>\n<script src="js/shop.js"></script>'), 'shop.js': 'document.getElementById("add").addEventListener("click", () => { document.body.append("one more"); });' };
   const dead = (hits) => hits.filter((h) => h.rule === 'dead-button').map((h) => h.line);

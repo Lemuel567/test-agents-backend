@@ -3,7 +3,8 @@ import { TYPED } from '../typed-by-people.js';
 import { handedOver } from '../hand-over.js';
 import { closer, closing, replaceComments, replaceParts } from '../text/reading.js';
 import { examineParts, whyEmpty, wiringOf } from '../unfinished/pages.js';
-import { examinePage, parsePage, phonePages, withoutTemplateCode } from './examine.js';
+import { findMissingPages, linksInTemplate } from '../unfinished/routes.js';
+import { examinePage, parsePage, phonePages, textOf, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
 // Templates that make another kind of file: for search engines, news readers or pictures.
@@ -68,12 +69,13 @@ export default {
   applies: (project) => project.files.some((f) => PAGE_LANGS.test(f.lang) || f.lang === 'css' || /\.(jsx|tsx)$/.test(f.path)),
 
   async run({ project, report }) {
-    const pages = project.files.filter((f) => PAGE_LANGS.test(f.lang) && !f.isTest);
+    const pages = project.files.filter((f) => PAGE_LANGS.test(f.lang) && !f.isTest && !f.isLive); // Another check reads the live pages.
     const hasIconFile = [...project.paths].some((p) => /(^|\/)(favicon|icon|apple-icon|apple-touch-icon)[\w.-]*\.(ico|png|svg|tsx?|jsx?)$/i.test(p));
     const inApp = pagesInApps(project);
     const onPhones = phonePages(report);
     const hasServer = answersForms(project);
     const answers = (target, method, file) => isAnswered(project, target, method, file, hasServer);
+    const links = new Map(); // The links in templates, by file
     let hasTop = false;
     for (const file of pages) {
       const hit = (rule, where, certainty, note) => onPhones.report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note });
@@ -84,6 +86,7 @@ export default {
       if (file.lang === 'vue') source = onlyMarkup(source);
       if (file.lang === 'svelte' || file.lang === 'astro') source = quoteValues(onlyMarkup(source.replace(/^---[\s\S]*?\n---/, (m) => m.replace(/[^\n]/g, ' ')), true));
       const page = parsePage(source, file.text);
+      links.set(file.path, linksInTemplate(page, textOf));
       const isSpa = /<(div|main)\s+id=["'](root|app|__next|___gatsby|q-app|svelte)["']|<app-root|<div id="?mount/i.test(source);
       const isWoven = isTemplate || WOVEN.test(file.path) || WOVEN_IN.test(file.text);
       const parts = examineParts(page, hit, { file, project, wiring: wiringOf(file, project, { isTemplate: isWoven }), isTemplate: isWoven, hasServer, answers });
@@ -100,6 +103,7 @@ export default {
     for (const file of project.files) if (!file.isTest) findHiddenFocus(file, report);
     findTrackers(project, report);
     findPrivacyPage(project, report);
+    findMissingPages(project, report, links);
   },
 };
 
@@ -286,7 +290,7 @@ function findHiddenFocus(file, report) {
       report({ rule: 'focus-hidden', file: file.path, line: file.lineAt(from + m.index + m[1].lastIndexOf(selector)), certainty: isFocus ? 'confirmed' : 'likely', note: selector.replace(/\s+/g, ' ').slice(0, 80) });
     }
   }
-  if (/\.(jsx|tsx|vue|svelte|astro|html|php|ejs|hbs|erb)$/.test(file.path)) {
+  if (file.isBuilt || /\.(jsx|tsx|vue|svelte|astro|html|php|ejs|hbs|erb)$/.test(file.path)) {
     for (const m of file.text.matchAll(/\bclass(?:Name)?\s*=\s*\{?\s*["'`]([^"'`]*\boutline-none\b[^"'`]*)["'`]/g)) {
       if (/focus(-visible|-within)?:(ring|border|bg|shadow|outline(?!-none)|underline|text)|data-\[|peer-focus|group-focus/.test(m[1])) continue;
       report({ rule: 'focus-hidden', file: file.path, line: file.lineAt(m.index), certainty: 'likely', note: 'outline-none without another focus style' });
@@ -294,14 +298,17 @@ function findHiddenFocus(file, report) {
   }
 }
 
+// The settings of Firebase always hold a number for Google Analytics. It only counts visitors when the app also starts that part.
+const COUNTS_BY_FIREBASE = /@?firebase\/analytics|\bgetAnalytics\b|\binitializeAnalytics\b|\.analytics\(/;
 function findTrackers(project, report) {
-  const texts = project.files.filter((f) => !f.isTest && !f.isExample && (f.isCode || PAGE_LANGS.test(f.lang)));
+  const counts = (m, f) => !/measurementId\W{1,6}$/.test(f.text.slice(Math.max(0, m.index - 24), m.index)) || texts.some((t) => COUNTS_BY_FIREBASE.test(t.text));
+  const texts = [...project.files.filter((f) => !f.isTest && !f.isExample && !f.isLive && (f.isCode || PAGE_LANGS.test(f.lang))), ...project.all.filter((f) => f.isPacked)];
   if (texts.some((f) => CONSENT.test(f.text)) || project.packages.some((p) => CONSENT.test(Object.keys(project.dependenciesOf(p)).join(' ')))) return;
   const seen = new Set();
   for (const f of texts) {
     for (const [pattern, name] of TRACKERS) {
       const m = pattern.exec(f.text);
-      if (!m || seen.has(name)) continue;
+      if (!m || seen.has(name) || (/^G-/.test(m[0]) && !counts(m, f))) continue;
       seen.add(name);
       report({ rule: 'trackers', file: f.path, line: f.lineAt(m.index), certainty: 'likely', note: name });
     }

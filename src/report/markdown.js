@@ -19,7 +19,7 @@ const plural = (n, one, many = `${one}s`) => `${n.toLocaleString('en-US')} ${n =
 const day = (iso) => (iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : 'unknown');
 
 function placeLine(p) {
-  const where = p.file ? `${code(p.file)}${p.line ? `, line ${p.line}` : ''}` : p.url ? code(p.url) : 'The whole project';
+  const where = p.file ? `${code(p.file)}${p.line ? `, line ${p.line}` : ''}` : p.url ? `${code(p.url)}${p.line > 1 ? `, line ${p.line}` : ''}` : 'The whole project';
   return `${where}${p.note ? `: ${text(p.note)}` : ''}`;
 }
 

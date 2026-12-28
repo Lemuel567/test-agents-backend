@@ -69,6 +69,14 @@ export function createElements({ src, taint, isBuilt = false }) {
     return null;
   }
 
+  // { prevArrow: <button>…</button> }: a component of a library gets it and gives it its work.
+  function isPartOfOther(el) {
+    let n = el.node;
+    while (n.parent && !/^(?:Property|JSXAttribute|JSXElement|JSXFragment|ArrayExpression|CallExpression|ArrowFunctionExpression|FunctionExpression|FunctionDeclaration|VariableDeclarator)$/.test(n.parent.type)) n = n.parent;
+    const p = n.parent;
+    return p?.type === 'Property' && p.value === n && /arrow|trigger|toggle|toggler|activator|anchor|(?:close|open|prev|next|submit|cancel|confirm|ok)(?:$|btn|button|icon|text)|^(?:btn|button|handle|opener|closer|reference|target)$/i.test(keyName(p) ?? '');
+  }
+
   function* allAround(el) {
     let isGiven = false;
     for (let up = around(el); up; up = around(up.el)) {
@@ -130,5 +138,5 @@ export function createElements({ src, taint, isBuilt = false }) {
   // Whether a component only gives its children a place, and does nothing with them.
   const isPlain = (el) => !isComponent(el) || LAYOUT.test(el.tag) || /^[.@~]/.test(moduleOf(el) ?? 'x') || (!moduleOf(el) && !el.isBuilt);
 
-  return { isElement, elementOf, around, allAround, inside, words, textOf, moduleOf, isComponent, isPlain, isFunction };
+  return { isElement, elementOf, around, allAround, isPartOfOther, inside, words, textOf, moduleOf, isComponent, isPlain, isFunction };
 }

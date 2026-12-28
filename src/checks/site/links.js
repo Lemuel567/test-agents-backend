@@ -8,7 +8,7 @@ const DETAILS = /Traceback \(most recent call last\)|\bat [\w.<>$ [\]]{1,200} \(
 const strip = (html) => html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/nonce="[^"]*"|\b[0-9a-f]{16,}\b/gi, '').replace(/\s+/g, ' ');
 
 // The lists that Apache, nginx, Python and Node.js make of a folder without a start page
-const isFileList = (html) => /<title>\s*(?:Index of \/|Directory listing for|listing directory)/i.test(html);
+export const isFileList = (html) => /<title>\s*(?:Index of \/|Directory listing for|listing directory)/i.test(html);
 
 export default {
   id: 'site-links',

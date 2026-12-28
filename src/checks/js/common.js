@@ -1,5 +1,6 @@
 // Flaws that matter wherever the code runs: secrets, logins written into code, fixed addresses.
 import { ancestor, calleeName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
+import { KEY_PATTERNS } from '../../engine/mask.js';
 import { COLUMN_NAME, isDefaultSecret, isSearchPattern, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { slowPart } from '../slow-pattern.js';
 
@@ -17,7 +18,11 @@ export function commonRules({ src, taint, hit, side, file, text, project }) {
   const last = (node) => pathOf(node)?.at(-1) ?? '';
   const isDevFile = isTool(file.path) || hasOtherSettings(file, project);
 
+  // The keys of known services are looked for in all files. That check also knows which of them may be public, such as the one of Firebase.
+  const isKnownKey = (value) => KEY_PATTERNS.some(({ re }) => new RegExp(re.source, re.flags.replace('g', '')).test(value));
+
   function reportSecret(name, value, node) {
+    if (isKnownKey(value)) return;
     // A signing key is unsafe in code even when it reads like a placeholder, because it is the one in use.
     const signing = /^(jwt|cookie|session|token|auth|app|access|refresh)?_?(token)?_?secret(_?key)?$/i.test(name) && value.length > 2 && !/^[A-Z][A-Z0-9_]+$|^\$|\{\{/.test(value) && !COLUMN_NAME.test(value) && value !== name && !isSearchPattern(value) && !file.isExample;
     if (!signing && (!SECRET_FIELD.test(name) || !looksLikeSecret(value, name))) return;

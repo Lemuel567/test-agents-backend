@@ -48,6 +48,13 @@ export default {
     why: 'Whoever opens them sees nothing, or only a heading.',
     fix: 'Write the page, or take out the page and every link to it.',
   },
+  'no-lost-page': {
+    field: 'completeness', severity: 'low',
+    title: 'There is no page for unknown addresses',
+    why: 'Someone who follows an old link or mistypes an address sees an empty page or a raw error, and thinks that the app is broken.',
+    fix: 'Add a page for every address that does not exist. It says so and leads back to the start.',
+    example: '<Route path="*" element={<NotFound />} />',
+  },
   'template-page': {
     field: 'completeness', severity: 'high',
     title: 'The start page of the tool is still there',

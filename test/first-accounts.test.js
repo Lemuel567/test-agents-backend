@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { reportFirstAccounts } from '../src/checks/first-accounts/index.js';
 import { buildReport } from '../src/engine/report.js';
-import { tidy } from '../src/engine/scan.js';
+import { tidy } from '../src/engine/tidy.js';
 import { makeProject } from './helpers.js';
 
 function find(files) {

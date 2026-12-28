@@ -85,6 +85,7 @@ export function wiringOf(file, project, { isTemplate = false } = {}) {
     if (found && !project.byPath.get(found).text.trim() && project.byPath.get(found).lang !== 'javascript') missing.push(source);
     else if (found) add(found);
     if (!found && !KNOWN_LIBRARY.test(source)) missing.push(source);
+    if (found && project.byPath.get(found).isBuilt) missing.push(source); // Parts of it were left out when it was made readable again.
     // Scripts of somebody else are not read.
     if (found && !facts.has(found) && project.byPath.get(found).text.trim() && !KNOWN_LIBRARY.test(source)) missing.push(source);
   }
@@ -142,7 +143,7 @@ function lookAt(el, wiring, events = CLICK) {
         if (depth === 0) isTouched = true;
         continue;
       }
-      const why = whyNothing(l.done);
+      const why = whyNothing(l.done, { isForm: el.tag === 'form' });
       const claim = why ? null : claimsSuccess(l.done, { isForm: events.test('submit') });
       if (why) reasons.push(why);
       else if (claim) claims.push(claim);
@@ -292,7 +293,7 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
       const claim = claimsSuccess(e, { isForm: true });
       if (goesOut && !/return\s+false|preventDefault/.test(form.attrs.onsubmit)) return;
       if (claim) return void tell('fake-success', 'likely', `${about}. ${claim}, but what people typed is never sent or kept`);
-      return void tell('dead-form', 'likely', `${about}. ${whyNothing(e) ?? 'What people typed is never sent or kept'}`);
+      return void tell('dead-form', 'likely', `${about}. ${whyNothing(e, { isForm: true }) ?? 'What people typed is never sent or kept'}`);
     }
     const seen = lookAt(form, wiring, /^(?:submit|input|change|keyup|keydown|keypress|click)$/);
     if (seen.claim) return void tell('fake-success', 'likely', `${about}. ${seen.claim}, but what people typed is never sent or kept`);
@@ -440,7 +441,10 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     if (isTemplate) return;
     for (const [said, all] of seen) {
       const words = said.split(/\s+/).length;
-      if (fillerIn(said) || (words >= 12 ? all.length < 3 : words >= 5 ? all.length < 4 : all.length < 10 || /^(?:new|sale|in stock|out of stock|sold out|free|per|from|read|view|learn|see|add|buy|\W+|by)\b/i.test(said))) continue;
+      // <b>70 <span>USD</span></b> is a unit, and <span class="badge">Special price</span> a sticker. Both may stand there again and again.
+      const isName = (el) => (/^(?:h[1-6]|p|li|figcaption|strong)$/.test(el.tag) || /title|name|heading/i.test(el.attrs.class ?? ''))
+        && !/badge|label|\btag\b|sticker|unit|price|currency|sale|discount/i.test(`${el.attrs.class ?? ''} ${el.parent?.attrs.class ?? ''}`) && !/\d/.test(el.parent && !/^(?:body|main|div|section|ul|ol)$/.test(el.parent.tag) ? textOf(el.parent.node) : '');
+      if (fillerIn(said) || (words >= 12 ? all.length < 3 : words >= 5 ? all.length < 4 : all.length < 10 || !isName(all[1]) || /^(?:new|sale|in stock|out of stock|sold out|free|per|from|read|view|learn|see|add|buy|\W+|by)\b/i.test(said))) continue;
       hit('placeholder-text', all[1], words >= 5 || all.length >= 12 ? 'likely' : 'potential', `The same text ${all.length} times: "${shortened(said)}"`);
     }
   }

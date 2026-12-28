@@ -100,6 +100,17 @@ export default {
     fix: 'Add the integrity attribute that the provider gives you, or host the file yourself.',
     example: '<script src="…" integrity="sha384-…" crossorigin="anonymous"></script>',
   },
+  'public-source-maps': {
+    field, severity: 'info', cwe: 'CWE-540',
+    title: 'Everyone can read the original code of the site',
+    why: 'The site hands out source maps. They turn the packed scripts back into the code as it was written, with all comments. That is no hole by itself, but it makes it easy to look for one.',
+    fix: 'Switch off source maps for the live site if the code is not public. In any case, keep keys and notes about weak spots out of code that runs in the browser.',
+    example: `// vite.config.js
+export default { build: { sourcemap: false } };
+
+# Create React App: in the file .env
+GENERATE_SOURCEMAP=false`,
+  },
   'site-error-details': {
     field, severity: 'medium', cwe: 'CWE-209', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N'),
     title: 'Error pages show how the app works inside',

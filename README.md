@@ -100,6 +100,8 @@ git pull
 
 **Unfinished parts.** SENTINEL also finds what is not finished yet: forms that go nowhere, buttons and links that do nothing, a "Thank you!" although nothing was sent, empty pages, filler texts and pages that a template brought along.
 
+**Live sites.** SENTINEL opens the pages and reads the scripts that a site gives to every visitor. Many sites are built with React, Vue or something similar, and their pages only come to life through these scripts. A build tool has packed them. SENTINEL reads the original files if the site hands them out, and otherwise makes the packed scripts readable again. So it can find dead buttons, forms that go nowhere, passwords in scripts and much more without the code of the app. What the server does stays hidden. For that, hand in the code too.
+
 **Addresses.** SENTINEL lists the addresses that a server answers, and says which ones open without a login. For this it has to know the framework:
 
 | Language | Frameworks |
@@ -182,7 +184,7 @@ The trial also showed why SENTINEL was wrong, and most of these reasons are fixe
 ## What it does with an app
 
 - **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.
-- **It looks at live sites and never attacks them.** It opens up to 8 pages with at most 120 requests, 5 a second. It sends no forms, guesses no passwords and follows no links that could change something. People have to confirm that a site is theirs or that they may check it.
+- **It looks at live sites and never attacks them.** It opens up to 30 pages, 5 a second at most, and reads the scripts and styles that they load. All in all it sends at most 400 requests. It sends no forms, guesses no passwords and follows no links that could change something. People have to confirm that a site is theirs or that they may check it.
 - **It only learns when you allow it.** It then uses your answers, the kind of flaw, how sure it was and the programming language. No code and no names of files. The answers are deleted together with the report.
 - **It sends out very little.** Names and versions of packages and libraries go to the npm registry, PyPI and the OSV database, to look up known security problems. For a Spring Boot app, its version goes to Maven Central (or to Google's copy of it), to find out which packages it brings in. Code never leaves the computer that SENTINEL runs on.
 

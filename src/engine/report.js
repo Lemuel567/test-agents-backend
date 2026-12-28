@@ -31,10 +31,13 @@ const UNFINISHED = {
 };
 const MAX_PLACES = 50;
 const WITH_CODE = 12;
+const WITH_CODE_BUILT = 30; // In a packed script, the code itself is the only way to find a place again.
 
 const byList = (list, key) => (a, b) => list.indexOf(a[key]) - list.indexOf(b[key]);
 
-export function buildFindings(hits, project, lessons = []) {
+// outside: what a live site hands to its visitors, as a project of its own
+export function buildFindings(hits, project, lessons = [], outside = null) {
+  const homeOf = (hit) => (hit.check === 'site-code' ? outside : project);
   const groups = new Map();
   for (const hit of hits) {
     const key = hit.group ? `${hit.rule}#${hit.group}` : hit.rule;
@@ -48,11 +51,11 @@ export function buildFindings(hits, project, lessons = []) {
     const vector = own.cvss !== undefined ? own.cvss : own.severity ? null : rule.cvss ?? null;
     return {
       key, rule: list[0].rule, check: list[0].check, field: rule.field, severity: own.severity ?? rule.severity, certainty: list[0].certainty,
-      title: maskSecrets(own.title ?? rule.title), why: own.why ?? rule.why, fix: own.fix ?? rule.fix, example: own.example ?? list[0].example ?? (own.fix ? null : exampleFor({ ...list[0], rule: list[0].like ?? list[0].rule }, project)),
+      title: maskSecrets(own.title ?? rule.title), why: own.why ?? rule.why, fix: own.fix ?? rule.fix, example: own.example ?? list[0].example ?? (own.fix ? null : exampleFor({ ...list[0], rule: list[0].like ?? list[0].rule }, homeOf(list[0]))),
       cwe: rule.cwe ?? null, owasp: rule.cwe ? owaspFor(rule.cwe) : null, wcag: rule.wcag ?? null,
       cvss: vector ? { vector, score: own.score ?? cvssScore(vector) } : null,
       links: own.links ?? [], total: list.length, atMost: list.find((h) => h.atMost)?.atMost ?? rule.atMost ?? null,
-      places: list.slice(0, MAX_PLACES).map((h, i) => placeOf(h, project, i < WITH_CODE)),
+      places: list.slice(0, MAX_PLACES).map((h, i) => placeOf(h, homeOf(h), i < (homeOf(h)?.fileAt(h.file)?.isBuilt ? WITH_CODE_BUILT : WITH_CODE))),
     };
   }), lessons);
   // Flaws in the app itself come before problems in packages of the same severity.
@@ -65,9 +68,11 @@ function placeOf(hit, project, withCode) {
   const file = hit.file ? project?.fileAt(hit.file) : null;
   const mask = file && /^(env|yaml|config|json|docker|terraform)$/.test(file.lang) ? maskConfigLine : maskSecrets;
   const place = { certainty: hit.certainty };
-  if (hit.file) place.file = hit.file;
+  // What a site hands out has an address instead of a file, and no lines that people could find again when a tool packed it.
+  const isChanged = Boolean(file?.isBuilt || file?.isPacked);
+  if (hit.file && !file?.url) place.file = hit.file;
   if (hit.url) place.url = hit.url;
-  if (hit.line) place.line = file ? file.shownLine(hit.line) : hit.line;
+  if (hit.line && !isChanged) place.line = file ? file.shownLine(hit.line) : hit.line;
   if (hit.note) place.note = maskSecrets(hit.note, hit.secrets);
   if (hit.element) place.element = maskSecrets(hit.element, hit.secrets);
   if (withCode && file && hit.line > 0 && !/^(keys|lock)$/.test(file.lang) && !/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(file.path)) {
@@ -75,7 +80,7 @@ function placeOf(hit, project, withCode) {
     // Mask the lines as one text first, so that a secret spread over lines is hidden too. A secret that is cut in half would not be recognised.
     const secrets = [...(hit.secrets ?? []), ...project.hiddenNear(hit.file, hit.line)];
     const lines = mask(file.lines.slice(from - 1, hit.line + 1).map((l) => l.slice(0, 2000)).join('\n'), secrets).split('\n').map((l) => (l.length > 220 ? `${l.slice(0, 220)}…` : l));
-    place.code = { from: place.line - (hit.line - from), lines };
+    if (!(file.isPacked && lines.some((l) => l.length > 200))) place.code = { from: isChanged ? 1 : place.line - (hit.line - from), lines };
   }
   return place;
 }
@@ -174,7 +179,8 @@ export function compareReports(before, findings, runs) {
 
 // lessons: what people's answers about other apps taught SENTINEL
 export function buildReport({ name, project = null, site = null, hits, runs, notes = [], startedAt, previous = null, lessons = [] }) {
-  const findings = buildFindings(hits, project, lessons);
+  const outside = site?.outside ?? null;
+  const findings = buildFindings(hits, project, lessons, outside?.project ?? null);
   const learned = findings.filter((f) => f.learned).length;
   const fields = FIELDS.map((field) => {
     const about = runs.filter((r) => r.fields.includes(field.id));
@@ -197,7 +203,7 @@ export function buildReport({ name, project = null, site = null, hits, runs, not
       origin: project?.origin ?? null, files: project?.files.length ?? 0, lines: project ? project.languageStats().reduce((n, l) => n + l.lines, 0) : 0,
       languages: project?.languageStats().slice(0, 8) ?? [], frameworks: project ? frameworksOf(project) : [],
       leftOut: project ? { folders: project.skippedFolders.slice(0, 20), files: project.skippedFiles.slice(0, 30), moreFiles: Math.max(0, project.skippedFiles.length - 30) } : null,
-      site: site ? { url: site.url, pages: site.pages.map((p) => p.url), pictures: site.pictures } : null,
+      site: site ? { url: site.url, pages: site.pages.map((p) => p.url), pictures: site.pictures, read: outside ? { scripts: outside.scripts, styles: outside.styles, sources: outside.sources, lines: outside.project.files.reduce((n, f) => n + f.lines.length, 0), requests: site.visitor.count } : null } : null,
     },
     fields, findings,
     endpoints: (project?.endpoints ?? []).slice(0, 400), endpointsTotal: project?.endpoints?.length ?? 0,

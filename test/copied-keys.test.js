@@ -8,6 +8,9 @@ const found = async (code, path = 'src/lib/objects.js') => (await runCheck(js, m
 
 // what it is, flawed code, line of the write, correct code
 const CASES = [
+  ['every part of a tree is changed and put back',
+    'export function rebuild(target, source) {\n  for (const key of Object.keys(source)) {\n    const value = source[key];\n    if (typeof value === "object") target[key] = rebuild(target[key], value);\n    else target[key] = value;\n  }\n  return target;\n}\n', 4,
+    'export function rebuild(node, change) {\n  for (const key of Object.keys(node)) {\n    const value = node[key];\n    if (typeof value === "object") node[key] = rebuild(value, change);\n  }\n  return change(node);\n}\n'],
   ['a loop that calls itself',
     'function merge(target, source) {\n  for (const key in source) {\n    if (isObject(source[key]) && isObject(target[key])) merge(target[key], source[key]);\n    else target[key] = source[key];\n  }\n  return target;\n}\nmodule.exports = merge;\n', 4,
     "function merge(target, source) {\n  for (const key in source) {\n    if (key === '__proto__' || key === 'constructor') continue;\n    if (isObject(source[key]) && isObject(target[key])) merge(target[key], source[key]);\n    else target[key] = source[key];\n  }\n  return target;\n}\nmodule.exports = merge;\n"],

@@ -129,10 +129,10 @@ export function bugRules({ src, taint, hit, side, file, asyncExports }) {
     const def = v?.defs[0];
     let isFetch = false;
     let area = enclosingFunction(node);
-    if (def?.type === 'Variable') isFetch = /^await\s+(window\.)?fetch\(/.test(def.node.init ? src.getText(def.node.init) : '');
+    if (def?.type === 'Variable') isFetch = /^await\s+(window\.)?fetch\s*\(/.test(def.node.init ? src.getText(def.node.init) : '');
     else if (def?.type === 'Parameter') {
       const then = def.node.parent;
-      isFetch = calleeName(then) === 'then' && /^(window\.)?fetch\(/.test(src.getText(receiverOf(then) ?? then)) && calleeName(receiverOf(then)) === 'fetch';
+      isFetch = calleeName(then) === 'then' && /^(window\.)?fetch\s*\(/.test(src.getText(receiverOf(then) ?? then)) && calleeName(receiverOf(then)) === 'fetch';
       area = def.node;
     }
     if (!isFetch || !area) return;
