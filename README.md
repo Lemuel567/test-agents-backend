@@ -265,7 +265,13 @@ Render gives each account only one free database. If you already use yours for s
 2. Click **Connect** in the project and copy the address of the database. It starts with `postgresql://` and holds a password, so do not show it to anyone.
 3. Open the service `sentinel` at Render, go to **Environment**, add `DATABASE_URL` and paste the address there. SENTINEL starts again and takes all accounts and reports along by itself.
 
-To put a newer version online, click **Manual Deploy** at Render. When Render [is connected to your GitHub account](https://render.com/docs/git-provider), every change on `main` goes online by itself. The web pages are fetched again each time, so a change in `test-agent-frontend` alone needs the click as well.
+To put a newer version online:
+
+1. Open the service `sentinel` at Render and go to **Deploys**.
+2. Click **Manual Deploy**, then **Deploy latest commit**.
+3. Wait until the newest line in the list has the word **Live**. Until then, it stands next to the old version, which keeps running.
+
+When Render [is connected to your GitHub account](https://render.com/docs/git-provider), every change on `main` goes online by itself. The web pages are fetched again each time, so a change in `test-agent-frontend` alone needs the click as well.
 
 ### On a server of your own
 
