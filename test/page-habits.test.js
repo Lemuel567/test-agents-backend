@@ -164,8 +164,18 @@ cases([
   },
   {
     rule: 'mobile-overflow', about: 'fixed widths',
-    fine: [css('.container { width: 1200px; max-width: 100%; }'), css('.container { width: 1200px; }', '@media (max-width: 1240px) { .container { width: 100%; } }'), css('@media (min-width: 1300px) { .container { width: 1200px; } }'), css('.container { max-width: 1200px; }'), css('.logo { width: 600px; }')],
-    flawed: [css('.container { width: 1200px; margin: 0 auto; }'), css('body { min-width: 960px; }'), css('form { width: 600px; }')],
+    fine: [
+      // A box in a row gets narrower by itself.
+      { 'index.html': page('<div class="around"><form class="login"><p>Hello</p></form></div>', '<link rel="stylesheet" href="style.css">'), 'style.css': line('.around { display: flex; flex-wrap: wrap; justify-content: center; }', '.login { width: 600px; }') },
+      { ...app('export const N = () => <main className="around"><img src="/a.png" alt="A tree" /><div className="login-box"><p>Hello</p></div></main>;'), 'src/style.css': line('.around { display: flex; }', '.login-box { width: 600px; }') },
+      { ...app('export const N = () => <main className="min-h-screen flex items-center"><div className="login-box"><p>Hello</p></div></main>;'), 'src/style.css': line('.login-box { width: 600px; }') },
+      css('.container { width: 1200px; max-width: 100%; }'), css('.container { width: 1200px; }', '@media (max-width: 1240px) { .container { width: 100%; } }'), css('@media (min-width: 1300px) { .container { width: 1200px; } }'), css('.container { max-width: 1200px; }'), css('.logo { width: 600px; }')],
+    flawed: [
+      css('.container { width: 1200px; margin: 0 auto; }'), css('body { min-width: 960px; }'), css('form { width: 600px; }'),
+      // A column does not make its boxes narrower, and neither does a row when the box says no.
+      { 'index.html': page('<div class="around"><form class="login"><p>Hello</p></form></div>', '<link rel="stylesheet" href="style.css">'), 'style.css': line('.around { display: flex; flex-direction: column; }', '.login { width: 600px; }') },
+      { 'index.html': page('<div class="around"><form class="login"><p>Hello</p></form></div>', '<link rel="stylesheet" href="style.css">'), 'style.css': line('.around { display: flex; }', '.login { width: 600px; flex-shrink: 0; }') },
+    ],
   },
   {
     rule: 'click-no-keyboard', about: 'menus that only open with a mouse', pkg: react,

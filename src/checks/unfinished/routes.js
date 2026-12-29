@@ -106,8 +106,8 @@ export function routeRules({ src, taint, facts, file, text }) {
     const el = elementOf(node);
     if (/^(?:Browser|Memory|Static)?Router$/.test(el.tag) || el.props.has('basename')) pages.base = addressesIn(el.props.get('basename'))?.[0] ?? pages.base;
     if (el.props.has('path') ? isRoute(el) : /^(?:Private|Protected|Public)?Route$/.test(el.tag)) routeFrom(el);
-    // <Redirect to="/" /> at the end of a Switch takes every address that is left.
-    if (/^(?:Redirect|Navigate)$/.test(el.tag) && (!el.props.has('from') || words(el, 'from') === '/')) pages.catchesRest = true;
+    // <Redirect to="/" /> at the end of a Switch takes every address that is left. One in a page of its own only sends some people on.
+    if (/^(?:Redirect|Navigate)$/.test(el.tag) && (!el.props.has('from') || words(el, 'from') === '/') && [...allAround(el)].some(({ el: up }) => up.tag === 'Switch')) pages.catchesRest = true;
     if (el.props.has('to')) linkTo(el.at, el.props.get('to'), 'link', say(el));
     else if (el.props.has('href') && (el.tag === 'a' || /Link|Button|^[A-Z]/.test(el.tag))) linkTo(el.at, el.props.get('href'), el.tag === 'a' ? 'address' : 'link', say(el));
   }

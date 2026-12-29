@@ -17,6 +17,7 @@ const FROM_VISITOR = /^_(?:GET|POST|REQUEST|FILES)$/;
  *   classes: [{ name, full, parent, interfaces, traits, line, props: Map(name → [{ value, scope }]), isAbstract, kind }]
  *   classUses: see giveFullNames(), fields: [{ on, name, line, scope, cls }] for asking $x->name, entries: [{ node, line, scope, cls }] for $x['name']
  *   includes: [{ text, line, scope }], calls: [{ name, owner, on, line, args, node, scope }], constants: Set, asksFor: Set of names in function_exists('…')
+ *   fixedTexts: [{ name, text, line }] for define('DB_USER', 'root') and const DB_USER = 'root'. In a class, the name begins with "::".
  *   tests: [{ node, test, line, scope }] for the questions of if, while and others, compares: [{ node, line, scope }] for $a == $b
  *   keeps: [{ key, value, line, scope }] for $_SESSION['id'] = …, sent: [{ from: '_POST', key, line, isAsked, scope }] for $_POST['name'], prints: [{ line, how, size, scope }] for all that the page writes itself
  *   session: [{ line, scope }] for each use of $_SESSION, whole: '_POST' and others that are used as a whole
@@ -32,7 +33,7 @@ export function readScopes(tree) {
   let path = [];
   let isMaybe = false; // Behind && or ?, where something may never run
   let isTarget = null; // The $x->name that gets a value, or that is called: neither asks for a field.
-  const out = { classUses, fields: [], entries: [], scopes: [], functions: [], classes: [], includes: [], calls: [], constants: new Set(), asksFor: new Set(), page: null, globalsSet: new Set(), fieldsSet: new Set(), bareNames: [], importsFunctions: new Set(), tests: [], compares: [], keeps: [], sent: [], prints: [], session: [], whole: new Set() };
+  const out = { classUses, fields: [], entries: [], scopes: [], functions: [], classes: [], includes: [], calls: [], constants: new Set(), fixedTexts: [], asksFor: new Set(), page: null, globalsSet: new Set(), fieldsSet: new Set(), bareNames: [], importsFunctions: new Set(), tests: [], compares: [], keeps: [], sent: [], prints: [], session: [], whole: new Set() };
   const open = (kind, node, more = {}) => {
     const scope = { kind, name: null, owner: null, line: lineOf(node), node, params: new Set(), parent: null, sets: new Map(), reads: [], asked: new Set(), handed: [], globals: new Set(), isOpen: false, returns: [], ...more };
     out.scopes.push(scope);
@@ -178,7 +179,10 @@ export function readScopes(tree) {
     out.calls.push(call);
     if (name === 'extract' || (name === 'parse_str' && args.length < 2) || (name === 'mb_parse_str' && args.length < 2)) scope.isOpen = true;
     if (/^(?:function_exists|is_callable|method_exists|class_exists|interface_exists|enum_exists|defined)$/.test(name ?? '')) for (const a of args) if (a.kind === 'string') out.asksFor.add(a.value.toLowerCase());
-    if (name === 'define' && args[0]?.kind === 'string') out.constants.add(args[0].value);
+    if (name === 'define' && args[0]?.kind === 'string') {
+      out.constants.add(args[0].value);
+      if (args[1]?.kind === 'string') out.fixedTexts.push({ name: args[0].value, text: args[1].value, line: call.line });
+    }
     // filter_input(INPUT_POST, 'name')
     const from = name === 'filter_input' && args[0]?.kind === 'name' ? /^INPUT_(GET|POST)$/.exec(args[0].name)?.[1] : null;
     if (from) out.sent.push({ from: `_${from}`, key: args[1]?.kind === 'string' ? args[1].value : null, line: lineOf(node), isAsked: true, scope, order: ++order, path });
@@ -370,7 +374,15 @@ export function readScopes(tree) {
         read(node.target, scope, cls);
         return;
       case 'eval': scope.isOpen = true; read(node.source, scope, cls); return;
-      case 'constantstatement': for (const c of node.constants ?? []) { if (!cls) out.constants.add(c.name?.name ?? c.name); read(c.value, scope, cls); } return;
+      case 'constantstatement': case 'classconstant':
+        for (const c of node.constants ?? []) {
+          const isOfClass = Boolean(cls) || node.kind === 'classconstant';
+          const name = c.name?.name ?? c.name;
+          if (!isOfClass) out.constants.add(name);
+          if (c.value?.kind === 'string') out.fixedTexts.push({ name: isOfClass ? `::${name}` : name, text: c.value.value, line: lineOf(c.value) || lineOf(node) });
+          read(c.value, scope, cls);
+        }
+        return;
       case 'return': scope.returns.push(node.expr ? valueOf(node.expr) : null); read(node.expr, scope, cls); return;
       case 'name': out.bareNames.push({ name: node.name, line: lineOf(node), isEntry: false }); return;
       case 'usegroup': if (node.type === 'function') for (const u of node.items) out.importsFunctions.add((u.alias?.name ?? u.name.split('\\').at(-1)).toLowerCase()); return;

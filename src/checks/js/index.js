@@ -28,7 +28,9 @@ import { arrivalRules } from './arrival.js';
 import { onceRules } from './answers-once.js';
 import { handedOutRules } from './handed-out.js';
 import { serverSlipRules } from './server-slips.js';
-import { examRules } from './exams.js';
+import { examRules, tellSplitExams } from './exams.js';
+import { loopExitRules } from './loop-exits.js';
+import { quizSlipRules } from './quiz-slips.js';
 import { pageSlipRules } from './page-slips.js';
 import { serverRules } from './server.js';
 import { sideOf, usesReact } from './side.js';
@@ -98,10 +100,10 @@ const plugin = {
         }];
         if (!file.isTest) {
           parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env), slipRules(env), earlyRules(env), arrivalRules(env), serverSlipRules(env), conditionRules(env), tooSoonRules(env));
-          parts.push(handoverRules(env), routeRules(env), handedOutRules(env), wholeListRules(env), smallSlipRules(env), nextRules(env), examRules(env));
+          parts.push(handoverRules(env), routeRules(env), handedOutRules(env), wholeListRules(env), smallSlipRules(env), nextRules(env), examRules(env), loopExitRules(env));
           if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env), onceRules(env));
           if (usesReact(file, project)) parts.push(reactSlipRules(env));
-          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), contentRules(env), settingRules(env), unansweredRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env), pageSlipRules(env));
+          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), contentRules(env), settingRules(env), unansweredRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env), pageSlipRules(env), quizSlipRules(env));
         }
         return mergeVisitors(parts);
       },
@@ -139,7 +141,7 @@ function configFor({ typescript, jsx, sourceType, isTest, side, isPart, hasEleme
 }
 
 const linter = new Linter({ configType: 'flat' });
-const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {}, randoms: {}, codesFrom: [], wiring: null, pages: null, signIns: null, pictures: null });
+const noFacts = () => ({ imports: [], exports: {}, routes: [], uses: [], prefixes: [], calls: [], passedOn: [], functions: [], inside: new Map(), asks: new Map(), gives: {}, randoms: {}, codesFrom: [], wiring: null, pages: null, signIns: null, pictures: null, exam: null });
 
 // Reads one script. When a rule cannot handle the code, it is left out, so that the others still do their work.
 function verify(code, options, filename, start) {
@@ -427,6 +429,7 @@ export default {
     }
     for (const { item, name } of waiting) if (!shared.has(name) && !outsideScripts) report(item);
     tellAcrossFiles(facts, links.locate, report);
+    if (project.origin !== 'site') tellSplitExams(facts, project, report);
     guard.tell(note);
     project.facts = facts;
   },

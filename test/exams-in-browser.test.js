@@ -34,6 +34,41 @@ const flawed = [
   quiz(`${count}    await supabase.from('results').insert({ user_id: user.id, score: points });`, supabase),
   quiz(`${count}    await axios.post('/api/results', { score: points });`, axios),
 ];
+// The quiz asks one question after the other, and the points go up with each right click.
+const steps = (save, { count = 'if (isRight) setScore((s) => s + 1);', compare = 'choose(option === question.correct_answer)', imports = "import { ref, update, push } from 'firebase/database';\nimport { auth, database } from './firebase';" } = {}) => ({
+  ...firebase,
+  'src/Steps.jsx': line("import { useState } from 'react';", imports, 'export default function Steps({ questions }) {', '  const [at, setAt] = useState(0);', '  const [score, setScore] = useState(0);', '  const question = questions[at];',
+    '  const userId = auth.currentUser?.uid;', '  const save = async () => {', save, '  };', `  const choose = (isRight) => { ${count} if (at + 1 < questions.length) setAt(at + 1); else save(); };`,
+    `  return <div><p>{question.text}</p><p>Points: {score}</p>{question.options.map((option) => <button key={option} onClick={() => ${compare}}>{option}</button>)}</div>;`, '}'),
+});
+const older = { imports: "import { auth, firebase } from './firebase';" };
+const fineSteps = [
+  steps('    alert(`You have ${score} points`);'), // Nobody else sees the points.
+  steps('    const userRef = ref(database, `users/${userId}`);\n    await update(userRef, { lastQuiz: Date.now() });'),
+  steps('    const userRef = ref(database, `users/${userId}`);\n    await update(userRef, { answered: at });', { count: 'setAt(0);' }),
+];
+const flawedSteps = [
+  steps('    const userRef = ref(database, `users/${userId}`);\n    await update(userRef, { points: score * 10 });'),
+  steps('    const resultsRef = ref(database, `users/${userId}/results`);\n    await push(resultsRef, { score: `${score}/10`, date: Date.now() });'),
+  steps("    const db = firebase.firestore();\n    await db.collection('quizzes').add({ uid: userId, score, at: new Date() });", older),
+  steps("    await firebase.database().ref('scores').push({ uid: userId, score });", older),
+  steps("    await firebase.firestore().collection('users').doc(userId).update({ highScore: score });", older),
+];
+// One file knows the right answers, and another one stores the points.
+const split = (compare, save) => ({
+  ...firebase,
+  'src/points.js': line('export const getScore = () => Number(localStorage.getItem("score") ?? 0);', 'export const setScore = (n) => localStorage.setItem("score", String(n));'),
+  'src/answer.js': line("import { getScore, setScore } from './points.js';", 'export function answer(question, given) {', '  const { correct_answer } = question;', `  ${compare}`, '}'),
+  'src/save.js': line("import { firebase } from './firebase';", "import { getScore } from './points.js';", 'export async function saveQuiz(uid) {', '  const score = getScore();', `  ${save}`, '}'),
+});
+const store = "await firebase.firestore().collection('quizzes').add({ uid, score });";
+fineSteps.push(split('return given.length > 0 && correct_answer.length > 0;', store), split('if (correct_answer == given) setScore(getScore() + 1);', "await firebase.firestore().collection('visits').add({ uid, at: new Date() }); return score;"));
+flawedSteps.push(split('if (correct_answer == given) setScore(getScore() + 1);', store));
+cases([
+  { rule: 'score-from-browser', about: 'one question after the other', pkg, fine: fineSteps, flawed: flawedSteps },
+  { rule: 'right-answers-sent', about: 'one question after the other', pkg, fine: fineSteps, flawed: flawedSteps },
+]);
+
 cases([
   { rule: 'score-from-browser', about: 'the page counts the points and saves them', pkg, fine, flawed },
   { rule: 'right-answers-sent', about: 'the page knows the right answers before the hand-in', pkg, fine, flawed },

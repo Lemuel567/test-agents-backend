@@ -1,6 +1,6 @@
 // Looks for passwords and keys in every text file, including settings files and finished bundles.
 import { KEY_PATTERNS } from '../../engine/mask.js';
-import { HARMLESS_NAME, isEasyKey, isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
+import { isEasyKey, isHarmlessSetting, isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
 import { reportFirstAccounts } from '../first-accounts/index.js';
 import { readFirebaseRules } from './firebase-rules.js';
 
@@ -101,7 +101,7 @@ function readEnv(file, project, report) {
     if (!m || !m[3]) return;
     const [, name, , value] = m;
     if (!isSample && !file.isExample && !file.isTest && isEasyKey(name, value) && !isRefused(value, project)) reportEasyKey(file, i + 1, name, value, report);
-    if (isPublicSetting(name, project) && PRIVATE_NAME.test(name) && !/ANON|PUBLISHABLE|PUBLIC_KEY/.test(name) && !HARMLESS_NAME.test(name)) report({ rule: 'secret-in-public-setting', file: file.path, line: i + 1, certainty: isSample ? 'likely' : 'confirmed', note: name, secrets: [value] });
+    if (isPublicSetting(name, project) && PRIVATE_NAME.test(name) && !/ANON|PUBLISHABLE|PUBLIC_KEY/.test(name) && !isHarmlessSetting(name, { value })) report({ rule: 'secret-in-public-setting', file: file.path, line: i + 1, certainty: isSample ? 'likely' : 'confirmed', note: name, secrets: [value] });
     const hasPassword = /:\/\/[^\s:/@]{1,200}:([^\s@]{1,200})@([^\s/]+)/.exec(value);
     const isSecret = (SECRET_FIELD.test(name.toLowerCase()) && looksLikeSecret(value, name)) || (hasPassword && !isSamplePassword(hasPassword[1], hasPassword[2])) || KEY_PATTERNS.some((k) => k.level !== 'public' && new RegExp(k.re.source).test(value) && !isMadeUp(value));
     if (!isSecret || (isSample && (SAYS_SAMPLE.test(value) || JUST_WORDS.test(value)))) return;

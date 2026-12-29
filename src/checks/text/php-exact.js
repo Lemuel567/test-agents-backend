@@ -3,6 +3,7 @@ import { until } from '../../engine/time.js';
 import { createGuard } from '../guard.js';
 import { checkPhpAnswers } from './php-answers.js';
 import { checkPhpClasses } from './php-classes.js';
+import { checkPhpConnections } from './php-connect.js';
 import { checkPhpDatabase } from './php-database.js';
 import { checkPhpExits } from './php-exits.js';
 import { checkPhpForms } from './php-forms.js';
@@ -56,6 +57,7 @@ function checkPhpExactly({ files, project, guard, report, note }) {
       checkPhpNames({ info, facts, world, project }, hit);
       checkPhpClasses({ info, facts, world, isClosed: holdsEverything(world, project) }, hit);
       checkPhpDatabase({ info, facts, world }, hit);
+      checkPhpConnections({ info, facts, world }, hit);
       checkPhpLogins({ info, facts, world }, hit);
       checkPhpExits({ info, facts, world }, hit);
       checkPhpAnswers({ info, facts, world, project }, hit);

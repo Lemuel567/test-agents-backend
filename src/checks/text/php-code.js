@@ -256,3 +256,7 @@ export function listIn(s) {
   const m = LIST.exec(s.bare);
   return m && { names: [...m[1].matchAll(/\$(\w+)/g)].map((x) => x[1]), value: s.bare.slice(LIST.lastIndex) };
 }
+
+// A program for the command line: the person who starts it sees what it prints, and no visitor ever does.
+export const isCommand = (file) => /^#!/.test(file.text) || /(^|\/)(?:bin|cli|console|commands?)\/|(^|\/)cli[_-][^/]*$|[_-]cli\.php$/i.test(file.path)
+  || /\$argv\b|(?:PHP_SAPI|php_sapi_name\s*\(\s*\))\s*!==?\s*['"]cli['"]|['"]cli['"]\s*!==?\s*(?:PHP_SAPI|php_sapi_name)\b/.test(file.text);

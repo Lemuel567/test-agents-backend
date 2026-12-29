@@ -67,7 +67,7 @@ export function examineLooks(project, pages, report) {
   findPaleText(all, { values, isUsed, report });
   findPaleClasses(project, report);
   for (const p of pages) findPaleAttributes(p, report);
-  findWideBoxes(all, { isUsed, report });
+  findWideBoxes(all, { isUsed, report, isInRow: rowsOf(all, pages, project) });
   findMouseMenus(all, pages, project, report);
   findGoogleFonts(project, report);
 }
@@ -161,11 +161,12 @@ function findPaleAttributes({ page, file, isTemplate }, report) {
 
 // ---- Widths
 const BOX = /(?:^|[\s>.#_-])(?:body|html|main|form|section|header|footer|nav|navbar|container|wrapper|wrap|content|page|box|card|login|register|signup|sidebar|hero|banner|row|modal|popup|dialog|panel)(?:$|[\s>:._-])/i;
-function findWideBoxes(all, { isUsed, report }) {
+function findWideBoxes(all, { isUsed, report, isInRow }) {
   const nameOf = (r) => r.selector.replace(/\s+/g, ' ').trim();
   for (const r of all) {
     if (r.media.length || !BOX.test(nameOf(r)) || !isUsed(r.selector) || /print|slider|track|carousel|swiper|marquee|scroll|::?(?:before|after)/i.test(r.selector)) continue;
     for (const property of ['width', 'min-width']) {
+      if (property === 'width' && isInRow(r)) continue;
       const said = r.says.get(property);
       const wide = /^([\d.]+)px$/.exec(said?.value ?? '')?.[1];
       if (!wide || Number(wide) < 420 || (property === 'width' && r.says.has('max-width')) || /fixed|absolute/.test(r.says.get('position')?.value ?? '') || /auto|scroll/.test(`${r.says.get('overflow')?.value} ${r.says.get('overflow-x')?.value}`)) continue;
@@ -175,6 +176,45 @@ function findWideBoxes(all, { isUsed, report }) {
       break;
     }
   }
+}
+
+// A box in a row of boxes (display: flex) gets narrower by itself when there is not enough room for it.
+const isRow = (says) => /^(?:inline-)?flex$/.test(says.get('display')?.value ?? '') && !/^column/.test(says.get('flex-direction')?.value ?? says.get('flex-flow')?.value ?? '');
+const ROW_CLASS = /(?:^|\s)(?:d-(?:inline-)?flex|(?:inline-)?flex)(?=\s|$)(?![^]*(?:^|\s)flex-col(?:umn)?(?:-reverse)?(?=\s|$))/;
+function rowsOf(all, pages, project) {
+  const rows = all.filter((r) => isRow(r.says) && !r.media.length).map((r) => parseSelector(r.selector)).filter(Boolean);
+  const isRowBox = (el) => ROW_CLASS.test(el.attrs.class ?? '') || /\bdisplay\s*:\s*["'`]?(?:inline-)?flex\b/.test(el.attrs.style ?? '') || rows.some((parsed) => isMeant(el, parsed));
+  return (rule) => {
+    if (/^(?:0|none)\b|^\d+ 0\b/.test(rule.says.get('flex-shrink')?.value ?? rule.says.get('flex')?.value ?? '')) return false;
+    const parsed = parseSelector(rule.selector);
+    if (!parsed) return false;
+    const boxes = pages.flatMap((p) => p.page.elements.filter((el) => isMeant(el, parsed)));
+    if (!boxes.length) boxes.push(...inComponents(project, rule.selector).filter((el) => isMeant(el, parsed)));
+    return boxes.length > 0 && boxes.every((el) => el.parent?.attrs && isRowBox(el.parent));
+  };
+}
+// The elements of React components that carry the last class or id of a selector, each with the elements around it
+const TAG = /<(\/?)([A-Za-z][\w.]*)((?:[^<>"'`{}]|=>|"[^"]*"|'[^']*'|\{(?:[^{}]|\{[^{}]*\})*\})*)>/g;
+function inComponents(project, selector) {
+  const name = [...selector.matchAll(/[.#]([\w-]+)/g)].at(-1)?.[1];
+  const out = [];
+  if (!name) return out;
+  for (const f of project.files) {
+    if (f.isTest || f.isBuilt || !/\.[jt]sx?$/.test(f.path) || !f.text.includes(name) || f.text.length > 200_000) continue;
+    const open = [];
+    for (const m of f.text.matchAll(TAG)) {
+      if (m[1]) {
+        const at = open.findLastIndex((el) => el.tag === m[2].toLowerCase());
+        if (at >= 0) open.length = at;
+        continue;
+      }
+      const said = (attribute) => new RegExp(`(?:^|\\s)${attribute}\\s*=\\s*\\{?\\s*["'\`]([^"'\`]*)`).exec(m[3])?.[1];
+      const el = { tag: m[2].toLowerCase(), attrs: { class: said('className') ?? '', style: /\bstyle\s*=\s*(\{\{[^{}]*\}\})/.exec(m[3])?.[1] ?? '', ...(said('id') && { id: said('id') }) }, parent: open.at(-1) ?? null, children: [] };
+      if (new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(`${el.attrs.class} ${el.attrs.id ?? ''}`)) out.push(el);
+      if (!m[3].trimEnd().endsWith('/')) open.push(el);
+    }
+  }
+  return out;
 }
 
 // ---- Menus that open under the mouse

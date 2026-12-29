@@ -60,6 +60,7 @@ test('databases and lists of people between the code', async () => {
 });
 
 test('secrets with a public name, database addresses and settings files', async () => {
+  assert.deepEqual(await list(secrets, { '.env.example': 'VITE_DATABASE_URL=https://school.firebaseio.com\nREACT_APP_FIREBASE_DATABASE_URL=your-url\n' }), []);
   assert.deepEqual(await list(secrets, { '.env.example': 'VITE_STRIPE_SECRET_KEY=your-key\nVITE_API_URL=http://localhost\nNEXT_PUBLIC_SUPABASE_ANON_KEY=your-key\n' }), ['secret-in-public-setting .env.example:1 likely']);
   assert.deepEqual(await list(secrets, { 'db.js': `connect('mongodb+srv://shop:${random}@cluster0.abc.mongodb.net/x');\nconnect('postgres://postgres:postgres@localhost:5432/x');\n` }), ['database-password-in-url db.js:1 confirmed']);
   assert.deepEqual(await list(secrets, { 'config/app.yml': `db:\n  password: "Tr0ub4dor&3xy"\n  host: a\n  token: \${TOKEN}\n` }), ['hardcoded-secret config/app.yml:2 likely']);

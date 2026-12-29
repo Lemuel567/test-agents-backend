@@ -51,6 +51,7 @@ export function createPhpWorld(files, project, guard) {
   const byClass = new Map();
   const calls = new Map();
   const constants = new Set();
+  const fixedTexts = new Map(); // DB_USER → [{ text, line, file }]
   const asksFor = new Set();
   const globalsSet = new Set();
   const add = (map, key, value) => (map.get(key) ?? map.set(key, []).get(key)).push(value);
@@ -59,6 +60,7 @@ export function createPhpWorld(files, project, guard) {
     for (const cls of info.classes) if (cls.full) add(byClass, cls.full.toLowerCase(), cls);
     for (const c of info.calls) add(calls, c.key, c);
     for (const c of info.constants) constants.add(c);
+    for (const t of info.fixedTexts) add(fixedTexts, t.name, { ...t, file: info.file.path });
     for (const f of info.asksFor) asksFor.add(f);
     for (const g of info.globalsSet) globalsSet.add(g);
   }
@@ -120,7 +122,7 @@ export function createPhpWorld(files, project, guard) {
   let below = null; // class → those that extend it
 
   const world = {
-    infos, byPath, mistakes, constants, asksFor, globalsSet, isSmall, classNamed, chain, aroundOf, loadedWith: withLoaded,
+    infos, byPath, mistakes, constants, fixedTexts, asksFor, globalsSet, isSmall, classNamed, chain, aroundOf, loadedWith: withLoaded,
     hasOtherMode: /\bATTR_DEFAULT_FETCH_MODE\b\s*(?:,|=>)\s*\\?PDO::FETCH_(?!ASSOC|BOTH|NUM)\w+|->setFetchMode\(\s*\\?PDO::FETCH_(?!ASSOC|BOTH|NUM)/.test(project.codeText ?? ''),
     infoOf: (file) => byPath.get(file.path) ?? null,
     loadersOf: (info) => loadedBy.get(info) ?? [],
@@ -184,7 +186,7 @@ export function createPhpWorld(files, project, guard) {
 
 // The part of a file that matters to others. Values are written so that they can be understood without the file.
 function summary(file, facts, isSmall) {
-  const info = { file, page: new Map(), functions: [], classes: [], includes: [], calls: [], constants: facts.constants, asksFor: facts.asksFor, globalsSet: facts.globalsSet, fieldsSet: facts.fieldsSet, setsLoader: facts.calls.some((c) => c.name === 'spl_autoload_register') || facts.functions.some((f) => f.name === '__autoload'), isOpenPage: facts.page.isOpen, pageNames: new Set([...facts.page.sets.keys(), ...facts.page.handed.map((h) => h.name)]) };
+  const info = { file, page: new Map(), functions: [], classes: [], includes: [], calls: [], constants: facts.constants, fixedTexts: facts.fixedTexts, asksFor: facts.asksFor, globalsSet: facts.globalsSet, fieldsSet: facts.fieldsSet, setsLoader: facts.calls.some((c) => c.name === 'spl_autoload_register') || facts.functions.some((f) => f.name === '__autoload'), isOpenPage: facts.page.isOpen, pageNames: new Set([...facts.page.sets.keys(), ...facts.page.handed.map((h) => h.name)]) };
   aboutAnswers(info, facts);
   for (const [name, sets] of facts.page.sets) info.page.set(name, sets.filter((s) => s.how !== 'entry' && s.how !== 'change').map((s) => settle(s.value, facts.page)));
   const classes = new Map();

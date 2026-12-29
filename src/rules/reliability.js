@@ -409,6 +409,13 @@ export default {
     fix: 'Install each one so that it is added to package.json.',
     example: 'npm install <name>',
   },
+  'packages-do-not-fit': {
+    field: 'dependencies', severity: 'medium',
+    title: 'Two packages do not fit together, so npm refuses to install the app',
+    why: 'npm stops with "ERESOLVE could not resolve" on every new computer, and also at a hosting company. It only works where somebody told npm to ignore the problem.',
+    fix: 'Update the package that asks for the old version, or replace it by one that is still looked after. "npm install --legacy-peer-deps" only hides the problem: the package was never tested with the version that you have.',
+    example: 'npm install <name>@latest',
+  },
   'borrowed-dependency': {
     field: 'dependencies', severity: 'low',
     title: 'The code uses packages that only came along with others',

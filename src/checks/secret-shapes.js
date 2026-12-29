@@ -75,7 +75,9 @@ export function looksLikeSecret(value, name = '') {
 }
 
 // Settings with the address, name or number of a service. They give nothing away, unless it is the full address of a database.
-export const HARMLESS_NAME = /(?<!DATABASE|DB|MONGO\w*)_(ID|URL|URI|HOST|PORT|NAME|MODEL|REGION|VERSION|ENDPOINT|ENABLED|TIMEOUT)$/;
+const HARMLESS_NAME = /(?<!DATABASE|DB|MONGO\w*)_(ID|URL|URI|HOST|PORT|NAME|MODEL|REGION|VERSION|ENDPOINT|ENABLED|TIMEOUT)$/;
+// Firebase's "databaseURL" is a plain web address without a password. Every page of such an app needs it.
+export const isHarmlessSetting = (name, { value = '', key = '' } = {}) => HARMLESS_NAME.test(name) || key === 'databaseURL' || (/_(?:URL|URI)$/.test(name) && (/FIREBASE/.test(name) || /^https?:\/\/[^@\s]+$/.test(value)));
 
 // Ciphers that can be broken, and ECB mode, which shows patterns in the data: "des-ede3-cbc", "AES/ECB/PKCS5Padding", "rc4".
 export function isWeakCipher(name) {

@@ -1,6 +1,6 @@
 // Flaws in code that runs in the visitor's browser.
 import { createAccounts } from './browser-logins.js';
-import { HARMLESS_NAME } from '../secret-shapes.js';
+import { isHarmlessSetting } from '../secret-shapes.js';
 import { createHtml } from './html.js';
 import { createStates } from './states.js';
 import { calleeName, getProp, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
@@ -155,7 +155,7 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
     'MemberExpression'(node) {
       const path = pathOf(node);
       const name = path?.join('.').startsWith('import.meta.env.') || path?.join('.').startsWith('process.env.') ? path.at(-1) : null;
-      if (name && PUBLIC_PREFIX.test(name) && PRIVATE_SETTING.test(name) && !HARMLESS_NAME.test(name)) hit('secret-in-public-setting', node, 'confirmed', `${name} ends up in the page`);
+      if (name && PUBLIC_PREFIX.test(name) && PRIVATE_SETTING.test(name) && !isHarmlessSetting(name, { key: keyFor(node) })) hit('secret-in-public-setting', node, 'confirmed', `${name} ends up in the page`);
     },
     'MetaProperty'(node) {
       // import.meta.env.X: pathOf() stops at import.meta, so read the names from here.
@@ -163,9 +163,16 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
       const setting = env?.parent;
       if (env?.type !== 'MemberExpression' || propName(env) !== 'env' || setting?.type !== 'MemberExpression') return;
       const name = propName(setting);
-      if (name && PUBLIC_PREFIX.test(name) && PRIVATE_SETTING.test(name) && !HARMLESS_NAME.test(name)) hit('secret-in-public-setting', setting, 'confirmed', `${name} ends up in the page`);
+      if (name && PUBLIC_PREFIX.test(name) && PRIVATE_SETTING.test(name) && !isHarmlessSetting(name, { key: keyFor(setting) })) hit('secret-in-public-setting', setting, 'confirmed', `${name} ends up in the page`);
     },
   };
+
+  // The name under which a setting is handed on: { databaseURL: import.meta.env.VITE_DATABASE_URL }
+  function keyFor(node) {
+    let n = node.parent;
+    for (let i = 0; i < 2 && /^(?:LogicalExpression|TSAsExpression|TSNonNullExpression)$/.test(n?.type); i++) n = n.parent;
+    return n?.type === 'Property' ? keyName(n) : null;
+  }
 
   // A worker only gets messages from the page that started it.
   function isWorker() {

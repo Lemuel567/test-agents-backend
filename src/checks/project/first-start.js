@@ -23,6 +23,7 @@ export default {
 
 function findFirstStart(project, report) {
   findMissingList(project, report);
+  findTablesAtHome(project, report);
   if (project.files.some((f) => f.lang === 'php' && !f.isTest)) {
     findFolderNames(project, report);
     findEmptyLogins(project, report);
@@ -48,6 +49,60 @@ function findMissingList(project, report) {
   const [[, first]] = found;
   const names = [...found.keys()];
   report({ rule: 'no-package-list', file: first.file, line: first.line, certainty: 'confirmed', note: `The code uses ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}` });
+}
+
+// ---- if __name__ == '__main__': db.create_all(), which a real server never runs
+
+const MAKES_TABLES = /\bcreate_all\s*\(|\bcreate_tables\s*\(|\bcreate\s+table\b/i;
+const IS_APP = /=\s*(?:flask\.)?(?:Flask|FastAPI|Quart|Sanic|Starlette|Bottle)\s*\(/;
+function findTablesAtHome(project, report) {
+  const python = usual(project).filter((f) => f.lang === 'python');
+  if (!python.some((f) => IS_APP.test(f.text)) || !python.some((f) => MAKES_TABLES.test(f.text))) return;
+  // "flask db upgrade" and other tools make them on the server.
+  if ([...project.paths].some((p) => /(?:^|\/)(?:migrations|alembic)\/|(?:^|\/)alembic\.ini$/.test(p)) || project.all.some((f) => (startsApp(f) || f.lang === 'docker' || /\.sh$/.test(f.path)) && /\bpython3?\s+(?:-m\s+)?[\w./]+|\bcreate_all\b|\binit[-_]db\b/.test(f.text))) return;
+  const parts = python.map((f) => ({ f, ...partsOf(f) }));
+  // The functions that make the tables: def init_db(): db.create_all()
+  const makers = new Set(parts.flatMap(({ functions }) => functions.filter((fn) => MAKES_TABLES.test(fn.text)).map((fn) => fn.name)));
+  if (parts.some(({ functions }) => functions.some((fn) => makers.has(fn.name) && (fn.isMarked || /^(?:create|make|build|get)_?app|factory|lifespan|startup/i.test(fn.name))))) return;
+  const makes = (text) => /\bcreate_all\s*\(|\bcreate_tables\s*\(/.exec(text) ?? (makers.size ? new RegExp(`(?<![\\w.])(?:\\w+\\.)?(?:${[...makers].join('|')})\\s*\\(`).exec(text) : null) ?? /\bcreate\s+table\b/i.exec(text);
+  // Anywhere else, it may well run on the server too.
+  if (parts.some(({ first, functions }) => makes(first) || functions.some((fn) => !makers.has(fn.name) && makes(fn.text)))) return;
+  for (const { f, atHome } of parts) {
+    const found = atHome && IS_APP.test(f.text) && /\.run\s*\(/.test(atHome.text) ? makes(atHome.text) : null;
+    if (!found) continue;
+    report({ rule: 'no-database-setup', file: f.path, line: f.lineAt(atHome.at + found.index), certainty: 'likely', note: `${shortened(found[0].replace(/\s*\($/, '()'), 40)} only runs with "python ${f.name}"`, title: 'The tables are only made on your own computer',
+      why: 'A real server such as gunicorn loads the app without the part under if __name__ == "__main__". There, the first page that needs the database stops with "no such table".',
+      fix: 'Make the tables where the app itself is made, or with a command that you run once on the server.', example: 'app = Flask(__name__)\ndb.init_app(app)\nwith app.app_context():\n    db.create_all()' });
+    return;
+  }
+}
+
+// What runs when the file is loaded, its functions, and the part under if __name__ == '__main__':
+function partsOf(file) {
+  const functions = [];
+  let first = '';
+  let atHome = null;
+  let inside = null; // { indent, add(line) }
+  let isMarked = false;
+  let at = 0;
+  for (const line of file.lines) {
+    const code = line.replace(/^(\s*)#.*$/, '$1');
+    const indent = code.search(/\S/);
+    if (inside && indent >= 0 && indent <= inside.indent && !/^\s*[)\]}]/.test(code)) inside = null;
+    const def = inside ? null : /^\s*(?:async\s+)?def\s+(\w+)/.exec(code);
+    if (def) {
+      const fn = { name: def[1], text: '', isMarked };
+      functions.push(fn);
+      inside = { indent, add: (t) => { fn.text += t; } };
+    } else if (!inside && /^if\s+__name__\s*==\s*["']__main__["']/.test(code)) {
+      atHome = { at, text: '' };
+      inside = { indent: 0, add: (t) => { atHome.text += t; } };
+    }
+    if (indent >= 0) isMarked = /^\s*@/.test(code);
+    if (inside) inside.add(`${line}\n`); else first += `${code}\n`;
+    at += line.length + 1;
+  }
+  return { functions, first, atHome };
 }
 
 // ---- header('Location: /my-school/index.php'), where "my-school" is only the folder on one computer

@@ -441,6 +441,24 @@ export function followPhp(info, app, visit, alone = null) {
     return input ? { ...input, isEscaped: Boolean(perUse[0]?.isEscaped), safeFor: new Set(USES.filter((use, k) => !perUse[k])) } : null;
   };
 
+  // extract($_POST) makes a variable of every field. Those that nothing else in this function gives a value to must come from there.
+  const extracted = (source, i) => {
+    const inside = fn ? [] : [...functions.values()];
+    const own = [];
+    for (let k = fn?.start ?? 0; k < (fn?.end ?? list.length); k++) if (!inside.some((f) => k >= f.start && k <= f.end)) own.push({ ...list[k], k });
+    const made = new Set(fn?.params ?? []);
+    for (const x of own) {
+      const a = assignmentIn(x);
+      if (a && !a.field) made.add(a.name);
+      for (const name of listIn(x)?.names ?? []) made.add(name);
+      for (const m of x.bare.matchAll(/\bas\s+(?:\$(\w+)\s*=>\s*)?&?\$(\w+)|\b(?:global|catch\s*\([^)$]*)\s*\$(\w+)/g)) for (const name of m.slice(1)) if (name) made.add(name);
+    }
+    // foreach ($_POST as $k => $v) $_POST[$k] = addslashes($v);
+    const isEscaped = own.some((x) => x.k < i && /^\s*\$_(?:POST|GET|REQUEST)\[\s*\$\w+\s*\]\s*=(?!=)/.test(x.bare) && callsIn(x.bare, ESCAPES).length > 0);
+    const names = new Set(own.filter((x) => x.k > i).flatMap((x) => [...x.code.matchAll(/\$(\w+)(?!\w*\s*(?:->|::))/g)].map((m) => m[1])));
+    return [...names].filter((name) => !made.has(name) && !/^(?:this|_[A-Z]+|GLOBALS)$/.test(name)).map((name) => [name, { from: `$_${source}['${name}']`, safeFor: new Set(), isEscaped, checks: checks.of(i, name) }]);
+  };
+
   const from = alone ? alone.fn.start + 1 : 0;
   for (let i = from; i < (alone?.fn.end ?? list.length); i++) {
     s = list[i];
@@ -475,6 +493,8 @@ export function followPhp(info, app, visit, alone = null) {
       for (const name of closure.params) tainted.delete(name);
       for (const [name, input] of startWith(app.given(closure), i)) tainted.set(name, input);
     }
+    const source = /^\s*@?extract\s*\(\s*\$_(GET|POST|REQUEST)\s*[,)]/.exec(s.bare)?.[1];
+    if (source) for (const [name, input] of extracted(source, i)) tainted.set(name, input);
     const a = assignmentIn(s);
     if (a && !/^_(?:SERVER|GET|POST|REQUEST|COOKIE|FILES|ENV)$/.test(a.name)) {
       // $price = end($parts); if (is_numeric($price)) … else …: the check is about $price, and in the "else" it is wrong.

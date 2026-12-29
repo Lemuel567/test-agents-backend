@@ -4,6 +4,7 @@ import { valueAt } from '../decisions/sent.js';
 import { REVEALS } from '../names.js';
 import { choiceInPhp } from './choices.js';
 import { decidesNothing } from './always.js';
+import { isCommand } from './php-code.js';
 import { brief, callsIn, closing, textsIn } from './reading.js';
 
 // Runs once or by hand, where one query more does no harm.
@@ -57,13 +58,17 @@ export function checkPhpHabits(info, project, hit) {
     // foreach ($orders as $o) { … SELECT … }
     if (!isOnce && i > checkedTo && end === '{' && /^\s*(?:foreach|for|while)\s*\(/.test(code) && !/<\s*=?\s*\d{1,2}\s*;/.test(code)) {
       const to = endOf(i);
-      const at = list.findIndex((x, k) => k > i && k < to && readsData(x.code));
+      const at = list.findIndex((x, k) => k > i && k < to && readsData(x.code, k));
       if (at > 0) {
         hit('query-in-loop', list[at].line, 'likely', 'One query for every round of the loop');
         checkedTo = to;
       }
     }
 
+    // print_r($rows), but not print_r($rows, true), which gives a text
+    const shown = isOnce || isCommand(file) ? null : /^\s*(?:<\?(?:php|=)?\s*)?(var_dump|print_r|var_export)\s*\((?!\s*\$e(?:rr(?:or)?|x)?->)/.exec(code);
+    const isCaught = shown && list.slice(Math.max(0, i - 8), i).some((x) => /\bob_start\s*\(/.test(x.code)); // ob_start(); var_dump($x); return ob_get_clean();
+    if (shown && !isCaught && !/,\s*(?:true|1)\s*\)/i.test(code) && !/text\/plain/i.test(whole)) hit('debug-leftovers', line, 'likely', `${shown[1]}() shows its value to every visitor`);
     for (const m of sameSides(code, 'php')) hit('broken-logic', line, 'confirmed', m.note);
     // if ($role == 'admin' || 'editor')
     const asked = /\|\||&&|\b(?:or|and)\b/i.test(code) ? /^\s*(?:\}\s*)?(?:else\s*)?(?:if|while)\s*\(/i.exec(code) : null;
@@ -107,8 +112,11 @@ export function checkPhpHabits(info, project, hit) {
     }
   }
 
-  function readsData(code) {
+  function readsData(code, i) {
     if (READS.test(code)) return true;
+    // $sql = "SELECT …"; $answer = $db->query($sql);
+    const asked = /(?:->|\b)(?:query|mysqli_query|pg_query)\s*\(\s*(?:\$\w+(?:->\w+)*\s*,\s*)?\$(\w+)\s*[,)]/.exec(code)?.[1];
+    if (asked && /^\s*["']\s*select\b/i.test(madeOf(asked, i) ?? '')) return true;
     const model = /\b([A-Z]\w*)::(?:find\w*|where\w*|first\w*|count|all)\s*\(/.exec(code)?.[1];
     if (model && modelsOf(project).has(model)) return true;
     const run = /(\$\w+)->execute\s*\(|\bmysqli_stmt_execute\s*\(\s*(\$\w+)/.exec(code);

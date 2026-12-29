@@ -72,6 +72,7 @@ git pull
 | Privacy | Is people's personal data handled carefully? |
 | Third-party packages | Are the packages, languages and databases the app relies on safe and up to date? |
 | Bugs and reliability | Will it crash, hang or do the wrong thing? |
+| Completeness | Is everything on it finished, and does every button do something? |
 | Speed | Is it fast, and will it stay fast with more users? |
 | Accessibility | Can everyone use it, including people with disabilities? |
 | Mobile, links and search | Does it work on phones, and can people find it? |
@@ -180,6 +181,17 @@ What this means for your app:
 - **No warning does not mean no flaw.** More than half of the flaws were missed.
 
 The trial also showed why SENTINEL was wrong, and most of these reasons are fixed now. In the last 16 apps, 20 of the 27 wrong warnings are gone and all 22 right ones are still there. That is no new exam, because these apps are known now.
+
+### Small apps of students
+
+Twelve small apps that students and beginners had put on GitHub, such as quizzes, attendance lists and money diaries, were a harder exam. SENTINEL had never seen them. An AI helper first read their code like a tester and wrote down 168 flaws of all kinds, from open databases to labels without a field. Then the list was compared with the reports:
+
+| | Flaws found |
+|---|---|
+| Before the checks for unfinished parts and typical beginner mistakes | 54 of 168 (32%) |
+| With them | 64 of 168 (38%) |
+
+So in a small app of your own, expect SENTINEL to find about 4 of 10 flaws. What it misses most often are mistakes in the idea of the app, for example a result that is lost when somebody closes the page. The missed flaws led to more checks since then, but they are not counted here, because these apps are known now.
 
 ## What it does with an app
 
@@ -297,7 +309,7 @@ At another hosting company, attach a disk at `/data` or set `DATABASE_URL`. Othe
 ### What is different online
 
 - **A free server sleeps when nobody uses it.** That happens after 15 minutes. The next visitor waits about a minute until it is awake. In one month, all free servers of a Render account together can run for 750 hours, which is enough for one.
-- **A free server is slow.** It has a tenth of a processor. A small app takes about half a minute and a large one several minutes. When a very large app takes too long, the last checks are left out, and the report says which.
+- **A free server is slow.** It has a tenth of a processor. A small app takes half a minute to a minute, and a large one several minutes. When a very large app takes too long, the last checks are left out, and the report says which.
 - **It fits itself to the server.** With less than 1.5 GB of memory it runs one check at a time and takes uploads of up to 25 MB, otherwise two and 100 MB. Very large apps may need more memory than there is. Then some checks are left out as well.
 - **There are limits for each person:** 3 open checks, 60 checks an hour and 100 reports. A single check stops after 6 minutes, and on Render after 14.
 - **Live sites are visited without a browser.** What only a browser can see, such as pages that do not fit on a phone, is listed as not checked.

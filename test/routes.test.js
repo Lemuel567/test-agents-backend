@@ -114,4 +114,10 @@ test('no page for unknown addresses', async () => {
   assert.equal(notes(await look({ 'src/App.jsx': app(link, ROUTES) }, REACT), 'no-lost-page').length, 1);
   assert.equal(notes(await look({ 'src/App.jsx': app(link, `${ROUTES}<Route path="*" element={<Lost />} />`) }, REACT), 'no-lost-page').length, 0);
   assert.equal(notes(await look({ 'src/App.jsx': app(link, `${ROUTES}<Route path="*" element={<Navigate to="/" />} />`) }, REACT), 'no-lost-page').length, 0);
+  // <Redirect> at the end of a Switch takes the rest. One that sends people to the login page does not.
+  const guard = "import { Navigate } from 'react-router-dom';\nexport default function Guard({ user, children }) { if (!user) return <Navigate to=\"/login\" />; return children; }\n";
+  assert.equal(notes(await look({ 'src/App.jsx': app(link, ROUTES), 'src/Guard.jsx': guard }, REACT), 'no-lost-page').length, 1);
+  const older = (last) => `import { BrowserRouter, Switch, Route, Redirect, Link } from 'react-router-dom';\nimport Home from './Home';\nexport default function App() { return <BrowserRouter><Link to="/about">About us</Link><Switch><Route exact path="/" component={Home} /><Route path="/about" component={Home} /><Route path="/cart" component={Home} />${last}</Switch></BrowserRouter>; }\n`;
+  assert.equal(notes(await look({ 'src/App.jsx': older('') }, REACT), 'no-lost-page').length, 1);
+  assert.equal(notes(await look({ 'src/App.jsx': older('<Redirect to="/" />') }, REACT), 'no-lost-page').length, 0);
 });

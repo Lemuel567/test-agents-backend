@@ -7,7 +7,7 @@ import { createGuard } from '../guard.js';
 import { keepHandOver } from '../hand-over.js';
 import { isDefaultSecret, isWeakCipher, looksLikeSecret, SECRET_FIELD, unsignedCookie } from '../secret-shapes.js';
 import { fixedLogins } from './fixed-login.js';
-import { assignmentIn, isQuoted, leadOf, readPhp } from './php-code.js';
+import { assignmentIn, isCommand, isQuoted, leadOf, readPhp } from './php-code.js';
 import { checkPhpHabits } from './php-habits.js';
 import { createPhpApp, endOfPart, followPhp, passOn, USES } from './php-input.js';
 import { findMissingFiles } from './php-loads.js';
@@ -250,7 +250,7 @@ function checkFile(info, app, project, changed) {
     for (const c of callsIn(bare, /^mysql_(connect|query|fetch_\w+|select_db|num_rows|real_escape_string|error|pconnect|result)$/)) hit('removed-function', line, 'confirmed', `${c.name}()`);
     for (const c of callsIn(code, /^(mysqli_connect|mysqli|PDO|mysql_connect|mysqli_real_connect|pg_connect)$/)) checkConnection(c, line, hit);
     if (!isProgram && /\bdisplay_errors['"]?\s*,\s*['"]?(?:1|on|true|E_ALL)/i.test(code)) checkShownErrors(list, i, file, project, hit);
-    if (!isProgram && /\b(die|exit|echo|print)\b[\s\S]{0,3000}?(mysqli_error|mysqli_stmt_error|mysql_error|pg_last_error|pg_result_error|sqlsrv_errors|oci_error|->error\b(?!\s*\()|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
+    if (!isProgram && /\b(die|exit|echo|print(?:_r|f)?|var_dump)\b[\s\S]{0,3000}?(mysqli_error|mysqli_stmt_error|mysql_error|pg_last_error|pg_result_error|sqlsrv_errors|oci_error|->error\b(?!\s*\()|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
     if (/^\s*extract\s*\(\s*\$_(GET|POST|REQUEST)/.test(code)) hit('mass-assignment', line, 'confirmed', 'extract() lets visitors set any variable');
     for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate|forceFill)$/)) if (!/(?:Request|Response|Http|Validator|Mail\w*|Event|Job|Notification)::/.test(c.name) && /\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) {
       const flaw = wholeFormInto(project, c.name, bare.slice(0, c.index), list.slice(Math.max(0, i - 60), i + 1).map((s) => s.code).join('\n'));
@@ -392,10 +392,6 @@ function checkQueries(s, { inputsOf, taintOf, checked }, path, hit) {
     }
   }
 }
-
-// A program for the command line: the person who starts it sees what it prints, and no visitor ever does.
-const isCommand = (file) => /^#!/.test(file.text) || /(^|\/)(?:bin|cli|console|commands?)\/|(^|\/)cli[_-][^/]*$|[_-]cli\.php$/i.test(file.path)
-  || /\$argv\b|(?:PHP_SAPI|php_sapi_name\s*\(\s*\))\s*!==?\s*['"]cli['"]|['"]cli['"]\s*!==?\s*(?:PHP_SAPI|php_sapi_name)\b/.test(file.text);
 
 // PHP errors on the page help while an app is made: if (DEBUG) { … }, or case 'development':. Then it depends on the mode that the app is in by itself.
 const WHILE_MADE = /(?:^|[^a-z])(?:dev\w*|debug\w*|local\w*|staging|test\w*)(?![a-z])/i;

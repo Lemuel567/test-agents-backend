@@ -1,6 +1,7 @@
 // The package lists themselves: lock files, versions that are too loose, and licences.
 import { reportListedLicences } from './licences.js';
 import { npmProjects } from './locks.js';
+import { findConflicts } from './partners.js';
 import { pythonPackages } from './python.js';
 import { npmPackages } from './read.js';
 
@@ -18,6 +19,7 @@ export default {
       const { file } = pkg;
       const count = Object.keys({ ...pkg.json.dependencies, ...pkg.json.devDependencies }).length;
       if (!lock && count) report({ rule: 'no-lockfile', file: file.path, line: 1, certainty: project.origin === 'github' ? 'confirmed' : 'likely' });
+      findConflicts(project, { pkg, lock }, report);
       const here = LOCKS.filter((l) => project.paths.has(pkg.dir ? `${pkg.dir}/${l}` : l));
       const tools = new Set(here.map((l) => (/^(package-lock|npm-shrinkwrap)/.test(l) ? 'npm' : l.startsWith('bun') ? 'bun' : l.split(/[-.]/)[0])));
       if (tools.size > 1) report({ rule: 'two-lockfiles', file: file.path, line: 1, certainty: 'confirmed', note: here.join(' and ') });
