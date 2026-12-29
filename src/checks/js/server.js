@@ -35,6 +35,12 @@ export function serverRules({ src, taint, hit, file, project, text }) {
   const usesMongo = project.hasPackage('mongoose', 'mongodb', 'monk', '@nestjs/mongoose', 'mongojs') || /require\(['"](mongoose|mongodb)|from ['"](mongoose|mongodb)/.test(text);
   const queryIsText = (project.majorVersion('express', file.path) ?? 4) >= 5;
   const cleansMongo = project.hasPackage('express-mongo-sanitize', 'mongo-sanitize');
+  const bodyIsText = project.ask('forms that only send texts', () => {
+    const code = project.codeText;
+    const forms = [...code.matchAll(/\burlencoded\(([^()]{0,120})/g)];
+    if (!forms.length || /\b(?:express|body_?parser)\w*\.json\(|(?<![.\w])json\(\s*[{)]|\b(?:multer|formidable|busboy|express-fileupload|fastify|koa|hono)\b/i.test(code)) return false;
+    return forms.every((m) => /extended\s*:\s*false/.test(m[1]) || (queryIsText && !/extended/.test(m[1])));
+  });
 
   // The object behind a node, following one variable and either side of a ? : choice.
   // output = { … }, for a variable that was never declared
@@ -129,7 +135,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     const on = receiverOf(call);
     if (!on || isResponse(on) || on.type === 'ArrayExpression') return;
     if (name === 'where' && (/\bknex\b/i.test(src.getText(on).slice(0, 200)) || (on.type === 'CallExpression' && on.callee.type === 'Identifier' && staticString(on.arguments[0]) !== null))) return; // knex('users').where({ name })
-    const bad = (t) => t && !t.clean.includes('nosql') && (t.kind === 'body' || t.kind === 'message' || (t.kind === 'query' && !queryIsText));
+    const bad = (t) => t && !t.clean.includes('nosql') && ((t.kind === 'body' && !bodyIsText) || t.kind === 'message' || (t.kind === 'query' && !queryIsText));
     const filter = objectOf(call.arguments[0]);
     if (!filter) {
       const t = taintOf(call.arguments[0]);
@@ -447,6 +453,16 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     hit('html-from-variable', node, stored && !isAware ? 'likely' : 'potential', `${shown} is written into the page${isAware ? ', next to values that are cleaned' : ''}`);
   }
 
+  // const showLogin = (res, status, error) => …, which this file only calls with own words
+  function onlyOwnWords(def) {
+    const fn = def.type === 'Parameter' ? def.node : null;
+    const own = fn?.type === 'FunctionDeclaration' ? fn.id : fn?.parent?.type === 'VariableDeclarator' ? fn.parent.id : null;
+    const param = fn?.params[def.index];
+    if (own?.type !== 'Identifier' || (param?.left ?? param) !== def.name) return false;
+    const uses = (findVariable(own)?.references ?? []).filter((r) => !r.init).map((r) => r.identifier);
+    return uses.length > 0 && uses.every((i) => i.parent.type === 'CallExpression' && i.parent.callee === i && (!i.parent.arguments[def.index] || isFixed(i.parent.arguments[def.index])));
+  }
+
   function checkErrorDetails(call, name) {
     if (!/^(send|json|end|write|render|jsonp)$/.test(name) || !isResponse(receiverOf(call))) return;
     const answer = src.getText(call);
@@ -459,7 +475,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
         if (n.type === 'BinaryExpression' && /^(?:instanceof|in|[!=]==?)$/.test(n.operator)) return false; // Only asks what kind of error it is.
         if (n.type !== 'Identifier' || !ERROR_NAME.test(n.name) || (n.parent.type === 'Property' && n.parent.key === n && n.parent.value !== n) || (n.parent.type === 'MemberExpression' && n.parent.property === n && !n.parent.computed)) return true;
         const def = findVariable(n)?.defs[0];
-        if (def?.type !== 'CatchClause' && def?.type !== 'Parameter') return true;
+        if ((def?.type !== 'CatchClause' && def?.type !== 'Parameter') || onlyOwnWords(def)) return true;
         const member = n.parent.type === 'MemberExpression' && n.parent.object === n ? propName(n.parent) : null;
         if (member === 'stack') best = { level: 3, note: `${n.name}.stack is sent, which shows file paths and code` };
         else if (!member && n.parent.type !== 'CallExpression' && (best?.level ?? 0) < 2) best = { level: 2, note: `The whole error (${n.name}) is sent` };
@@ -586,7 +602,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       checkCertificates(key, node.value, node);
       if (key === '$regex') {
         const t = taintOf(node.value);
-        if (t && !isChecked(node.value)) hit('regex-from-input', node, 'likely', `${named(t)} is used as the pattern`);
+        if (t && !t.clean.includes('pattern') && !isChecked(node.value)) hit('regex-from-input', node, 'likely', `${named(t)} is used as the pattern`);
       }
       if (key === '$where' && !isFixed(node.value) && !isFunction(unwrap(node.value))) {
         const inQuotes = pieces(node.value).some((p, i, all) => p.node && !isFixed(p.node) && /['"]\s*$/.test(all[i - 1]?.text ?? ''));
@@ -601,7 +617,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       checkHtmlAnswer(node, name);
       if (name === 'RegExp') {
         const t = taintOf(node.arguments[0]);
-        if (t && !isChecked(node.arguments[0])) hit('regex-from-input', node, 'likely', `${named(t)} is used as the pattern`);
+        if (t && !t.clean.includes('pattern') && !isChecked(node.arguments[0])) hit('regex-from-input', node, 'likely', `${named(t)} is used as the pattern`);
       } else if (name === 'SAXParser' || name === 'DOMParser') return;
       else if (importOf(node.callee)?.module === 'ws') checkOutgoing(node, name);
       else if (/^[A-Z]/.test(name ?? '') && !/^(URL|URLSearchParams|FormData|Response|Request|NextResponse|Headers|Blob|Buffer|Error|\w*Error|Date|Set|Map|Promise|Array|Object|Function|String|Number)$/.test(name)) {

@@ -82,6 +82,11 @@ test('an app with parts that do nothing is not finished', () => {
   const unsafe = reportWith([['sql-injection'], ['dead-form', 'confirmed', 2]]).verdict;
   assert.equal(unsafe.title, 'Not safe to use yet');
   assert.match(unsafe.text, /The app is not finished either: 2 forms go nowhere\./);
+  // A worse flaw never makes the score of an unfinished app better.
+  const open = [['dead-button', 'confirmed', 12], ['dead-form']];
+  const score = (...more) => reportWith([...open, ...more]).verdict.score;
+  for (const rule of ['no-security-headers', 'csrf-off', 'no-owner-check', 'sql-injection']) assert.ok(score([rule]) <= score(), `${rule}: ${score([rule])} instead of ${score()}`);
+  assert.ok(score(['csrf-off'], ['no-owner-check']) <= score(['csrf-off']));
 });
 
 test('a live address alone gets no score and no praise', () => {

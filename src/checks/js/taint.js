@@ -547,6 +547,8 @@ export function createTaint(sourceCode, { side, project, path = '', given, check
     }
     if (!on) return null;
     const t = taintOf(on);
+    // text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') puts a backslash in front of every sign that means something in a pattern.
+    if (t && /^replace(?:All)?$/.test(name) && /^\\+\$[&01]$/.test(staticString(n.arguments[1]) ?? '')) return cleaned(t, 'nosql pattern');
     if (t) return /^(trim|toString|toLowerCase|toUpperCase|replace|replaceAll|slice|substring|substr|padStart|normalize|split)$/.test(name) ? cleaned(t, 'nosql') : t;
     return name === 'concat' || name === 'replace' ? firstOf(n.arguments) : null;
   }

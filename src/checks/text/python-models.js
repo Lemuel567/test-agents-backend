@@ -16,7 +16,7 @@ export function readModels(app, files) {
   const known = new Map();
   for (const info of files) for (const l of info.lines) {
     for (const m of l.code.matchAll(/\b(?:backref|related_name|related_query_name|back_populates)\s*=\s*(?:(?:\w+\.)?backref\(\s*)?["']([\w%()]+)["']/g)) everywhere.add(m[1]);
-    const made = /^class\s+(\w+)\s*\([^)]*\bModel\b/.exec(l.code)?.[1];
+    const made = /^class\s+(\w+)\s*\([^)]*\w/.exec(l.code)?.[1];
     if (made) everywhere.add(made.toLowerCase()).add(`${made.toLowerCase()}_set`);
   }
   function read(info, cls, seen = new Set()) {

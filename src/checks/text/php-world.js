@@ -116,6 +116,8 @@ export function createPhpWorld(files, project, guard) {
     return out;
   };
 
+  let below = null; // class → those that extend it
+
   const world = {
     infos, byPath, mistakes, constants, asksFor, globalsSet, isSmall, classNamed, chain, aroundOf, loadedWith: withLoaded,
     hasOtherMode: /\bATTR_DEFAULT_FETCH_MODE\b\s*(?:,|=>)\s*\\?PDO::FETCH_(?!ASSOC|BOTH|NUM)\w+|->setFetchMode\(\s*\\?PDO::FETCH_(?!ASSOC|BOTH|NUM)/.test(project.codeText ?? ''),
@@ -138,6 +140,14 @@ export function createPhpWorld(files, project, guard) {
         if (own) return own;
       }
       return null;
+    },
+    /** Whether a class that extends this one has the method: the object may well be one of those. */
+    isBelow(cls, method) {
+      if (!below) {
+        below = new Map();
+        for (const c of [...byClass.values()].flat()) for (const up of chain(c).slice(1)) add(below, up, c);
+      }
+      return (below.get(cls) ?? []).some((c) => c.methods.has(method) || c.traits.some((t) => classNamed(t)?.methods.has(method)));
     },
     /** 'PDO' for PDO itself and for class Database extends PDO */
     builtInOf(type) {

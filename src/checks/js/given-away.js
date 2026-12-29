@@ -7,15 +7,19 @@ const NAME = /^(?:(?:user|login|admin|demo|default|test|guest)_?)?(?:user_?name|
 const SETTER = /^set(?:Login|User|Admin|Demo|Input|Entered|Form)?(?:Password|Passwd|Pwd|Pass)$/;
 const NAME_SETTER = /^set(?:Login|User|Admin|Demo|Input|Entered|Form)?(?:User_?[nN]ame|E?[mM]ail|User|Login|Identifier|Phone\w*|(?:User|Student|Staff|Employee)?I[dD])$/;
 const FIELD_SETTER = /^(?:setValue|setFieldValue|patchValue|setField|change)$/;
+// Scripts that set up a database run there, and no visitor gets them.
+const SETS_UP = /\bdb\.(?:createUser|createCollection|getSiblingDB|auth)\s*\(|\bnew\s+Mongo\s*\(/;
+const IS_DEMO = /^(?:demo|guest|trial|visitor)(?![a-z])/i; // Everybody is meant to use this one.
 const MADE_UP = /mock|fixture|sample|dummy|fake|stor(?:y|ies)|playground|example/i;
 
 export function givenAwayRules({ src, hit, file }) {
+  if (SETS_UP.test(src.text)) return {};
   const told = new Set();
   const report = (node, value, name, where) => {
     const line = node.loc.start.line;
     if (told.has(line)) return;
     told.add(line);
-    hit('password-on-page', node, isPowerful(name) || !MADE_UP.test(file.path) ? 'likely' : 'potential', noteOn(name, where), [value]);
+    hit('password-on-page', node, isPowerful(name) || !(MADE_UP.test(file.path) || IS_DEMO.test(name)) ? 'likely' : 'potential', noteOn(name, where), [value]);
   };
 
   // The name that the same function fills in: setEmail('admin@shop.com')

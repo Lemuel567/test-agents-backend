@@ -122,12 +122,14 @@ function verdictOf(findings, fields, app) {
   const byHand = unsure ? ` ${unsure} more ${unsure === 1 ? 'needs' : 'need'} a check by hand.` : '';
   const outside = isOutside(app);
   // Each further flaw of the worst kind costs a few points more, down to where the next kind begins.
-  const atMost = (most, n, step, least) => (outside || score === null ? null : Math.min(score, Math.max(least, most - step * (n - 1))));
+  // Finding a worse flaw in an unfinished app never makes its score better.
+  const ofUnfinished = open ? Math.max(40, AT_MOST.unfinished - medium - 3 * high) : 100;
+  const atMost = (most, n, step, least) => (outside || score === null ? null : Math.min(score, ofUnfinished, Math.max(least, most - step * (n - 1))));
   const more = `${byHand}${outside ? ` ${ONLY_OUTSIDE}` : ''}`;
   const alsoOpen = open ? ` The app is not finished either: ${open}.` : '';
   if (critical) return { level: 'stop', score: atMost(AT_MOST.critical, critical, 5, 5), title: 'Not safe to use yet', text: `${say(critical, 'critical')}${high ? ` and ${say(high, 'high-risk')}` : ''} found. Fix ${critical === 1 ? 'the critical one' : 'the critical ones'} before anyone uses this app.${alsoOpen}${more}` };
   if (high) return { level: 'fix', score: atMost(AT_MOST.high, high, 3, 40), title: 'Fix the high-risk flaws first', text: `${say(high, 'high-risk')}${medium ? ` and ${say(medium, 'medium')}` : ''} found. Start at the top of the list.${alsoOpen}${more}` };
-  if (open) return { level: 'unfinished', score: atMost(AT_MOST.unfinished, 1 + medium, 1, 40), title: 'Not finished yet', text: `${open}. Finish these parts or take them out before you show the app to people.${medium ? ` ${say(medium, 'medium')} of other kinds ${medium === 1 ? 'is' : 'are'} worth fixing as well.` : ''}${more}` };
+  if (open) return { level: 'unfinished', score: atMost(AT_MOST.unfinished, 1, 1, 40), title: 'Not finished yet', text: `${open}. Finish these parts or take them out before you show the app to people.${medium ? ` ${say(medium, 'medium')} of other kinds ${medium === 1 ? 'is' : 'are'} worth fixing as well.` : ''}${more}` };
   if (outside && fields.some((f) => f.status !== 'not-checked')) return { level: 'outside', score: null, title: 'Only the outside was checked', text: `SENTINEL found ${findings.length ? `${findings.length} ${findings.length === 1 ? 'kind of flaw' : 'kinds of flaws'}` : 'nothing'} in what visitors can see. Most flaws are in the code behind it: who may see whose data, how passwords are kept, what happens when something goes wrong. Hand in the code too to have that checked.` };
   if (score === null) return { level: 'unknown', score: null, title: 'Nothing could be checked', text: 'See the notes for the reason.' };
   // Finding little is no good sign when most of the app was not read.

@@ -232,5 +232,6 @@ function examineHead({ elements, text }, hit, { isLive, isSpa, hasIconFile, isIn
     else ids.set(id, e.line);
   }
   const waiting = elements.filter((e) => e.tag === 'script' && e.attrs.src && !('defer' in e.attrs) && !('async' in e.attrs) && e.attrs.type !== 'module' && inside(e, (p) => p.tag === 'head'));
-  for (const s of waiting) hit('site-render-blocking', s, 'confirmed', s.attrs.src.slice(0, 100));
+  // A small script that sets dark or light colours has to run first, or the page flashes.
+  for (const s of waiting) if (!/(?:theme|dark-?mode|colou?r-?(?:mode|scheme)|no-?fl(?:ash|icker)|fouc|modernizr)[\w.-]*\.js/i.test(s.attrs.src)) hit('site-render-blocking', s, 'confirmed', s.attrs.src.slice(0, 100));
 }

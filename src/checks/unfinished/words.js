@@ -25,13 +25,16 @@ const FILLER = [
 const GENERIC = /^\s*(?:(?:company|brand|product|service|project|card|section|page|post|blog|article|item|feature|slide|tab|category|course|event|team member|client|customer) (?:name|title|description|heading|text)(?: \d+)?|(?:menu item|menu|feature|service|item|product|link|title|heading|subheading|column|slide|section|card|button|project|post|article|image|category|client|testimonial) ?(?:#|no\.? ?)?(?:\d+|one|two|three|four|x)|(?:heading|subheading|description|john doe|jane doe|first last|some text))\s*[.!:]?\s*$/i;
 export const genericIn = (text) => GENERIC.test(text);
 
+// "Enter a valid email, like name@example.com" helps people. It is no forgotten address.
+const HELPS = /(?:\b(?:like|such as|for example|example|format|as in)|\be\.?g\.?)[\s,:]*["'“‘(]?$|\b(?:valid|enter|type|must|should|please)\b[^.!?]{0,60}$/i;
+
 // What makes a text a filler, in a few words, or null.
 export function fillerIn(text) {
   const plain = text.replace(/\s+/g, ' ').trim();
   if (plain.length < 3) return null;
   for (const [pattern, name] of FILLER) {
     const m = pattern.exec(plain);
-    if (m) return { name, found: plain.length > 60 ? `${name === 'Lorem ipsum' ? plain.slice(0, 50) : m[0].slice(0, 50)}…` : plain };
+    if (m && !(name === 'A made-up email address' && HELPS.test(plain.slice(0, m.index)))) return { name, found: plain.length > 60 ? `${name === 'Lorem ipsum' ? plain.slice(0, 50) : m[0].slice(0, 50)}…` : plain };
   }
   return null;
 }

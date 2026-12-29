@@ -16,6 +16,9 @@ const OPEN_BY_DESIGN = /(^|\/)(products?|goods|items?|posts?|articles?|blogs?|ne
 const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notification|callback)/i;
 // GET /orders/delete/:id. A cart or a cookie banner does no harm.
 const CHANGE_PATH = /(^|[/_.-])(delete|del|remove|destroy|erase|purge|cancel|approve|reject|decline|ban|unban|block|unblock|promote|demote|transfer|refund|deactivate|disable|enable|archive|publish|unpublish|toggle|make-?_?admin|(?:update|change|set)-?_?(?:status|role))([/_.:<{[?-]|$)/i;
+// One password for everybody who works there: the app does not know who is logged in, so no record belongs to anyone.
+const ONE_PASSWORD = /(?:process\.env\.|environ(?:\.get)?[([]\s*["']|getenv\(\s*["']|\benv\(\s*["'])(?:ADMIN|LOGIN|SITE|APP|STAFF|OWNER|MASTER|SHARED|DASHBOARD|OFFICE)_?PASS(?:WORD|PHRASE|CODE)?\b/;
+const KNOWS_WHO = /\b(?:req|request|ctx|context|session|locals|state|g)\b(?:\?\.|\.|\[\s*["'])(?:session(?:\?\.|\.|\[\s*["']))?(?:user|account|customer|member|uid|email|current)\w*|current_?user|\$_SESSION\s*\[\s*["'](?:user|id|email|account|member|customer|login)|\bjwt\b|passport|getServerSession/i;
 const SMALL_CHANGE = /cart|basket|wish|compare|cookie|filter|session|notification|theme|subscri|preview/i;
 // The first start of an app that everybody installs for themselves. Somebody has to make the first account.
 const FIRST_START = /(^|[/_-])(?:bootstrap|set-?up|install(?:ation|er)?|first-?(?:run|start|user)|initiali[sz]e|initial-?(?:setup|user)|onboarding|init)([/_.-]|$)/i;
@@ -71,6 +74,7 @@ export default {
     const withLogin = routes.some((r) => r.guards.length || r.handler.auth) || [...(project.facts?.values() ?? [])].some((f) => f.uses.some((u) => u.guards.length)) || hasLogin(project) || Boolean(loginOf(routes)) || routes.some((r) => r.logsIn);
     const isPublic = (r) => PUBLIC_PATH.test(spacedPath(r.path)) || (r.handler.once && FIRST_START.test(spacedPath(r.path))) || SECRET_IN_PATH.test(r.path) || (HARMLESS.test(r.path) && r.method !== 'DELETE') || (r.method === 'GET' && (OPEN_TO_READ.test(spacedPath(r.path)) || r.isOpen || PUBLIC_PERSON.test(r.path)));
 
+    const nobodyOwns = ONE_PASSWORD.test(project.codeText) && !KNOWS_WHO.test(project.codeText);
     const staysUp = /\bprocess\s*\.\s*(?:on|once|addListener)\s*\(\s*['"`](?:unhandledRejection|uncaughtException)/.test(project.codeText);
     const cookies = COOKIE_LOGIN.test(project.codeText);
     // Opening the address is enough to change something. With a list of methods, one handler may answer the form as well.
@@ -99,7 +103,7 @@ export default {
       // The record's owner is read, but nothing looks at who is logged in.
       const onlyReads = checksOwner && r.handler.self === false && r.isFollowed && !(r.method === 'POST' && OPEN_BY_DESIGN.test(r.path));
       const byId = r.handler.byId || (/^(PUT|PATCH|DELETE)$/.test(r.method) && r.handler.writes && /[:<{[](\w+:)?\w*(id|slug|uuid|pk)\b/i.test(r.path) && !PUBLIC_PATH.test(spacedPath(r.path)) && !/(^|\/)sessions?\//i.test(r.path)); // PUT /orders/{id}. DELETE /sessions/:id logs out.
-      if (guarded && !admin && !ADMIN_PATH.test(r.path) && !ADMIN_FOLDER.test(r.file) && byId && (!checksOwner || onlyReads) && (r.isPage || /[:<{[]/.test(r.path)) && !(r.method === 'GET' && PUBLIC_PERSON.test(r.path)) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(words) && !PRIVATE_PATH.test(words))) {
+      if (guarded && !admin && !nobodyOwns && !ADMIN_PATH.test(r.path) && !ADMIN_FOLDER.test(r.file) && byId && (!checksOwner || onlyReads) && (r.isPage || /[:<{[]/.test(r.path)) && !(r.method === 'GET' && PUBLIC_PERSON.test(r.path)) && !(r.method === 'GET' && OPEN_BY_DESIGN.test(words) && !PRIVATE_PATH.test(words))) {
         report({ rule: 'no-owner-check', ...where, certainty: changes && r.handler.writes && !onlyReads ? 'likely' : 'potential', note: name });
       }
     }
@@ -200,11 +204,18 @@ function javascriptRoutes(project) {
     }
   }
 
+  // Express: app.use(require('./auth')) runs the checks of that router for all that comes after it, also when none of its addresses fits.
+  const passedThrough = (path, use) => use.targets.flatMap((t) => {
+    const to = t.module && isRouterFile(path, t) ? facts.get(project.resolveImport(path, t.module).path) : null;
+    if (!to?.imports.some((i) => i.source === 'express')) return [];
+    return to.uses.filter((u) => !u.path && !u.targets.some((x) => isRouterFile(to.path, x))).flatMap((u) => u.guards);
+  });
+
   // Checks that a router runs before the given line, with the addresses they stand in front of: router.use('/orders', requireLogin)
   const before = (f, router, line, prefix) => f.uses
-    .filter((u) => u.router === router && u.line <= line && u.guards.length)
-    .filter((u) => !u.targets.some((t) => isRouterFile(f.path, t)))
-    .map((u) => ({ at: joinPath(prefix, u.path), names: u.guards, isExact: u.isExact }));
+    .filter((u) => u.router === router && u.line <= line)
+    .map((u) => ({ at: joinPath(prefix, u.path), names: u.targets.some((t) => isRouterFile(f.path, t)) ? (u.line < line ? passedThrough(f.path, u) : []) : u.guards, isExact: u.isExact }))
+    .filter((u) => u.names.length);
 
   function placesOf(path, router, seen = new Set()) {
     const key = `${path}#${router}`;

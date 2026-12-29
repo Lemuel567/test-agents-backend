@@ -113,7 +113,7 @@ export function checkPhpDatabase({ info, facts, world }, hit) {
   function unknownMethod(cls, c) {
     const names = world.chain(cls).flatMap((x) => [...x.methods.values()].map((m) => m.name));
     const near = closest(c.name, names);
-    if (!names.length) return;
+    if (!names.length || world.isBelow(cls, c.name.toLowerCase())) return;
     hit('undefined-name', c.line, near ? 'confirmed' : 'likely', `The class ${cls.name} has no ${c.name}()${near ? `. There is ${near}()` : ''}`, { title: 'The code calls a function that does not exist', why: 'The page stops with "Call to undefined method" when it gets here.', fix: 'Correct the spelling, or add the function to the class.', example: 'class Cart {\n    public function total(): float { /* … */ }\n}\n$cart->total();' });
   }
 

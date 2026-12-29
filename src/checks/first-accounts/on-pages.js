@@ -4,17 +4,22 @@ import { isGuessed, isKnownNumber, POWER } from './easy.js';
 const NAME = String.raw`(?:[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[a-z][\w.-]{2,30})`;
 const WORD = String.raw`(?:password|passwort|passwd|pass|pwd|contrase[ñn]a|senha|mot de passe)`;
 const LABEL = String.raw`(?:user ?-?name|user ?-?id|user|e-?mail(?: address)?|login|account|(?:student|staff|employee|matric\w*) ?(?:id|no\.?|number)|phone)`;
+// "password: x" and "password - x", but not password-label or owner_is_admin
+const IS = String.raw`(?:\s*(?:=>|[=:→–])\s*|\s+(?:is|-)\s+)`;
 // Email: admin@shop.com  Password: admin123
-const TOLD = new RegExp(String.raw`(?<![\w-])${WORD}\s*(?:is|=|:|–|-|→|=>)\s*["'“‘\`(]?([^\s"'”’\`<>]{4,40})`, 'gi');
-const NAMED = new RegExp(String.raw`(?<![\w-])${LABEL}\s*(?:is|=|:|–|-|→|=>)\s*["'“‘\`(]?(${NAME})`, 'gi');
-// admin@shop.com / admin123, or admin:admin123
-const PAIR = new RegExp(String.raw`(?<![\w@./:-])(${NAME})\s*(?:\/|\||:|–|,|\band\b)\s*(?:${WORD}\s*[:=]?\s*)?["'“‘\`]?([^\s"'”’\`<>/|,]{4,40})`, 'gi');
+const TOLD = new RegExp(String.raw`(?<![\w-])${WORD}${IS}["'“‘\`(]?([^\s"'”’\`<>]{4,40})`, 'gi');
+const NAMED = new RegExp(String.raw`(?<![\w-])${LABEL}${IS}["'“‘\`(]?(${NAME})`, 'gi');
+// admin@shop.com / admin123, or admin:admin123. In "Demo: admin@shop.com", the second part is a name.
+const PAIR = new RegExp(String.raw`(?<![\w@./:-])(${NAME})\s*(?:\/|\||:|–|,|\band\b)\s*(?:${WORD}\s*[:=]?\s*)?["'“‘\`]?(?![\w.+-]{1,40}@[\w-]{1,40}\.)([^\s"'”’\`<>/|,]{4,40})`, 'gi');
 const ABOUT_ACCOUNTS = /\b(?:demo|test|sample|default|dummy|trial|guest|try|use|admin)\b[^.!?]{0,60}\b(?:account|log-?in|credential|user|access|sign-?in|password|admin)|\b(?:credentials?|log-?in (?:details|info|with|as|using)|sign-?in (?:with|as|using))\b|\bdemo\b/i;
 const NO_PASSWORD = /^(?:[*•·x.…_-]+|.*(?:[{}[\]<>]|\.\.\.|https?:).*|(?:your|enter|my|the|new|old|some)[_-]?\w*|.*(?:_here|required|optional|forgot|minimum|characters?|example\.com).*)$/i;
 
+// label.password, form.login.password: where a translated text is found
+const IS_KEY = /^[a-z][a-zA-Z]*(?:[._][a-zA-Z]+)*[._](?:passw(?:or)?d|pwd|pass|label|title|text|placeholder|hint)$/;
+
 // Whether this text is a password, and not the next word of a sentence
 export function isTyped(text, name = '') {
-  if (text.length < 4 || text.length > 40 || /\s/.test(text) || NO_PASSWORD.test(text)) return false;
+  if (text.length < 4 || text.length > 40 || /\s/.test(text) || NO_PASSWORD.test(text) || IS_KEY.test(text)) return false;
   if (/^[\d.,:/%+-]+$/.test(text)) return isKnownNumber(text); // 85%, 12/15 and 2026 are no passwords. 123456 is.
   return (/\d/.test(text) && /[a-z]/i.test(text)) || /[a-z][@$!#][a-z\d]/i.test(text) || isGuessed(text, name ? [name] : []);
 }
