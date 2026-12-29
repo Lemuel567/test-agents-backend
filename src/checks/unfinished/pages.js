@@ -363,6 +363,20 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     examineNames(form, fields, about, tell);
   }
 
+  // Without enctype, a form sends the name of a file and not the file itself.
+  function examineFiles(form) {
+    const file = [...below(form), ...(form.attrs.id ? elements.filter((e) => e.attrs.form === form.attrs.id) : [])].find((p) => p.tag === 'input' && /^file$/i.test(p.attrs.type ?? '') && p.attrs.name);
+    if (!file || !hasServer || wiring.isUnsure || deadForms.has(form) || 'enctype' in form.attrs || 'encoding' in form.attrs || 'onsubmit' in form.attrs) return;
+    if (!/^(?:post)$/i.test((form.attrs.method ?? '').trim()) || Object.keys(form.attrs).some((k) => BY_ATTRIBUTE.test(k) && k !== 'form')) return;
+    const buttons = below(form).filter(isButton);
+    if (buttons.some((b) => 'formenctype' in b.attrs || 'onclick' in b.attrs) || lookAt(form, wiring, /^(?:submit|change|click)$/).isAlive || [...buttons, file].some((b) => lookAt(b, wiring, /^(?:click|change|submit)$/).isAlive)) return;
+    if (/new\s+FormData\b|\.ajax(?:Form|Submit)\(/i.test(scriptText())) return;
+    hit('field-not-sent', file, unsure('confirmed'), `The form with the field "${file.attrs.name}" has no enctype="multipart/form-data"`, undefined, {
+      title: 'A form does not send the file that people choose', why: 'Without this setting, the browser only sends the name of the file. The picture or document itself never arrives, and nobody sees a message.',
+      fix: 'Add enctype="multipart/form-data" to the form. It also needs method="post".', example: '<form method="post" enctype="multipart/form-data">\n  <input type="file" name="photo">\n  <button>Send</button>\n</form>',
+    });
+  }
+
   // A script takes what people typed, but nothing keeps the browser from sending the form the old way as well. Then the page starts again from the beginning.
   const deadForms = new Set();
   function examineReload(form) {
@@ -399,12 +413,15 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     return project.files.some((f) => /location\.search|URLSearchParams/.test(f.text) && (f.path === to || f.lang === 'javascript'));
   };
 
+  // A field that only helps to find something in a list on the page. A script reads it, and nobody has to send it.
+  const onlySearches = (f) => Boolean(f.attrs.id) && /filter|search|find|suche|buscar|recherche/i.test(`${f.attrs.id} ${f.attrs.placeholder ?? ''} ${f.attrs['aria-label'] ?? ''} ${f.attrs.class ?? ''}`) && new RegExp(`["'\`#]${f.attrs.id.replace(/\W/g, '\\$&')}["'\`]`).test(`${page.text.replace(/<input\b[^>]*>|<label\b[^>]*>/gi, '')}\n${scriptText()}`);
+
   // Browsers only send fields that have a name.
   function examineNames(form, fields, about, tell) {
     const nameless = fields.filter((f) => !f.attrs.name?.trim() && !Object.keys(f.attrs).some((k) => (/name|for$|field|model|bind/i.test(k) && k !== 'classname') || (isTemplate && !PLAIN.test(k) && !ONLY_SHOWS.test(k))) && !('disabled' in f.attrs));
     if (!nameless.length) return;
     if (nameless.length === fields.length && !below(form).some((p) => p.attrs.name && p.tag !== 'input')) return void tell('dead-form', unsure('confirmed'), `${about}. None of its fields has a name, and without one the browser sends nothing`);
-    for (const f of nameless) hit('field-not-sent', f, unsure('confirmed'), `${f.attrs.placeholder ? `"${shortened(f.attrs.placeholder, 40)}"` : f.attrs.id ? `The field "${shortened(f.attrs.id, 40)}"` : 'This field'} has no name`);
+    for (const f of nameless) if (!onlySearches(f)) hit('field-not-sent', f, unsure('confirmed'), `${f.attrs.placeholder ? `"${shortened(f.attrs.placeholder, 40)}"` : f.attrs.id ? `The field "${shortened(f.attrs.id, 40)}"` : 'This field'} has no name`);
   }
 
   const ids = new Set(elements.flatMap((e) => [e.attrs.id, e.tag === 'a' ? e.attrs.name : null]).filter(Boolean));
@@ -546,7 +563,10 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
   const start = startPageIn(page.text);
   if (start) hit('template-page', 1, 'confirmed', `It still shows the start page of ${start}`);
   for (const el of elements) if (el.tag === 'form') examineForm(el);
-  for (const el of elements) if (el.tag === 'form') examineReload(el);
+  for (const el of elements) if (el.tag === 'form') {
+    examineFiles(el);
+    examineReload(el);
+  }
   for (const el of elements) if (/^(?:ul|ol)$/.test(el.tag)) examineList(el);
   for (const el of elements) {
     if (isButton(el)) examineButton(el);

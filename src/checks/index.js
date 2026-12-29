@@ -9,6 +9,8 @@ import patterns from './text/patterns.js';
 import lookups from './text/lookups.js';
 import unread from './text/unread.js';
 import phone from './phone/index.js';
+import phpExact from './text/php-exact.js';
+import queries from './project/queries.js';
 import structure from './project/structure.js';
 import api from './project/api.js';
 import fitting from './project/fitting.js';
@@ -61,11 +63,13 @@ export const CODE_CHECKS = [
   { check: decisions, step: 'Looking at who decides what', share: 3, shares: true },
   { check: encryption, step: 'Looking at how data is encrypted', share: 1, shares: true },
   { check: ai, step: 'Looking at how the app uses AI', share: 1, shares: true },
+  { check: phpExact, step: 'Looking for PHP code that cannot run', share: 3 },
   { check: secrets, step: 'Looking for passwords and keys', share: 5 },
   { check: privateData, step: 'Looking at what personal data is stored', share: 1 },
   { check: containers, step: 'Reading the Docker and automation files', share: 1 },
   { check: serverSettings, step: 'Reading the server and cloud settings', share: 1 },
   { check: tables, step: 'Reading the database tables', share: 1 },
+  { check: queries, step: 'Comparing the queries with the tables', share: 1 },
   { check: pages, step: 'Checking the pages and styles', share: 6 },
   { check: texts, step: 'Reading the messages of the app', share: 1 },
   { check: upkeep, step: 'Looking for copies and leftovers', share: 4 },

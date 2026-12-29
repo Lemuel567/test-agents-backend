@@ -238,7 +238,6 @@ function checkFile(info, app, project, changed) {
       const target = callsIn(bare, /^header$/)[0]?.args[0] ?? '';
       const from = taintOf(target, 'url');
       if (from && !NOT_IN_LINK.test(from)) hit('open-redirect', line, 'likely', `${from} decides where visitors are sent`);
-      checkExit(list, i, hit);
     }
 
     // redirect($next), redirect()->to($next), $this->redirect($next), new RedirectResponse($next). With "/orders/" in front, it stays on this website.
@@ -416,16 +415,6 @@ function checkShownErrors(list, i, file, project, hit) {
   const value = name ? isSetTo(name) : '';
   const normal = /(['"])(\w+)\1\s*\)?\s*$/.exec(value)?.[2] ?? /^\s*(true|1)\b/i.exec(value)?.[1];
   if (normal && (mode.length ? mode.includes(normal) : /^(?:true|1)$/i.test(normal))) hit('error-details-leak', s.line, 'likely', `${says}, because ${name} is ${/^(?:true|1)$/i.test(normal) ? 'switched on' : `"${normal}"`} unless somebody changes it`, undefined, `define('${name}', ${mode.length ? "'production'" : 'false'});`);
-}
-
-// A login check that sends people away but lets the rest of the page run.
-function checkExit(list, i, hit) {
-  const s = list[i];
-  let k = i + 1;
-  while (list[k] && /^\s*(\$|session_|setcookie|echo)/.test(list[k].code) && list[k].level === s.level) k++;
-  if (/^\s*(exit|die|return)\b/.test(list[k]?.code ?? '') || /\b(exit|die)\b/.test(s.code)) return;
-  const opener = [...list.slice(0, i)].reverse().find((x) => x.end === '{' && x.level < s.level) ?? (/^\s*if\b/.test(s.code) ? s : null);
-  if (opener && /\$_SESSION|\$_COOKIE|is_logged|logged_in|auth/i.test(opener.code) && /!|empty|==\s*(false|null|''|"")|isset/.test(opener.code) && !/^\s*if\s*\(\s*isset\(\s*\$_SESSION/.test(opener.code)) hit('redirect-without-exit', s.line, 'confirmed');
 }
 
 function checkCookie(c, code, line, whole, project, hit) {

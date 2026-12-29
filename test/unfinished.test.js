@@ -141,8 +141,14 @@ cases([
       { 'index.html': page('<form action="/order" method="post"><label>Email <input type="email" name="email"></label><label>Note <input type="text" name="note"></label><button>Order</button></form>') },
       { 'index.html': page('<form action="/order" method="post" id="order"><label>Email <input type="email" name="email"></label><label>Note <input type="text" id="note"></label><button>Order</button></form>\n<script>document.querySelector("#order").addEventListener("submit", (e) => { e.preventDefault(); fetch("/order", { method: "POST", body: document.querySelector("#note").value }); });</script>') },
       { 'index.html': page('<form action="/order" method="post"><label>Email <input type="email" name="email"></label><input type="checkbox" id="show" onclick="toggle()"><button>Order</button></form>\n<script>function toggle() { document.body.classList.toggle("open"); }</script>') },
+      // This field only shortens the list on the page.
+      { 'index.html': page('<form action="/exam" method="post"><label>Title <input type="text" name="title"></label><input id="filter" placeholder="Filter by topic"><label><input type="checkbox" name="q" value="1"> Trees</label><button>Save</button></form>\n<script>document.getElementById("filter").addEventListener("input", (e) => { for (const l of document.querySelectorAll("label")) l.hidden = !l.textContent.includes(e.target.value); });</script>') },
     ],
-    flawed: { 'index.html': page('<form action="/order" method="post"><label>Email <input type="email" name="email"></label><label>Address <input type="text" id="address"></label><button>Order</button></form>') },
+    flawed: [
+      { 'index.html': page('<form action="/order" method="post"><label>Email <input type="email" name="email"></label><label>Address <input type="text" id="address"></label><button>Order</button></form>') },
+      // The script only looks at it.
+      { 'index.html': page('<form action="/order" method="post" id="order"><label>Email <input type="email" name="email"></label><label>Address <input type="text" id="address"></label><button>Order</button></form>\n<script>document.getElementById("address").addEventListener("input", (e) => { e.target.classList.toggle("short", e.target.value.length < 5); });</script>') },
+    ],
   },
   {
     rule: 'dead-link', about: 'a link that leads nowhere',

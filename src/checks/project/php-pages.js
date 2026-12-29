@@ -5,10 +5,8 @@ import { pagesInLists } from '../code/routes-php.js';
 import { createPhpApp } from '../text/php-input.js';
 import { hasRoles, isForAll, isServing, isSignUp } from './php-changes.js';
 import { createReader, INPUT } from './php-flow.js';
+import { hasFrameworkPages } from './php-systems.js';
 
-// In these, one file answers every address and the rest cannot be opened by itself.
-const FRAMEWORK = /"(?:laravel\/framework|laravel\/lumen-framework|symfony\/(?:framework-bundle|symfony)|cakephp\/cakephp|yiisoft\/yii2?|codeigniter4?\/\w+|slim\/slim|laminas\/laminas-mvc|phalcon\/[\w-]+|drupal\/core[\w-]*|roots\/wordpress|johnpbloch\/wordpress\w*|mezzio\/mezzio|flightphp\/core|leafs\/leaf|typo3\/cms-core|joomla\/[\w-]+|craftcms\/cms)"/;
-const WORDPRESS = /^\s*\*?\s*(?:Plugin|Theme) Name\s*:/m;
 // if (!defined('ABSPATH')) exit; and scripts for the command line
 const NOT_A_PAGE = /\bdefined\s*\(\s*['"]\w+['"]\s*\)\s*(?:\)|or\b|\|\|)|\bphp_sapi_name\s*\(|\bPHP_SAPI\b/i;
 const PARTS_FOLDER = /(^|\/)(?:_?(?:includes?|inc|partials?|parts?|templates?|layouts?|libs?|librar(?:y|ies)|classes|class|config|configs|models?|helpers?|functions?|vendor|views?|components?|src|core|lang|languages?|migrations?|seeds?|seeders?|cron|bin|cli|scripts))\//i;
@@ -28,9 +26,7 @@ export const phpPages = (project) => (project.phpPages ??= findPages(project));
 
 function findPages(project) {
   const infos = (project.phpFiles ?? []).filter((i) => !i.file.isExample);
-  if (!infos.length || FRAMEWORK.test(project.packageText) || project.copied.some((c) => c.isSystem && c.label !== 'phpMyAdmin') || project.files.some((f) => f.name === 'artisan' || /^wp-(?:config|load|settings)/.test(f.name))) return [];
-  // A copied stylesheet can name a theme too. A real one stands next to functions.php.
-  if (project.files.some((f) => (/\.php$/.test(f.name) || (f.name === 'style.css' && project.byPath.has(f.path.replace(/style\.css$/, 'functions.php')))) && WORDPRESS.test(f.text.slice(0, 2000)))) return [];
+  if (!infos.length || hasFrameworkPages(project)) return [];
   const app = createPhpApp(infos);
   const reader = createReader(app, infos);
   // Whether visitors can make an account by themselves, and whether accounts differ in what they may do

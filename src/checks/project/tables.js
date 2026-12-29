@@ -7,9 +7,25 @@ const key = (name) => plain(name).toLowerCase().replace(/_/g, '');
 export const singular = (name) => key(name).replace(/ies$/, 'y').replace(/(ss|us)$/, '$1').replace(/([^su])s$/, '$1');
 const ACCOUNTS = /^(?:app|auth|site|shop|my|tbl)?(?:user|account|customer|member|admin|student|teacher|employee|client|patient|seller|buyer|login|person)(?:account|login|model|data|info|entity)?$/;
 const ROUNDS = /^(?:float\d*|double(?:\s*precision)?|real)\b/i;
+const PASSWORDS = ['password', 'passwordhash', 'hashedpassword', 'encryptedpassword', 'passworddigest', 'passwd', 'pass', 'pwd', 'hash'];
+
+// How many letters fit into a column: VARCHAR(50), String(80), length: 60, max_length=128
+const ROOM = /\b(?:n?(?:var)?char(?:acter)?2?(?:\s+varying)?|string|unicode)\s*\(\s*(?:["']\w+["']\s*,\s*)?(?:length\s*=\s*)?(\d+)\s*[),]|\b(?:max_?length|length|size)\s*[=:]\s*(\d+)|@db\.\w*Char\((\d+)\)|\b(?:MaxLength|StringLength)\((\d+)/i;
+const roomIn = (text) => { const m = ROOM.exec(text); return m ? Number(m.slice(1).find(Boolean)) : null; };
+// How long the hash of a password is
+const HASHES = [
+  [/\bPASSWORD_ARGON2|\bargon2\b|\bArgon2PasswordEncoder\b/i, 97, 'Argon2'],
+  [/\bpassword_hash\s*\((?![^;]{0,200}ARGON2)/, 60, 'password_hash()'],
+  [/\bmake_password\s*\(/, 88, 'make_password()'],
+  [/\bPasswordEncoderFactories\b|\bDelegatingPasswordEncoder\b/, 68, 'the password encoder'],
+  [/\bPasswordHasher</, 84, 'PasswordHasher'],
+  [/(?<![\w.])generate_password_hash\s*\([^)\n]*pbkdf2/, 103, 'generate_password_hash()'],
+  [/(?<![\w.])generate_password_hash\s*\((?![^)\n]*pbkdf2)/, 162, 'generate_password_hash()'],
+  [/\bbcrypt(?:js)?\b(?!\w*[-_]\w*strategy)|\bBCrypt\w*\b/i, 60, 'bcrypt'],
+];
 
 // Every table that some file describes: { name, columns: Map(key → { name, type, unique, index, link, line }), file, line, auto, code }.
-// auto: the database makes an index for every link by itself. code: the text that describes the columns.
+// auto: the database makes an index for every link by itself. code: the text that describes the columns. isSql: from a CREATE TABLE. isUnclear: some columns could not be read
 export function tablesOf(project) {
   const tables = [];
   const extras = []; // Indexes that are set somewhere else: { table, columns, unique }
@@ -47,7 +63,10 @@ const READERS = {
 
 // --- SQL ---
 function readSql(file, add, extra) {
-  const text = replaceComments(file.text, /--[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
+  const blank = (m) => m.replace(/[^\n]/g, ' ');
+  // In code, the text can be joined from several parts: "CREATE TABLE users (" + "id INTEGER, " + …
+  const written = file.lang === 'sql' ? file.text : file.text.replace(/(["'`])\s*[+.]\s*\1|(["'])[ \t]*\\?\r?\n[ \t]*\2/g, blank);
+  const text = replaceComments(written, /--[^\n]*/g, blank);
   const isMysql = /ENGINE\s*=|AUTO_INCREMENT|\bmysql/i.test(file.text);
   const cols = (list) => splitArguments(list).map((c) => plain(c.replace(/\(\d+\)|\s+(?:asc|desc)\b/gi, '')));
   for (const m of text.matchAll(/\bcreate\s+table\s+(?:if\s+not\s+exists\s+)?([\w."'`[\]]+)\s*\(/gi)) {
@@ -55,7 +74,7 @@ function readSql(file, add, extra) {
     const end = closing(text, open);
     if (end < 0) continue;
     const columns = new Map();
-    const table = { name: plain(m[1]), columns, line: file.lineAt(m.index), auto: isMysql, code: text.slice(open, end + 1) };
+    const table = { name: plain(m[1]), columns, line: file.lineAt(m.index), auto: isMysql, isSql: true, code: text.slice(open, end + 1) };
     let at = open + 1;
     const later = [];
     for (const part of splitArguments(text.slice(open + 1, end))) {
@@ -70,7 +89,8 @@ function readSql(file, add, extra) {
         continue;
       }
       const c = /^(["'`[]?[\w$]+["'`\]]?)\s+([\s\S]+)$/.exec(part);
-      if (c) columns.set(key(c[1]), { name: plain(c[1]), type: c[2], unique: /\bunique\b|\bprimary\s+key\b/i.test(c[2]), index: /\bunique\b|\bprimary\s+key\b/i.test(c[2]), link: /\breferences\b/i.test(c[2]), line: file.lineAt(index) });
+      if (c) columns.set(key(c[1]), { name: plain(c[1]), type: c[2], unique: /\bunique\b|\bprimary\s+key\b/i.test(c[2]), index: /\bunique\b|\bprimary\s+key\b/i.test(c[2]), link: /\breferences\b/i.test(c[2]), room: roomIn(c[2]), line: file.lineAt(index) });
+      else table.isUnclear = true;
     }
     for (const act of later) act();
     if (columns.size) add(table);
@@ -88,7 +108,7 @@ function readPrisma(file, add) {
     const columns = new Map();
     const table = { name: m[1], columns, line: file.lineAt(m.index), auto, code: m[2] };
     const start = m.index + m[0].indexOf('{') + 1;
-    for (const c of m[2].matchAll(/^[ \t]*(\w+)[ \t]+(\w+)([?\]\[]*)([^\n]*)$/gm)) if (!c[3].includes('[')) columns.set(key(c[1]), { name: c[1], type: c[2], unique: /@(unique|id)\b/.test(c[4]), index: /@(unique|id)\b/.test(c[4]), line: file.lineAt(start + c.index + c[0].search(/\S/)) });
+    for (const c of m[2].matchAll(/^[ \t]*(\w+)[ \t]+(\w+)([?\]\[]*)([^\n]*)$/gm)) if (!c[3].includes('[')) columns.set(key(c[1]), { name: c[1], type: c[2], unique: /@(unique|id)\b/.test(c[4]), index: /@(unique|id)\b/.test(c[4]), room: roomIn(c[4]), line: file.lineAt(start + c.index + c[0].search(/\S/)) });
     for (const c of m[2].matchAll(/@relation\([^)]*fields:\s*\[\s*(\w+)/g)) { const own = columns.get(key(c[1])); if (own) own.link = true; }
     for (const c of m[2].matchAll(/@@(unique|index|id)\(\s*(?:fields:\s*)?\[([^\]]*)\]/g)) mark(table, { columns: c[2].split(',').map((x) => x.replace(/\(.*$/, '').trim()), unique: c[1] !== 'index' });
     add(table);
@@ -111,7 +131,7 @@ function readScript(file, add, extra) {
       const c = /^["']?(\w+)["']?\s*:\s*([\s\S]+)$/.exec(part);
       if (!c) continue;
       const isUnique = /\bunique\s*:(?!\s*false)|\.unique\(|\bprimaryKey\b/.test(c[2]);
-      columns.set(key(c[1]), { name: c[1], type: /\b(FLOAT|DOUBLE|REAL)\b/.exec(c[2])?.[1] ?? /\b(real|doublePrecision|double|float)\(/.exec(c[2])?.[1]?.replace('P', ' p') ?? '', unique: isUnique, index: isUnique || /\bindex\s*:(?!\s*false)/.test(c[2]), link: /\breferences\b/.test(c[2]), ref: /\bref\s*:/.test(c[2]), line: file.lineAt(index) });
+      columns.set(key(c[1]), { name: c[1], type: /\b(FLOAT|DOUBLE|REAL)\b/.exec(c[2])?.[1] ?? /\b(real|doublePrecision|double|float)\(/.exec(c[2])?.[1]?.replace('P', ' p') ?? '', unique: isUnique, index: isUnique || /\bindex\s*:(?!\s*false)/.test(c[2]), link: /\breferences\b/.test(c[2]), ref: /\bref\s*:/.test(c[2]), room: more.mongo ? null : roomIn(c[2]), line: file.lineAt(index) });
     }
     if (columns.size) add({ name, columns, line: file.lineAt(open), auto: false, code: text.slice(open, end + 1), ...more });
     return end;
@@ -142,7 +162,7 @@ function readScript(file, add, extra) {
     const columns = new Map();
     for (const c of text.slice(open + 1, end).matchAll(/((?:@\w+\((?:[^()]|\([^()]*\))*\)\s*){1,20})(?:(?:public|private|readonly)\s+)*(\w+)[?!]?\s*:\s*(\w+)/g)) {
       const isUnique = /unique\s*:\s*true|@PrimaryGeneratedColumn|@PrimaryColumn|@Index\([^)]{0,300}unique/.test(c[1]);
-      columns.set(key(c[2]), { name: c[2], type: /["'](float\d?|double(?: precision)?|real)["']/i.exec(c[1])?.[1] ?? '', unique: isUnique, index: isUnique || /@Index\(/.test(c[1]), line: file.lineAt(open + 1 + c.index) });
+      columns.set(key(c[2]), { name: c[2], type: /["'](float\d?|double(?: precision)?|real)["']/i.exec(c[1])?.[1] ?? '', unique: isUnique, index: isUnique || /@Index\(/.test(c[1]), room: roomIn(c[1].replace(/@M(?:ax|in)Length\([^)]*\)/g, '')), line: file.lineAt(open + 1 + c.index) });
     }
     if (columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: false, code: text.slice(open, end + 1) });
     for (const x of m[1].matchAll(/@(Unique|Index)\(\s*(?:["']\w+["']\s*,\s*)?\[([^\]]*)\]([^)]*)\)/g)) extra({ table: m[2], columns: x[2].split(',').map(plain), unique: x[1] === 'Unique' || /unique\s*:\s*true/.test(x[3]) });
@@ -162,7 +182,7 @@ function readPython(file, add, extra) {
     for (const c of body.matchAll(/^[ \t]+(\w+)[ \t]*(?::[^=\n]+)?=[ \t]*((?:\w+\.)*(?:Column|mapped_column|Field|\w+Field|ForeignKey))\(([\s\S]*?)\)[ \t]*$/gm)) {
       const isUnique = /\b(?:unique|primary_key)\s*=\s*True/.test(c[3]);
       const type = /FloatField$/.test(c[2]) ? 'float' : /^\s*(?:["']\w+["']\s*,\s*)?(?:\w+\.)*(Float|REAL|DOUBLE\w*|Double)\b/.exec(c[3])?.[1] ?? '';
-      columns.set(key(c[1]), { name: c[1], type, unique: isUnique, index: isUnique || /\bindex\s*=\s*True|db_index\s*=\s*True/.test(c[3]) || /models\./.test(c[2]), link: /ForeignKey\(/.test(c[3]), line: file.lineAt(from + c.index + c[0].search(/\S/)) });
+      columns.set(key(c[1]), { name: c[1], type, unique: isUnique, index: isUnique || /\bindex\s*=\s*True|db_index\s*=\s*True/.test(c[3]) || /models\./.test(c[2]), link: /ForeignKey\(/.test(c[3]), room: roomIn(`${c[2].split('.').at(-1)}(${c[3]})`), line: file.lineAt(from + c.index + c[0].search(/\S/)) });
     }
     if (columns.size) add({ name: m[1], columns, line: file.lineAt(m.index), auto: /mysql/i.test(file.text), code: body });
     for (const x of body.matchAll(/\b(UniqueConstraint|Index)\(([^)]*)\)/g)) { const cols = [...x[2].matchAll(/["'](\w+)["']/g)].map((c) => c[1]); extra({ table: m[1], columns: x[1] === 'Index' ? cols.slice(1) : cols.filter((c) => columns.has(key(c))), unique: x[1] === 'UniqueConstraint' || /unique\s*=\s*True/.test(x[2]) }); }
@@ -185,7 +205,7 @@ function readLaravel(file, add, extra) {
         continue;
       }
       const isUnique = /->unique\(/.test(c[3]);
-      columns.set(key(c[2]), { name: c[2], type: /^(float|double)$/.test(c[1]) ? c[1] : '', unique: isUnique, index: isUnique || /->index\(|->constrained\(/.test(c[3]) || /^foreignIdFor/.test(c[1]), line: file.lineAt(open + 1 + c.index) });
+      columns.set(key(c[2]), { name: c[2], type: /^(float|double)$/.test(c[1]) ? c[1] : '', unique: isUnique, index: isUnique || /->index\(|->constrained\(/.test(c[3]) || /^foreignIdFor/.test(c[1]), room: roomIn(c[0]), line: file.lineAt(open + 1 + c.index) });
     }
     for (const c of body.matchAll(/\$table->(unique|index)\(\s*\[([^\]]*)\]/g)) extra({ table: m[2], columns: c[2].split(',').map(plain), unique: c[1] === 'unique' });
     if (m[1] === 'create' && columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: true, code: body });
@@ -225,7 +245,7 @@ function readRails(file, add, extra, project) {
 const fieldsOf = (text, open, pattern, file, read) => {
   const end = closing(text, open);
   const columns = new Map();
-  if (end > 0) for (const c of text.slice(open + 1, end).matchAll(pattern)) { const { name, unique } = read(c); columns.set(key(name), { name, type: '', unique, index: unique, line: file.lineAt(open + 1 + c.index + c[0].search(/\S/)) }); }
+  if (end > 0) for (const c of text.slice(open + 1, end).matchAll(pattern)) { const { name, unique } = read(c); columns.set(key(name), { name, type: '', unique, index: unique, room: roomIn(c[0]), line: file.lineAt(open + 1 + c.index + c[0].search(/\S/)) }); }
   return columns;
 };
 
@@ -291,6 +311,25 @@ function emptiesIn(file) {
   return null;
 }
 
+// The one way in which the app hashes passwords, or null: { length, by, isSure }
+function hashOf(project) {
+  const code = project.codeText;
+  if (/\b(?:md5|sha1|sha256|sha512)\s*\([^;\n]{0,60}pass/i.test(code) || project.files.some((f) => f.lang === 'sql' && /\b(?:modify|change|alter\s+column)\b[^;,]*\bpass/i.test(f.text))) return null;
+  const found = HASHES.filter(([pattern]) => pattern.test(code));
+  if (found.length !== 1) return null;
+  const others = /mysql|mariadb|postgres|psycopg|\bpg\b|sqlserver|mssql|DATABASE_URL/i.test(code) || project.files.some((f) => f.lang === 'sql');
+  if (/sqlite/i.test(code) && !others) return null; // SQLite does not count letters.
+  let [[, length, by]] = found;
+  if (length === 162 && /\bwerkzeug\s*[=~]=\s*(?:[01]\.|2\.[0-2]\b)/i.test(project.packageText)) length = 103; // Older versions made shorter ones.
+  return { length, by, isSure: !/sqlite/i.test(code) && length !== 162 };
+}
+const TOO_SHORT = {
+  title: 'The hashed passwords do not fit into the database',
+  why: 'A hash always has the same length, no matter how short the password is. Some databases cut off what does not fit, and then nobody can log in. Others refuse it, and then nobody can sign up.',
+  fix: 'Give the column room for 255 letters. That is enough for every kind of hash.',
+  example: 'ALTER TABLE users MODIFY password VARCHAR(255) NOT NULL;',
+};
+
 const known = new WeakMap();
 export const tablesIn = (project) => known.get(project) ?? known.set(project, tablesOf(project)).get(project);
 
@@ -310,6 +349,7 @@ export default {
     // The same table can be described more than once: in a migration and in a model.
     const isSet = (t, name, what) => tables.some((x) => singular(x.name) === singular(t.name) && x.columns.get(name)?.[what]);
     const told = new Set();
+    const hash = hashOf(project);
     for (const t of tables) {
       for (const c of t.columns.values()) {
         if (MONEY_NAME.test(c.name) && ROUNDS.test(c.type)) report({ rule: 'money-rounding', file: t.file, line: c.line, certainty: 'likely', note: `"${c.name}" of ${t.name} is a ${c.type.split(/[\s(]/)[0].toLowerCase()}` });
@@ -317,15 +357,19 @@ export default {
         if (t.mongo && c.ref && !c.index && !isSet(t, key(c.name), 'index') && new RegExp(`\\b${t.name}\\.(?:find|findOne|countDocuments|deleteMany|updateMany)\\(\\s*\\{\\s*["']?${c.name}\\b`).test(project.codeText)) once(t, c, 'column-no-index', `"${c.name}" of ${t.name}`);
       }
       const name = singular(t.name);
-      if (!ACCOUNTS.test(name) || t.isPart || !['password', 'passwordhash', 'hashedpassword', 'encryptedpassword', 'passworddigest', 'passwd', 'pass', 'pwd', 'hash'].some((p) => t.columns.has(p))) continue;
+      if (!ACCOUNTS.test(name) || t.isPart || !PASSWORDS.some((p) => t.columns.has(p))) continue;
+      const short = PASSWORDS.map((p) => t.columns.get(p)).find((c) => c?.room);
+      if (hash && short && short.room < hash.length && !tables.some((x) => singular(x.name) === name && x.columns.get(key(short.name))?.room >= hash.length)) {
+        once(t, short, 'login-never-works', `"${short.name}" of "${t.name}" has room for ${short.room} letters, but what ${hash.by} gives is ${hash.length} letters long`, hash.isSure ? 'confirmed' : 'likely', TOO_SHORT);
+      }
       const by = ['email', 'emailaddress', 'mail', 'username', 'login'].map((n) => t.columns.get(n)).filter(Boolean);
       if (by.length && !by.some((c) => isSet(t, key(c.name), 'unique'))) once(t, by[0], 'email-not-unique', by[0].pair ? `Only ${by[0].pair.join(' and ')} together are unique in "${t.name}". The same "${by[0].name}" can still be used twice` : `Nothing in "${t.name}" stops two accounts with the same "${by[0].name}"`);
     }
-    function once(t, c, rule, note) {
+    function once(t, c, rule, note, certainty = 'likely', more = {}) {
       const k = `${rule}|${singular(t.name)}|${key(c.name)}`;
       if (told.has(k)) return;
       told.add(k);
-      report({ rule, file: t.file, line: c.line, certainty: 'likely', note });
+      report({ rule, file: t.file, line: c.line, certainty, note, ...more });
     }
   },
 };
