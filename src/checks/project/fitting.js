@@ -49,7 +49,7 @@ function findMissingNames(project, report) {
     const file = project.byPath.get(path);
     if (!file || file.isTest || file.isExample || file.isBuilt) continue;
     const told = new Set();
-    for (const { module, name, line } of f.asksFor ?? []) {
+    for (const { module, name, line, isUnused } of f.asksFor ?? []) {
       const there = project.resolveImport(path, module);
       if (!there || !isScript(there) || there.path === path || there.isBuilt) continue;
       const has = handedOut(project, there.path);
@@ -63,7 +63,15 @@ function findMissingNames(project, report) {
       const how = has.kind === 'none' ? `${from} hands out nothing. It needs ${/\brequire\s*\(/.test(there.text) || name === '*' ? 'module.exports = …' : 'an export'}`
         : name === 'default' ? `${from} has no default export${others.length ? `. Write import { ${others[0]} } from …` : ''}`
           : `${from} does not hand out "${shorten(name, 40)}"${has.names.has('default') && !others.length ? `. Write import ${shorten(name, 40)} from …` : ''}`;
-      report({
+      // With require(), a missing name is just empty. The app only fails when something uses it.
+      if (isUnused) report({
+        rule: 'broken-import', file: path, line, certainty: 'confirmed', severity: 'low', note: `${how}, and nothing uses the name here`,
+        title: 'A file asks for something that does not exist, but does not use it',
+        why: 'Nothing breaks yet. It looks like something that was planned and never written, or like a leftover.',
+        fix: 'Write the missing part and use it, or remove the name from this line.',
+        example: "// controllers/users.js\nexports.removeUser = async (req, res) => { … };\n\n// routes/users.js\nrouter.delete('/:id', protect, removeUser);",
+      });
+      else report({
         rule: 'broken-import', file: path, line, certainty: 'confirmed', note: how,
         title: 'A file asks another one for something that it does not hand out',
         why: 'The name is missing in the other file. The app stops when it loads, or the value is empty and the code fails as soon as it uses it.',

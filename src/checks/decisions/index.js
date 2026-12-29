@@ -2,6 +2,7 @@
 import { createGuard } from '../guard.js';
 import { signUpPlace } from '../project/leaving.js';
 import { checkAnswers, checkPeople } from './answers.js';
+import { checkByAddress } from './by-address.js';
 import { checkCodeLimit, checkCodes } from './codes.js';
 import { checkDoors } from './doors.js';
 import { checkOnePerPerson, checkRightAnswers, checkScore, checkTimeLimit } from './exams.js';
@@ -41,6 +42,7 @@ export default {
       guard.run(fn.file.path, () => {
         checkCodes(fn, context);
         checkFailing(fn, context);
+        checkByAddress(fn, context);
         checkRoles(fn, context);
         checkIdentity(fn, context);
         checkPasswordChange(fn, context);

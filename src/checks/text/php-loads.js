@@ -5,6 +5,7 @@ const START = /__DIR__|\bdirname\s*\(\s*(?:__FILE__|__DIR__|dirname\s*\(\s*(?:__
 const LOOKS_FIRST = /\b(?:file_exists|is_file|is_readable|stream_resolve_include_path)\s*\(/;
 // Packages that a tool puts there, and parts of WordPress and other systems
 const FROM_TOOLS = /(?:^|\/)(?:vendor|node_modules|bootstrap\/cache|storage\/framework|wp-(?:admin|includes|content))\/|(?:^|\/)(?:autoload|wp-[\w-]+)\.php$/i;
+const NOT_YET = /^\s*(?:else\s*)?if\s*\(\s*!\s*isset\s*\(\s*\$(\w+)\s*\)\s*\)\s*\{?\s*$/;
 const SETTINGS = /conf|setting|\benv|db|database|connect|conn|secret|credential|constants|local/i;
 
 /** infos: every PHP file, as readPhp() gives it. */
@@ -27,11 +28,12 @@ export function findMissingFiles(infos, project, report) {
       if (found.some((p) => `/${p}`.endsWith(`/${end}`))) return;
       if (found.length === 1) return void report({ rule: 'wrong-case-import', file: info.file.path, line: s.line, certainty: 'confirmed', note: `It says "${end}", but the file is "${found[0].slice(-end.length)}"` });
       const known = missing.get(end);
-      if (known) known.count++;
-      else missing.set(end, { info, s, isSure, count: 1, full: fullPath(info.file.path, path) });
+      const spare = NOT_YET.exec(info.list[i - 1]?.code ?? '')?.[1] ?? null;
+      if (known) Object.assign(known, { count: known.count + 1, spare: known.spare && spare });
+      else missing.set(end, { info, s, isSure, spare, count: 1, full: fullPath(info.file.path, path) });
     });
   }
-  for (const [end, { info, s, isSure, count, full }] of missing) {
+  for (const [end, { info, s, isSure, spare, count, full }] of missing) {
     if (isExplained(end, project)) continue;
     const name = end.split('/').at(-1);
     const more = count > 1 ? `, and ${count - 1} more ${count > 2 ? 'places load' : 'place loads'} it too` : '';
@@ -42,6 +44,7 @@ export function findMissingFiles(infos, project, report) {
       why: 'Git leaves this file out, which is right when a password stands in it. But whoever gets the code cannot start the app, and nothing says what has to be in the file.',
       fix: `Add an example without the real values, such as ${name.replace(/(\.\w+)$/, '.example$1')}, and say in the README that people have to copy it.`,
     });
+    else if (spare) report({ ...place, certainty: 'potential', note: `"${end}" is not in the project. It is only loaded when $${spare} has no value yet${more}` });
     else report({ ...place, certainty: isSure && !SETTINGS.test(name) ? 'confirmed' : 'likely', note: `"${end}" is not in the project${more}` });
   }
 }

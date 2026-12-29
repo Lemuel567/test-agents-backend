@@ -144,6 +144,13 @@ var changed = await db.Accounts.Where(a => a.Id == id && a.Balance >= amount)
 [Authorize]
 [HttpDelete("posts/{id}")]
 
+== login-check-by-address
+if (!context.Request.Path.StartsWithSegments("/login") && context.User.Identity?.IsAuthenticated != true)
+{
+    context.Response.Redirect("/login");
+    return;
+}
+
 == admin-no-role-check
 [Authorize(Roles = "Admin")]
 

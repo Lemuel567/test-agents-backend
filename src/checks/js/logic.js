@@ -1,5 +1,5 @@
 // Flaws in the rules of the app itself: who sets the price, what amounts are allowed, and how logging in works.
-import { FREE_AMOUNT, inOneStep, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, readFirst, REVEALS, STOCK } from '../names.js';
+import { FREE_AMOUNT, HOW_MANY, inOneStep, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, readFirst, REVEALS, STOCK } from '../names.js';
 import { calleeName, codeOf, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
 
 const ARITHMETIC = /^(Number|parseInt|parseFloat|round|floor|ceil|toFixed|String|toString|abs|BigInt)$/;
@@ -17,25 +17,30 @@ export function logicRules({ src, taint, hit, file, project, text }) {
   const textOf = (node) => codeOf(src, node);
 
   // The value a visitor sent, when it reaches `node` through nothing but arithmetic: Math.round(req.body.amount * 100).
-  function sentNumber(node, depth = 0) {
+  // With isPrice, a sent number of pieces is left out: product.price * req.body.quantity is no price from the browser.
+  function sentNumber(node, isPrice = false, depth = 0) {
+    const next = (x) => sentNumber(x, isPrice, depth + 1);
     const n = unwrap(node);
     if (!n || depth > 8) return null;
-    if (n.type === 'BinaryExpression') return sentNumber(n.left, depth + 1) ?? sentNumber(n.right, depth + 1);
-    if (n.type === 'LogicalExpression') return sentNumber(n.left, depth + 1) ?? sentNumber(n.right, depth + 1);
-    if (n.type === 'UnaryExpression') return sentNumber(n.argument, depth + 1);
-    if (n.type === 'TemplateLiteral') return n.expressions.length === 1 ? sentNumber(n.expressions[0], depth + 1) : null;
+    if (n.type === 'BinaryExpression') {
+      const isAmount = (x) => x && !(isPrice && n.operator === '*' && [...x.name.split('|'), x.from.split('.').at(-1)].some((name) => HOW_MANY.test(name)));
+      return [n.left, n.right].map(next).find(isAmount) ?? null;
+    }
+    if (n.type === 'LogicalExpression') return next(n.left) ?? next(n.right);
+    if (n.type === 'UnaryExpression') return next(n.argument);
+    if (n.type === 'TemplateLiteral') return n.expressions.length === 1 ? next(n.expressions[0]) : null;
     if (n.type === 'CallExpression') {
       const name = calleeName(n) ?? '';
       if (name === 'reduce') return sentPrices(n);
       if (!ARITHMETIC.test(name)) return null;
-      return sentNumber(name === 'toFixed' || name === 'toString' ? receiverOf(n) : n.arguments[0], depth + 1);
+      return next(name === 'toFixed' || name === 'toString' ? receiverOf(n) : n.arguments[0]);
     }
     if (n.type !== 'Identifier' && n.type !== 'MemberExpression') return null;
     // A total that was worked out from sent products is fine. So look at how it was made first.
     const def = n.type === 'Identifier' ? findVariable(n)?.defs[0] : null;
     if (def?.type === 'Variable' && def.node.id.type === 'Identifier' && def.node.init) {
-      const sent = sentNumber(def.node.init, depth + 1);
-      return sent && { ...sent, name: n.name };
+      const sent = next(def.node.init);
+      return sent && { ...sent, name: `${sent.name}|${n.name}` }; // const change = -(price * quantity): a check of either one counts
     }
     const t = taintOf(n);
     return t && /^(body|query|params|message)$/.test(t.kind) ? { from: named(t), name: last(n), isSentOn: Boolean(t.via) } : null;
@@ -55,7 +60,7 @@ export function logicRules({ src, taint, hit, file, project, text }) {
   }
 
   const around = (node) => textOf(enclosingFunction(node)) || text;
-  const comparedWithPrice = (node, { name, isSentOn }) => new RegExp(`\\b${name}\\b\\)?\\s*[!=]==?\\s*[\\w.$()]*(price|total|amount|cost)|(price|total|amount|cost)\\w*\\)?\\s*[!=]==?\\s*[\\w.$()]*\\b${name}\\b`, 'i').test(isSentOn ? project.codeText : around(node));
+  const comparedWithPrice = (node, { name, isSentOn }) => new RegExp(`\\b(?:${name})\\b\\)?\\s*[!=]==?\\s*[\\w.$()]*(price|total|amount|cost)|(price|total|amount|cost)\\w*\\)?\\s*[!=]==?\\s*[\\w.$()]*\\b(?:${name})\\b`, 'i').test(isSentOn ? project.codeText : around(node));
 
   function findSentPrice(object, depth = 0) {
     const o = unwrap(object);
@@ -66,7 +71,7 @@ export function logicRules({ src, taint, hit, file, project, text }) {
       if (p.type !== 'Property') continue;
       const key = keyName(p) ?? '';
       if (PRICE.test(key) || key === 'value') {
-        const sent = sentNumber(p.value);
+        const sent = sentNumber(p.value, true);
         if (sent) return { ...sent, key, node: p };
       }
       const inner = /^(data|price_data|line_items|purchase_units|amount|transaction|purchase|\$set)$/.test(key) ? findSentPrice(p.value, depth + 1) : null;
@@ -92,10 +97,10 @@ export function logicRules({ src, taint, hit, file, project, text }) {
 
   // --- Balances and stock ---
   const hasMinimum = (node, { name, isSentOn }) => {
-    const v = `\\b${name}\\b\\)?`;
+    const v = `\\b(?:${name})\\b\\)?`;
     const area = isSentOn ? project.codeText : around(node); // The file that sent it may have looked already.
-    return new RegExp(`${v}\\s*(<=?|>=?)\\s*(0|1|MIN\\w*|min\\w*)|(0|1)\\s*(<=?|>=?)\\s*\\(?\\w*\\(?${v}`).test(area) || /Math\.abs\(/.test(around(node))
-      || new RegExp(`\\b${name}\\b['"]?\\]?[^;\\n]{0,120}(positive|\\bmin\\w*\\s*[(:]|minimum|isInt\\(|gt\\(0)`, 'i').test(project.codeText);
+    return new RegExp(`${v}\\s*(<=?|>=?)\\s*([01](?:\\.0*)?(?![\\w.])|MIN\\w*|min\\w*)|(?<![\\w.])[01]\\s*(<=?|>=?)\\s*\\(?\\w*\\(?${v}`).test(area) || /Math\.abs\(/.test(around(node))
+      || new RegExp(`\\b(?:${name})\\b['"]?\\]?[^;\\n]{0,120}(positive|\\bmin\\w*['"]?\\s*[(:](?!\\s*-)|minimum(?!['"]?\\s*[(:])|isInt\\(|gt\\(0)`, 'i').test(project.codeText);
   };
 
   function checkAmount(node, value) {

@@ -108,6 +108,13 @@ export default {
     fix: 'Let each thing count once for each person: look for an earlier result first, and give the table a unique index. If people may try again, let the ranking only count their best result.',
     example: 'resultSchema.index({ user: 1, quiz: 1 }, { unique: true });\n\nif (await Result.exists({ user: req.user.id, quiz: quizId })) {\n  return res.status(409).json({ message: \'You have handed this in already\' });\n}',
   },
+  'login-check-by-address': {
+    field, severity: 'high', cwe: 'CWE-302', cvss: V('AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N'),
+    title: 'The login check can be skipped with a changed address',
+    why: 'Whether the app asks for a login depends on the address that was opened. Visitors write that address themselves and can add to it, so a protected page can look like the login page. Then nobody asks for a login.',
+    fix: 'Do not let the whole address decide. Compare the path that the server itself goes by, as a whole and without what visitors can add. Even better: ask for the login on every page that needs one, and not everywhere else.',
+    example: "const OPEN = ['/login', '/register'];\napp.use((req, res, next) => {\n  if (OPEN.includes(req.path) || req.session.user) return next();\n  res.redirect('/login');\n});",
+  },
   'role-never-asked': {
     field, severity: 'high', cwe: 'CWE-862', cvss: V('AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:H/A:N'),
     title: 'People have roles, but the server never asks for them',

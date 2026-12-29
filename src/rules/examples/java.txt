@@ -197,6 +197,18 @@ PreparedStatement stmt = connection.prepareStatement(
 @DeleteMapping("/posts/{id}")
 public void deletePost(@PathVariable Long id) { … }
 
+== login-check-by-address
+http.authorizeHttpRequests(auth -> auth
+    .requestMatchers("/login", "/css/**").permitAll()
+    .anyRequest().authenticated());
+
+== [servlet] login-check-by-address
+Set<String> open = Set.of("/login", "/register");
+if (!open.contains(request.getServletPath()) && session.getAttribute("userId") == null) {
+    response.sendRedirect("login");
+    return;
+}
+
 == [servlet] no-login-check
 if (request.getSession().getAttribute("userId") == null) {
     response.sendError(401);

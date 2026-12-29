@@ -261,6 +261,19 @@ if (empty($_SESSION['user_id'])) {
     exit;
 }
 
+== login-check-by-address
+session_start();
+// SCRIPT_NAME is the file that really runs. Visitors cannot add anything to it.
+if (basename($_SERVER['SCRIPT_NAME']) !== 'login.php' && empty($_SESSION['user_id'])) {
+    header('Location: login.php');
+    exit;
+}
+
+== [laravel] login-check-by-address
+Route::middleware('auth')->group(function () {
+    Route::get('/orders', [OrderController::class, 'index']);
+});
+
 == [laravel] no-login-check
 Route::delete('/posts/{post}', [PostController::class, 'destroy'])->middleware('auth');
 

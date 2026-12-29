@@ -33,6 +33,11 @@ const NOTHING = /^\s*(?:null|false|0|''|""|'0'|"0"|array\s*\(\s*\)|\[\s*\]|['"](
 const ENDS = /^\s*(?:exit|die|throw|wp_die|abort|show_404)\b/i;
 const SENDS_AWAY = /\bheader\s*\(\s*['"]\s*(?:Location|HTTP\/[\d.]+\s+40[13]|Refresh)|\bhttp_response_code\s*\(\s*(?:30|40)\d|(?<![\w$])(?:redirect\w*|go_?to|wp_redirect)\s*\(|(?:->|::)redirect\w*\s*\(|\blocation\s*(?:\.\s*(?:href|replace|assign)\s*)?[=(]|http-equiv\s*=\s*\\?['"]?refresh/i;
 
+// if (basename($_SERVER['PHP_SELF']) !== 'login.php' && …): a part of many pages asks which of them is open.
+const OWN_ADDRESS = /\$_SERVER\s*\[\s*['"](?:PHP_SELF|SCRIPT_NAME|SCRIPT_FILENAME|REQUEST_URI)['"]\s*\]/;
+const COMMA = /,/y;
+const textIn = (code) => /^\s*(['"])([^'"]+)\1\s*$/.exec(code)?.[2].toLowerCase() ?? null;
+
 export const SQL_WRITE = /\b(delete\s+from|update|insert\s+(?:ignore\s+)?into|replace\s+into|truncate(?:\s+table)?|drop\s+table(?:\s+if\s+exists)?)\s+[`"'[]?(?:\{?\$\w+\}?)?([\w.-]*)[`"'\]]?/i;
 const OTHER_WRITE = /(\$\w+(?:->\w+)*->|\b[A-Z]\w*::)(delete|update|insert|save|create|remove|destroy|store|add)(?:[A-Z_]\w*)?\s*\(|(?<![\w>$:])(unlink|rmdir|move_uploaded_file)\s*\(/;
 const NOT_DATA = /date|time|format|dom|doc|xml|img|image|pdf|mail|session|form|hash|ctx|zip|cart|log|cache|valid|err|msg|message|template|tpl|view|table|excel|sheet|qr|html|menu|node|element|curl|response|request|router|app(?:->|$)/i;
@@ -231,10 +236,40 @@ export function createReader(app, infos) {
     return single(x, scope, next);
   }
 
+  // Does this hold the name of the open page? $_SERVER['PHP_SELF'], or a variable that got its value from there
+  function isOwnAddress(code, { seen }) {
+    if (OWN_ADDRESS.test(code)) return true;
+    const name = /^\s*\$(\w+)\s*$/.exec(code)?.[1];
+    return Boolean(name) && [...seen].some((i) => OWN_ADDRESS.test(new RegExp(`\\$${name}\\s*=(?!=)[^;]*`).exec(i.whole)?.[0] ?? ''));
+  }
+  const isOpen = (name, { entry }) => {
+    const path = `/${entry.file.path}`.toLowerCase();
+    const full = `/${name.replace(/^\//, '')}`;
+    return path.endsWith(full) || path.endsWith(`${full}.php`) || (full.split('/').length > 2 && full.endsWith(path));
+  };
+
+  // in_array($current_page, ['login.php', 'help.php']), strpos($_SERVER['REQUEST_URI'], 'login'): true, false, or null for other questions
+  function asksForPage(x, scope) {
+    const call = scope.entry ? /^\s*(in_array|strpos|stripos|str_contains|strstr)\s*\(/i.exec(x.bare) : null;
+    if (!call) return null;
+    const [first, second] = split(cut(x, call[0].length, x.bare.lastIndexOf(')')), COMMA);
+    if (!second || !isOwnAddress(first.code, scope)) return null;
+    if (!/^in_array$/i.test(call[1])) {
+      const part = textIn(second.code);
+      return part && `/${scope.entry.file.path}`.toLowerCase().includes(part);
+    }
+    const kept = /^\s*\$(\w+)\s*$/.exec(second.code)?.[1];
+    const list = kept ? [...scope.seen].map((i) => new RegExp(`\\$${kept}\\s*=\\s*(?:\\[|array\\s*\\()([^\\])]*)`, 'i').exec(i.whole)?.[1]).find(Boolean) : /^\s*(?:\[|array\s*\()([^\])]*)/i.exec(second.code)?.[1];
+    if (!list) return null;
+    return [...list.matchAll(/(['"])([^'"]+)\1/g)].some((m) => isOpen(m[2].toLowerCase(), scope));
+  }
+
   // One question without "and", "or" and "not"
   function single(x, scope, next) {
     const sides = split(x, COMPARE);
     if (sides.length === 2) return compared(sides, scope, next);
+    const page = asksForPage(x, scope);
+    if (page !== null) return page ? 'yes' : 'no';
     if (!about(x, scope).login) return SENT_KEY.test(x.code) && /\bhash_equals\s*\(/.test(x.bare) && !/_SESSION/.test(x.code) ? 'no' : 'maybe';
     if (/^\s*(?:empty|is_null)\s*\(/i.test(x.bare)) return 'yes';
     const plain = /^\s*\$(\w+)\s*$/.exec(x.bare);
@@ -249,6 +284,14 @@ export function createReader(app, infos) {
     const [mine, other, isTurned] = about(a, scope).login ? [a, b, false] : [b, a, true];
     const isEqual = /^={2,3}$/.test(how);
     const isDifferent = /^(?:!==?|<>)$/.test(how);
+    if (scope.entry && (isEqual || isDifferent)) {
+      for (const [p, q] of [[a, b], [b, a]]) {
+        const name = isOwnAddress(p.code, scope) ? textIn(q.code) : null;
+        if (name) return isOpen(name, scope) === isEqual ? 'yes' : 'no'; // $current_page !== 'login.php'
+        const page = /^\s*false\s*$/i.test(q.code) ? asksForPage(p, scope) : null;
+        if (page !== null) return page === isDifferent ? 'yes' : 'no'; // strpos($_SERVER['REQUEST_URI'], 'login') === false
+      }
+    }
     if (!about(mine, scope).login) {
       // if ($password == $row['password']), if ($_GET['key'] !== CRON_KEY)
       const isPassword = [[a, b], [b, a]].some(([p, q]) => PASSWORDS.test(p.code) && !STORED_PASSWORD.test(p.code) && STORED_PASSWORD.test(q.code) && !INPUT.test(q.code));
@@ -287,7 +330,7 @@ export function createReader(app, infos) {
 
   function readPage(info) {
     const page = newPage();
-    const end = walk(topLevel(info), null, { names: new Map(), info, page, run: { isOpen: false, answers: [] }, seen: new Set([info]), depth: 0 });
+    const end = walk(topLevel(info), null, { names: new Map(), info, page, run: { isOpen: false, answers: [] }, seen: new Set([info]), entry: info, depth: 0 });
     return { ...page, guard: end.guard };
   }
 

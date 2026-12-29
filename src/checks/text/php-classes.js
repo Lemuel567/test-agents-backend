@@ -49,7 +49,9 @@ function checkLoaded({ info, facts, world, told }, hit) {
   const hasOwnLoader = world.hasLoader ??= world.infos.some((i) => i.setsLoader);
   const isPage = facts.page.reads.length + facts.calls.filter((c) => c.scope.kind === 'page').length > 0;
   if (!isPage && !isLoaded) return;
-  const find = (list) => (list.length === 1 && !around.infos.has(list[0].info) ? list[0].info : null);
+  // function form() { require_once 'field.php'; field('Title'); }
+  const loadedLater = new Set([...around.infos].flatMap((i) => i.loads.filter((l) => !l.isPage).flatMap((l) => [...world.loadedWith(l.info)])));
+  const find = (list) => (list.length === 1 && !around.infos.has(list[0].info) && !loadedLater.has(list[0].info) ? list[0].info : null);
   for (const c of facts.calls) {
     if (c.isMethod || !c.name || (c.scope.kind !== 'page' && !isLoaded) || told.has(c.name)) continue;
     let from = null;

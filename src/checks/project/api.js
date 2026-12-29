@@ -11,8 +11,10 @@ import { checkLogins, COOKIE_LOGIN, HARMLESS, hasLogin, isSignUp, loads, loginOf
 import { findLostCart } from './lost-carts.js';
 import { aboutUnread } from './unread-servers.js';
 
-const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?|tickets?|notes?|todos?|tasks?|contacts?|prescriptions?|diagnos[ie]s|medical[\w-]*|expenses?|incomes?|budgets?|attendances?|submissions?|complaints?|payslips?|refunds?|receipts?)(\/|$)/i;
-const OPEN_BY_DESIGN = /(^|\/)(products?|goods|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?)(\/|$)/i;
+// /getAllUsers, /gettodo, /fetchMyOrders, /user-orders and /userDetails are about the same things as /users, /todo and /orders.
+const about = (names) => new RegExp(`(^|/)(?!readme)(?:(?:get|fetch|list|show|view|read|load|find|display|retrieve)[-_]?)?(?:(?:all|my|single|one|every)[-_]?)?(?:(?:user|customer|student|client|employee|patient)s?[-_]?)?(${names})(?:[-_]?(?:list|details?|data|info|records?|by[-_]?[\\w-]+))?(/|$)`, 'i');
+const PRIVATE_PATH = about('admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?|tickets?|notes?|todos?|tasks?|contacts?|prescriptions?|diagnos[ie]s|medical[\\w-]*|expenses?|incomes?|budgets?|attendances?|submissions?|complaints?|payslips?|refunds?|receipts?|applicants?|enrol?lments?|participants?|attendees?|passengers?|enquir(?:y|ies)|inquir(?:y|ies)|carts?|wish-?lists?|favou?rites?|diar(?:y|ies)|journals?|habits?|workouts?');
+const OPEN_BY_DESIGN = about('products?|goods|items?|posts?|articles?|blogs?|news|categories|tags|comments?|reviews?|movies?|books?|recipes?|events?|courses?|pages?|images?|menu|restaurants?|jobs?');
 const WEBHOOK_PATH = /web-?hook|(^|[/_-])ipn([/_-]|$)|payment-?(notify|notification|callback)/i;
 // GET /orders/delete/:id. A cart or a cookie banner does no harm.
 const CHANGE_PATH = /(^|[/_.-])(delete|del|remove|destroy|erase|purge|cancel|approve|reject|decline|ban|unban|block|unblock|promote|demote|transfer|refund|deactivate|disable|enable|archive|publish|unpublish|toggle|make-?_?admin|(?:update|change|set)-?_?(?:status|role))([/_.:<{[?-]|$)/i;
@@ -86,7 +88,7 @@ export default {
       const places = r.places?.length ? r.places : [where];
       const name = `${r.method} ${r.path}`;
       // "/view-orders.php" → "/view/orders"
-      const words = r.isPage ? spacedPath(r.path).replace(/[-_]/g, '/') : r.path;
+      const words = r.isPage ? spacedPath(r.path).replace(/[-_]/g, '/') : spacedPath(r.path);
       const guarded = r.guards.length > 0 || r.handler.auth;
       const changes = /^(PUT|PATCH|DELETE)$/.test(r.method) || ((/^(POST|ALL)$/.test(r.method) || r.isPage) && r.handler.writes) || isLink(r);
 

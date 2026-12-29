@@ -1,6 +1,8 @@
 // Names in code that say what a value is about, the same in every language.
 export const PAYMENT = /stripe|paymentIntents?|checkout|paystack|razorpay|flutterwave|\bflw\b|paypal|braintree|mollie|xendit|midtrans|hubtel|mpesa/i;
 export const ORDER = /^(\w*(order|booking|purchase|reservation))s?(Model)?$/i;
+// The visitor may say how many. The price is what counts.
+export const HOW_MANY = /^(?:qty|quantit\w*|count|how_?many|number|num|pieces|units?|tickets?|seats?|persons?|people|guests?|nights?|days?|hours?|weeks?|months?)$/i;
 export const PRICE = /^(total(price|amount|cost)?|grandtotal|subtotal|amount|price|\w+price|unit_?amount|discount\w*|cost)$/i;
 export const MONEY = /^(balance|\w+_?balance|wallet|credits?|points|coins|funds)$/i;
 export const STOCK = /^(stock|\w+_?stock|countInStock|inventory|seats\w*|available(Seats|Tickets|Quantity)|tickets(Left|Available|Remaining)|(?:total_?|no_?of_?)?votes?(?:_?(?:count|total))?)$/i;

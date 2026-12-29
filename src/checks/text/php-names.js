@@ -15,6 +15,7 @@ const GONE = {
   convert_cyr_string: ['8', 'Use mb_convert_encoding()'], read_exif_data: ['8', 'Use exif_read_data()'], call_user_method: ['7', 'Use call_user_func()'], restore_include_path: ['8', 'Use ini_restore()'],
 };
 const BUILT_IN_CLASS = /^(?:PDO|mysqli|Date\w+|\w*Exception|\w*Error|Array\w+|Spl\w+|DOM\w+|SimpleXMLElement|ZipArchive|CURL\w+|stdClass|Closure|Generator|Reflection\w+|Directory\w+|Recursive\w+|Iterator\w*|Collator|NumberFormatter|SoapClient)$/;
+const PART = /(?:^|\/)(?:_?includes?|inc|partials?|parts|layouts?|templates?|components?|elements|shared|common)\//i;
 const FILLED_BY_METHOD = { bind_result: 0, bindcolumn: 1 };
 const NEVER_FILLED = /^(?:bind_param|bindparam|bindvalue|execute|query|prepare|exec|fetch\w*|setattribute|format|modify|getmessage)$/;
 
@@ -54,7 +55,10 @@ export function fillsVariable(call, index, world) {
 }
 
 /** facts: what readScopes() gave for this file. world: createPhpWorld() */
-export function checkPhpNames({ info, facts, world, project }, hit) {
+export function checkPhpNames({ info, facts, world, project }, tell) {
+  // includes/header.php expects the variables of a page. When no page loads it, nobody sees the mistake.
+  const isLeftOver = PART.test(info.file.path) && !world.loadersOf(info).length;
+  const hit = isLeftOver ? (rule, line, certainty, note, more) => tell(rule, line, 'potential', `${note}. No page loads this file`, more) : tell;
   const hasOtherPages = hasFrameworkPages(project);
   const around = world.aroundOf(info);
   const pageNames = new Set([...around.infos].flatMap((i) => [...i.pageNames]));

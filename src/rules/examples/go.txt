@@ -158,6 +158,12 @@ result, err := db.Exec("UPDATE accounts SET balance = balance - ? WHERE id = ? A
 == no-login-check
 mux.Handle("DELETE /posts/{id}", requireLogin(http.HandlerFunc(deletePost)))
 
+== login-check-by-address
+if r.URL.Path != "/login" && !isLoggedIn(r) {
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	return
+}
+
 == admin-no-role-check
 mux.Handle("/admin/", requireRole("admin", adminPages))
 

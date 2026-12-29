@@ -59,6 +59,7 @@ export default {
       report({ rule, file: q.file.path, line: q.line + line, certainty, note, ...more });
     };
     const makers = (table) => [...table.files].map((f) => f.split('/').at(-1));
+    const asked = project.ask('tables and columns that the app looks for first', looksFirst);
 
     for (const q of queries) {
       const known = new Map(); // Short name → table
@@ -68,6 +69,7 @@ export default {
         known.set((t.alias ?? t.name).toLowerCase(), table ?? null);
         if (!table) {
           isSure = false;
+          if (asked.has(t.name.toLowerCase())) continue;
           const near = closest(t.name, [...schema.tables.values()].map((x) => x.name));
           if (!knowsAll && !near) continue;
           hit('wrong-table-name', q, t.line, near ? 'confirmed' : 'likely', `No SQL file makes a table "${t.name}"${near ? `. There is "${near}"` : ''}`, `t:${t.name.toLowerCase()}`);
@@ -100,10 +102,20 @@ export default {
     function tell(q, c, tables) {
       const near = closest(c.name, tables.flatMap((t) => [...t.columns.values()]));
       const [table] = tables;
+      // The one that is there was asked for: this query is for a database that has the other name.
+      if (tables.some((t) => asked.has(`${t.name}.${c.name}`.toLowerCase()) || (near && asked.has(`${t.name}.${near}`.toLowerCase())))) return;
       hit('wrong-table-name', q, c.line, near ? 'confirmed' : 'likely', `${tables.length === 1 ? `"${table.name}" has` : `${tables.map((t) => `"${t.name}"`).join(' and ')} have`} no column "${c.name}" in ${makers(table)[0]}${near ? `. There is "${near}"` : ''}`, `${tables.map((t) => t.name).join('+')}:${c.name.toLowerCase()}`);
     }
   },
 };
+
+// SHOW TABLES LIKE 'tags', SHOW COLUMNS FROM books LIKE 'discount': the code works with and without them. Gives "tags" and "books.discount".
+function looksFirst(code) {
+  const out = new Set();
+  for (const [, name] of code.matchAll(/\bshow\s+(?:full\s+)?tables\s+(?:(?:from|in)\s+[\w`]+\s+)?like\s*\\?['"]([\w%]+)/gi)) out.add(name.toLowerCase());
+  for (const [, table, column] of code.matchAll(/\bshow\s+(?:full\s+)?(?:columns|fields)\s+(?:from|in)\s+[`"]?(\w+)[`"]?\s+(?:like|where\s+`?field`?\s*=)\s*\\?['"]([\w%]+)/gi)) out.add(`${table}.${column}`.toLowerCase());
+  return out;
+}
 
 // --- The tables that SQL in this project makes
 

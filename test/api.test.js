@@ -131,3 +131,20 @@ test('other ways of plugging in routes: factories, lists, controllers made with 
   assert.deepEqual(endpoints, ['GET /allocations/:userId yes', 'GET /app/home no', 'GET /v1/users/list no']);
   assert.deepEqual(hits, ['no-owner-check GET /allocations/:userId potential']);
 });
+
+test('addresses such as /gettodo and /getAllUsers are about private things as well', async () => {
+  const app = (path, { guard = '', model = 'Entry', code = `res.json(await ${model}.find({ owner: req.params.id }).limit(20))` } = {}) => check({
+    'server.js': `const express = require('express');\nconst { protect } = require('./auth');\nconst ${model} = require('./entry');\nconst app = express();\napp.post('/entries', protect, async (req, res, next) => { try { res.json(await ${model}.create({ text: String(req.body.text), owner: req.user.id })); } catch (e) { next(e); } });\napp.get('${path}', ${guard}async (req, res, next) => { try { ${code}; } catch (e) { next(e); } });\napp.listen(3000);\n`,
+    'auth.js': auth,
+    'entry.js': `module.exports = require('mongoose').model('${model}');\n`,
+  }, { pkg });
+  const about = async (...args) => (await app(...args)).hits.filter((h) => /^no-(?:login|owner)-check/.test(h));
+  for (const path of ['/gettodo/:id', '/getAllUsers', '/get-orders', '/fetchMyTasks', '/userDetails/:id', '/getexpenses', '/allorders', '/getUserOrders/:id', '/api/getOrdersByUserId/:id', '/wishlist/:id']) {
+    assert.deepEqual(await about(path), [`no-login-check GET ${path} potential`], path);
+  }
+  for (const path of ['/getAllProducts', '/fetchBlogs', '/getcategories', '/getUserCount', '/readme', '/checkusername/:id', '/home', '/theme']) assert.deepEqual(await about(path), [], path);
+  // With a login check, a product is still for everybody, and a task is not.
+  const one = (model) => ({ guard: 'protect, ', model, code: `res.json(await ${model}.findById(String(req.params.id)))` });
+  assert.deepEqual(await about('/getproduct/:id', one('Product')), []);
+  assert.deepEqual(await about('/gettask/:id', one('Task')), ['no-owner-check GET /gettask/:id potential']);
+});

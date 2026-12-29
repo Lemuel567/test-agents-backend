@@ -1,5 +1,5 @@
 // The rules of the app itself in Java, Kotlin, C#, Go and Ruby: who sets the price, which amounts are allowed, and what the login page gives away.
-import { FREE_AMOUNT, inOneStep, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, readFirst, REVEALS, STOCK } from '../names.js';
+import { FREE_AMOUNT, HOW_MANY, inOneStep, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, readFirst, REVEALS, STOCK } from '../names.js';
 import { brief } from '../text/reading.js';
 import { constantOf } from './paths.js';
 import { lastName } from './passwords.js';
@@ -126,7 +126,9 @@ export function checkBusiness(app, fn, hit) {
     const area = `${text}\n${cls ? cleanText(cls.info) : ''}\n${fn.params.flatMap((p) => p.notes.map((n) => n.name)).join(' ')}`;
     if (/\b(?:Positive|Min|DecimalMin|Range)\b/.test(area) || /gt=0|gte=|min=\d/.test(area)) return true;
     const v = `\\b(?:get)?${plain}\\b(?:\\(\\))?`;
-    return new RegExp(`${v}\\s*(?:<=?|>=?)|(?:<=?|>=?)\\s*[\\w.]*${v}|${v}\\.(?:compareTo|signum|IsNegative|IsPositive|GreaterThan\\w*|LessThan\\w*|positive\\?|negative\\?|Sign)\\b|\\babs\\(|:?${plain}\\b[^\\n]*(?:greater_than|numericality)`, 'i').test(lang === 'ruby' ? `${text}\n${project.codeText.match(/validates\b[^\n]*/g)?.join('\n') ?? ''}` : area);
+    // "amount > balance" only asks whether there is enough money.
+    const least = '(?:(?<![\\w.])[01](?:\\.0*)?[a-z]?(?![\\w.])|(?:\\w+\\.)*_?min\\w*|(?:\\w+\\.)*(?:zero|one)\\b)';
+    return new RegExp(`${v}\\s*(?:<=?|>=?)\\s*${least}|${least}\\s*(?:<=?|>=?)\\s*[\\w.]*${v}|${v}\\.(?:(?:compareTo|Cmp|equals|GreaterThan\\w*|LessThan\\w*)\\(\\s*${least}|(?:signum|IsNegative|IsPositive|positive\\?|negative\\?|Sign)\\b)|\\babs\\(|:?${plain}\\b[^\\n]*(?:greater_than|numericality)`, 'i').test(lang === 'ruby' ? `${text}\n${project.codeText.match(/validates\b[^\n]*/g)?.join('\n') ?? ''}` : area);
   }
 
   // new Order { Total = model.Total }, order.setTotal(request.getTotal()), Stripe::Charge.create(amount: params[:amount])
@@ -149,7 +151,8 @@ export function checkBusiness(app, fn, hit) {
   }
 
   function price(seq, key, v, isPayment) {
-    const found = firstSent(seq);
+    const isTimes = (x) => x?.op === '*';
+    const found = firstSent(seq.filter((x, i) => !((isTimes(seq[i - 1]) || isTimes(seq[i + 1])) && HOW_MANY.test(sentNumber(x)?.name ?? '')))); // product.getPrice() * request.getQuantity()
     if (!found || (found.name && new RegExp(`\\b${found.name.replace(/\W/g, '')}\\b(?:\\(\\))?\\s*(?:!=|==)|(?:!=|==)\\s*[\\w.]*\\b(?:get)?${found.name.replace(/\W/g, '')}\\b|\\.compareTo\\(|\\.equals\\(`, 'i').test(text))) return;
     const isFree = FREE_AMOUNT.test(info.file.path) || holds(fn, FREE_AMOUNT) || (isPayment && !LOOKED_UP.test(project.codeText));
     if (!fn.route && !isPayment) return;

@@ -9,7 +9,7 @@ const OWN_WAY = /\bdefine\s*\(|\b(?:globalThis|global|window|self|root)\s*\.\s*\
 export function handedOutRules({ src, taint, facts }) {
   // kind: 'module' (export …), 'commonjs' (module.exports = …) or 'none'. isKnown: whether "names" holds everything.
   const out = { kind: 'none', names: new Set(), from: [], isKnown: true };
-  const asks = []; // { module, name, line }, with the name '*' for the whole file
+  const asks = []; // { module, name, line, isUnused }, with the name '*' for the whole file
   facts.handsOut = out;
   facts.asksFor = asks;
   facts.asksParams = [];
@@ -74,7 +74,7 @@ export function handedOutRules({ src, taint, facts }) {
         if (node.id.type === 'Identifier') {
           if ((taint.findVariable(node.id)?.references.length ?? 0) > 1) asks.push({ module, name: '*', line: node.loc.start.line });
         } else if (node.id.type === 'ObjectPattern') {
-          for (const p of node.id.properties) if (p.type === 'Property' && keyName(p) && p.value.type === 'Identifier') asks.push({ module, name: keyName(p), line: p.loc.start.line });
+          for (const p of node.id.properties) if (p.type === 'Property' && keyName(p) && p.value.type === 'Identifier') asks.push({ module, name: keyName(p), line: p.loc.start.line, isUnused: (taint.findVariable(p.value)?.references.length ?? 2) < 2 });
         }
       }
       // const { id } = useParams()

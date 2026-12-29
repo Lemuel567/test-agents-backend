@@ -170,6 +170,14 @@ is_paid = account.update_all(['balance = balance - ?', amount]) == 1
 == no-login-check
 before_action :authenticate_user!
 
+== login-check-by-address
+class SessionsController < ApplicationController
+  skip_before_action :authenticate_user!, only: %i[new create]
+end
+
+== [sinatra] login-check-by-address
+before { redirect '/login' unless request.path_info == '/login' || session[:user_id] }
+
 == [sinatra] no-login-check
 before('/posts/*') { halt 401 unless session[:user_id] }
 

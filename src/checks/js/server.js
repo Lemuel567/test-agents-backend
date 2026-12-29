@@ -11,6 +11,11 @@ const RAW_SQL = /^(whereRaw|orderByRaw|havingRaw|groupByRaw|joinRaw|fromRaw|raw|
 const FRAGMENT = /^(placeholders?|columns?|cols|fields?|set(clause|s|str)?|where\w*|conditions?|clauses?|order\w*|sort\w*|direction|dir|limit|offset|table\w*|schema|joins?|filters?|sql|query|updates?|keys|prefix|suffix)$/i;
 const FILE_CALLS = /^(open|openSync|opendir|opendirSync|mkdir|mkdirSync|mkdirp|mkdirpSync|ensureDir|ensureDirSync|ensureFile|ensureFileSync|cp|cpSync|copy|copySync|move|moveSync|symlink|symlinkSync|link|linkSync|truncate|truncateSync|chmod|chmodSync|rmdir|rmdirSync|outputFileSync|outputJson|outputJSON|writeJson|writeJSON|readJsonSync|removeSync|emptyDir|readFile|readFileSync|createReadStream|writeFile|writeFileSync|createWriteStream|appendFile|appendFileSync|unlink|unlinkSync|rm|rmSync|readdir|readdirSync|copyFile|copyFileSync|rename|renameSync|remove|outputFile|readJson|readJSON)$/;
 const HTTP_CLIENTS = /^(axios|got|request|node-fetch|needle|superagent|undici|http|https|cross-fetch|ky|phin|follow-redirects)$/;
+const ONLY_TAKEN = {
+  severity: 'medium',
+  title: 'A check for existing entries takes more than plain text',
+  why: 'Someone can send a search instruction where you expect plain text, and learn from the answers what stands in the database, such as who has an account.',
+};
 const MONGO_CALLS = /^(find|findOne|findOneAndUpdate|findOneAndDelete|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|count|countDocuments|exists|replaceOne|where)$/;
 const WRITE_CALLS = /^(create|insertMany|insert|insertOne|update|updateOne|updateMany|findByIdAndUpdate|findOneAndUpdate|upsert|build|bulkCreate|save|merge)$/;
 // new PgClient(settings), MailFactory.create(data): nothing goes into a table. A Client alone can be a customer.
@@ -168,7 +173,31 @@ export function serverRules({ src, taint, hit, file, project, text }) {
       return null;
     };
     const found = look(filter);
-    if (found) hit('nosql-injection', call, 'likely', `${named(found.t)} goes into the search unchecked`);
+    if (!found) return;
+    if (onlySaysTaken(call, name) && !filter.properties.some((p) => /pass|pwd|token|code|otp|secret|key/i.test(keyName(p) ?? ''))) hit('nosql-injection', call, 'likely', `${named(found.t)} goes into the search unchecked. Only "yes" or "no" comes out of it`, undefined, ONLY_TAKEN);
+    else hit('nosql-injection', call, 'likely', `${named(found.t)} goes into the search unchecked`);
+  }
+
+  // const taken = await User.findOne({ email }); if (taken) return res.sendStatus(400);
+  function onlySaysTaken(call, name) {
+    if (!/^(?:findOne|exists|count|countDocuments)$/.test(name)) return false;
+    let at = call;
+    while (/^(?:AwaitExpression|ChainExpression|TSAsExpression|TSNonNullExpression)$/.test(at.parent.type) || (at.parent.type === 'MemberExpression' && at.parent.object === at && /^(?:lean|exec|select)$/.test(propName(at.parent) ?? '') && at.parent.parent.type === 'CallExpression')) at = at.parent.type === 'MemberExpression' ? at.parent.parent : at.parent;
+    const holder = at.parent;
+    if (holder.type !== 'VariableDeclarator') return refuses(at);
+    const uses = holder.id.type === 'Identifier' ? (findVariable(holder.id)?.references ?? []).filter((r) => r.identifier !== holder.id) : [];
+    return uses.length > 0 && uses.every((r) => refuses(r.identifier));
+  }
+  // if (taken) { return …; }, if (taken !== null) throw …
+  function refuses(node) {
+    let at = node;
+    if (at.parent.type === 'BinaryExpression' && /^(?:!==?|>)$/.test(at.parent.operator) && /^(?:null|undefined|0)$/.test(src.getText(at.parent.right))) at = at.parent;
+    const asks = at.parent;
+    if (asks.type !== 'IfStatement' || asks.test !== at) return false;
+    const rows = asks.consequent.type === 'BlockStatement' ? asks.consequent.body : [asks.consequent];
+    let isBusy = false; // It changes something first.
+    walk(asks.consequent, (n) => { isBusy ||= n.type === 'AwaitExpression'; });
+    return !isBusy && /^(?:ReturnStatement|ThrowStatement)$/.test(rows.at(-1)?.type ?? '');
   }
 
   // Whether the app stops looking at who is on the other side of an encrypted connection.

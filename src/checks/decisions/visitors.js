@@ -114,14 +114,21 @@ export function checkSockets({ project, report }) {
 
 // --- Whose data someone gets, by a name in the address bar ---
 const WHOSE = 'user|user_?name|user_?id|uid|email|e_?mail|account|account_?id|customer|customer_?id|owner|owner_?id|student_?id|patient_?id|employee_?id';
-const READS_WHOSE = {
-  script: `\\b(?:req|request|ctx\\.request|c\\.req|ctx)\\.(?:query|body)(?:\\.|\\[\\s*["'\`])(${WHOSE})\\b`,
-  python: `\\brequest\\.(?:args|form|json|values|GET|POST|data|query_params)(?:\\.get\\(\\s*|\\[\\s*)["'](${WHOSE})["']`,
-  php: `\\$_(?:GET|POST|REQUEST)\\[\\s*["'](${WHOSE})["']|\\$request->(?:input|get|query|post)\\(\\s*["'](${WHOSE})["']`,
-  go: `\\.(?:FormValue|PostFormValue|Query|QueryParam|PostForm|DefaultQuery|Get)\\(\\s*"(${WHOSE})"`,
-  ruby: `\\bparams\\[\\s*[:"'](${WHOSE})\\b`,
+const reading = (names) => {
+  const by = {
+    script: `\\b(?:req|request|ctx\\.request|c\\.req|ctx)\\.(?:query|body)(?:\\.|\\[\\s*["'\`])(${names})\\b`,
+    python: `\\brequest\\.(?:args|form|json|values|GET|POST|data|query_params)(?:\\.get\\(\\s*|\\[\\s*)["'](${names})["']`,
+    php: `\\$_(?:GET|POST|REQUEST)\\[\\s*["'](${names})["']|\\$request->(?:input|get|query|post)\\(\\s*["'](${names})["']`,
+    go: `\\.(?:FormValue|PostFormValue|Query|QueryParam|PostForm|DefaultQuery|Get)\\(\\s*"(${names})"`,
+    ruby: `\\bparams\\[\\s*[:"'](${names})\\b`,
+  };
+  return { ...by, javascript: by.script, typescript: by.script };
 };
-READS_WHOSE.javascript = READS_WHOSE.typescript = READS_WHOSE.script;
+const READS_WHOSE = reading(WHOSE);
+// A form about a person asks for more than the address: then the address is a field like the others.
+const OF_THE_PERSON = /^(?:e_?mail|user_?name)$/i;
+const READS_PERSON = reading('(?:first|last|full|sur|middle)?_?name|phone\\w*|mobile\\w*|tel\\w*|address|street|city|age|gender|birth\\w*|dob|course|department|class|semester|roll_?\\w*|position|salary');
+const isAboutPerson = (fn) => new Set([...fn.text.matchAll(new RegExp(READS_PERSON[fn.lang], 'gi'))].map((m) => (m[1] ?? m[2]).toLowerCase())).size > 1;
 // Pages about other people are meant to be asked for by name.
 const ABOUT_OTHERS = /search|find|look_?up|check|exist|availab|suggest|complete|profile|public|people|person|contact|mail|messag|chat|news|subscri|report|users?\b|member|invit|assign|share|team|group|follow|friend|transfer|recipient|block|mention|participant|grant|permission|role|admin|manage|hook|import|sync|seed|internal|cron|register|sign_?up|log_?in|log_?out|auth|token|device|password|verif|otp|post|comment|author|review|seller|shop|store|feed|notif/i;
 const TOUCHES = /\b(?:find|get|select|query|load|update|save|insert|delete|remove|fetch|add|set|store|write|read|where|execute|filter|create)\w*\s*\(|\bSELECT\b|\bUPDATE\b|\bDELETE\b|\bINSERT\b/i;
@@ -134,6 +141,7 @@ export function checkWhose(fn, { report }) {
   for (const m of fn.text.matchAll(new RegExp(pattern, 'gi'))) {
     const rest = fn.text.slice(m.index + m[0].length);
     if (/^["'`\])\s]*(?:===?|!==?)/.test(rest) || !sentIn(fn).isSent(m[0])) continue;
+    if (OF_THE_PERSON.test(m[1] ?? m[2]) && isAboutPerson(fn)) continue;
     const isChange = fn.routes.some((r) => /^(?:POST|PUT|PATCH|DELETE)$/.test(r.method));
     return void report({ rule: 'identity-from-browser', file: fn.file.path, line: fn.lineAt(m.index), certainty: isChange ? 'likely' : 'potential', note: `${brief(m[0].replace(/^\./, ''), 60)} says whose data it is, and nothing compares it with who is logged in` });
   }

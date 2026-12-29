@@ -193,6 +193,15 @@ Twelve small apps that students and beginners had put on GitHub, such as quizzes
 
 So in a small app of your own, expect SENTINEL to find about 4 of 10 flaws. What it misses most often are mistakes in the idea of the app, for example a result that is lost when somebody closes the page. The missed flaws led to more checks since then, but they are not counted here, because these apps are known now.
 
+And how often is a serious warning right? In 17 student apps that SENTINEL had never seen, each of the 251 serious warnings was compared with the code:
+
+| Apps | Right | Arguable | Wrong |
+|---|---|---|---|
+| 7 student apps | 128 | 5 | 12 |
+| 10 other student apps, after fixing what the first ones showed | 89 | 7 | 10 |
+
+So in a small app, almost 9 of 10 serious warnings are right. Two of the apps gave more than half of the warnings, because they repeat the same mistake in many places. The causes of the 22 wrong ones are fixed now. That is no new exam either.
+
 ## What it does with an app
 
 - **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.

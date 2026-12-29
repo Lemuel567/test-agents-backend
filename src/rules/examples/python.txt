@@ -253,6 +253,19 @@ is_paid = query.update({'balance': Account.balance - amount}) == 1
 @login_required
 def delete_post(post_id): ...
 
+== login-check-by-address
+@app.before_request
+def ask_for_login():
+    if request.endpoint not in ('login', 'static') and 'user_id' not in session:
+        return redirect(url_for('login'))
+
+== [django] login-check-by-address
+if request.path not in ('/login/', '/register/') and not request.user.is_authenticated:
+    return redirect('/login/')
+
+== [fastapi] login-check-by-address
+app.include_router(orders.router, dependencies=[Depends(get_current_user)])
+
 == [django] no-login-check
 @login_required
 def delete_post(request, pk): ...
