@@ -5,6 +5,7 @@ import { checkAnswers, checkPeople } from './answers.js';
 import { checkCodeLimit, checkCodes } from './codes.js';
 import { checkDoors } from './doors.js';
 import { checkOnePerPerson, checkRightAnswers, checkScore, checkTimeLimit } from './exams.js';
+import { checkRepeats } from './repeats.js';
 import { checkGuessable, checkLogout, checkNameOnly, checkSettingsSent, checkUnpacked } from './entrance.js';
 import { checkFailing } from './failing.js';
 import { functionsIn } from './functions.js';
@@ -67,6 +68,7 @@ export default {
     checkOpenSignUp(fns, context, openSignUp(project));
     checkRoleUse(context);
     checkTimeLimit(fns, context);
+    checkRepeats(fns, context);
     checkSettings(context);
     checkVisitorAddress(context);
     checkSockets(context);

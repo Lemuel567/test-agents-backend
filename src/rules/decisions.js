@@ -101,6 +101,13 @@ export default {
     fix: 'Let the database make sure of it: mark it as done in one step and only go on when that step changed something, or give the table a unique index over the person and the thing.',
     example: 'const done = await Coupon.updateOne({ code, used: false }, { used: true });\nif (!done.modifiedCount) return res.status(400).end();\n// Or, for one result per person:\nresultSchema.index({ user: 1, quiz: 1 }, { unique: true });',
   },
+  'repeats-count-again': {
+    field, severity: 'medium', cwe: 'CWE-799', cvss: V('AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'),
+    title: 'Doing the same thing again brings the points again',
+    why: 'Nothing on the server asks whether this person has done it before, and the points of every time are added up. Whoever hands in the same easy quiz a hundred times leads the ranking.',
+    fix: 'Let each thing count once for each person: look for an earlier result first, and give the table a unique index. If people may try again, let the ranking only count their best result.',
+    example: 'resultSchema.index({ user: 1, quiz: 1 }, { unique: true });\n\nif (await Result.exists({ user: req.user.id, quiz: quizId })) {\n  return res.status(409).json({ message: \'You have handed this in already\' });\n}',
+  },
   'role-never-asked': {
     field, severity: 'high', cwe: 'CWE-862', cvss: V('AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:H/A:N'),
     title: 'People have roles, but the server never asks for them',

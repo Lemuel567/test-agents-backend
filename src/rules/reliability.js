@@ -119,13 +119,6 @@ export default {
     fix: 'Decide on one name for it, and use the same name everywhere.',
     example: 'req.user = { id: decoded.id, role: decoded.role }\n// later\nconst user = await User.findById(req.user.id)',
   },
-  'redirect-after-output': {
-    field: 'reliability', severity: 'medium',
-    title: 'The page has already started when it wants to move on',
-    why: 'PHP can only send people to another page, or start a login, before the first letter of the page is out. Afterwards they see a warning or a blank page and stay where they are. Some set-ups, such as XAMPP, hold back the first 4,096 characters, so it can work on your computer and fail on the real server.',
-    fix: 'Handle the form first, at the very top of the file. Load the header of the page only after that.',
-    example: "<?php\nrequire 'db.php';\nif ($_SERVER['REQUEST_METHOD'] === 'POST') {\n    saveStudent($db, $_POST);\n    header('Location: students.php');\n    exit;\n}\ninclude 'header.php';\n?>",
-  },
   'data-lost-on-restart': {
     field: 'reliability', severity: 'high',
     title: 'What people save is gone after the next restart',

@@ -43,7 +43,7 @@ cases([
     ],
   },
   {
-    rule: 'redirect-after-output', about: 'PHP that wants to move on after the page has started',
+    rule: 'header-too-late', about: 'PHP that wants to move on after the page has started',
     fine: [
       php({ 'edit.php': line('<?php', "require 'db.php';", "if ($_POST) { header('Location: list.php'); exit; }", '?>', '<!doctype html><html lang="en"><head><title>Edit</title></head><body></body></html>') }),
       php({ 'edit.php': line('<?php', 'ob_start();', "include 'header.php';", "if ($_POST) { header('Location: list.php'); exit; }", '?>', '<p>Edit</p>'), 'header.php': '<!doctype html><html lang="en"><head><title>School</title></head><body>\n' }),

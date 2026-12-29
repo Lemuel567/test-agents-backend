@@ -11,7 +11,7 @@ import { assignmentIn, isQuoted, leadOf, readPhp } from './php-code.js';
 import { checkPhpHabits } from './php-habits.js';
 import { createPhpApp, endOfPart, followPhp, passOn, USES } from './php-input.js';
 import { findMissingFiles } from './php-loads.js';
-import { checkSessionCookie, createStarts } from './php-start.js';
+import { checkSessionCookie } from './php-start.js';
 import { passesWholeForms, wholeFormInto } from './php-models.js';
 import { checkRandomCodes } from './php-random.js';
 import { brief, callsIn, closing, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
@@ -60,8 +60,6 @@ export default {
     guard.run(infos[0]?.file.path, () => checkRandomCodes(infos, app, report));
     guard.run(infos[0]?.file.path, () => checkSessionCookie(infos, project, report));
     guard.run(infos[0]?.file.path, () => findMissingFiles(infos, project, report));
-    const checkStart = createStarts(app, project);
-    for (const info of infos) guard.run(info.file.path, () => checkStart(info, (rule, line, certainty, about) => report({ rule, file: info.file.path, line, certainty, note: about })));
     checkForms(infos.map((info) => info.file), report);
     guard.tell(note);
   },

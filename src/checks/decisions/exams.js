@@ -89,7 +89,7 @@ export function checkOnePerPerson(fn, { project, report }) {
 }
 
 // Searches for something that this person did before: { table, name, where, index }
-function looksFor(fn) {
+export function looksFor(fn) {
   const out = [];
   const { text } = fn;
   for (const m of text.matchAll(/(?:\b(?:const|let|var)\s+(\w+)\s*=\s*)?(?:await\s+)?(?:\w+\.)*(\w+)\.(?:findOne|findFirst|findUnique|exists|countDocuments|count|find)\s*\(/g)) {
@@ -116,7 +116,7 @@ function isThere(condition, { name, isSql }) {
 }
 
 // The place behind `from` where a new row goes into the same table, or -1
-function savesInto(fn, table, from) {
+export function savesInto(fn, table, from) {
   const rest = fn.text.slice(from);
   const model = table.replace(/s$/i, '');
   const m = new RegExp(`\\binsert\\s+into\\s+[\`"[]?${table}\\b|(?<![\\w$])(?:\\w+\\.)*${model}\\w{0,12}\\.(?:create|insertOne|insertMany|insert|save)\\s*\\(|\\bnew\\s+${model}\\w{0,12}\\s*\\(|\\b${table}\\.objects\\.create\\(|\\.add\\(\\s*${table}\\(|=\\s*${table}\\(`, 'i').exec(rest);

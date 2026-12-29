@@ -24,7 +24,25 @@ const isIdle = (file, files, project) => /^export\b/m.test(file.text) && !STARTS
 
 export function findStranded(project, report) {
   const files = project.files.filter((f) => !f.isTest && !f.isExample && /^(?:javascript|typescript|html|vue|svelte|astro|php|template)$/.test(f.lang) && f.text.length < 3_000_000);
-  if (!files.some((f) => /Storage/.test(f.text)) || files.some((f) => SENDS.test(f.text) && !isIdle(f, files, project))) return;
+  for (const part of partsOf(files, project)) if (lookAt(part, project, report)) return;
+}
+
+// Each app in the upload by itself: a folder with its own package.json, and finished pages in public/ that have nothing to do with the app around them.
+function partsOf(files, project) {
+  const homes = [...new Set([...project.packages.map((p) => p.dir), ...files.filter((f) => /(^|\/)public\/[^/]+\/index\.html?$/.test(f.path)).map((f) => f.dir)])].filter(Boolean).toSorted((a, b) => b.length - a.length);
+  const parts = Map.groupBy(files, (f) => homes.find((h) => f.path.startsWith(`${h}/`)) ?? '');
+  // import { api } from '@shop/api': the other folder belongs to this app as well.
+  const named = new Map(project.packages.filter((p) => p.json?.name).map((p) => [p.json.name, p.dir ?? '']));
+  return [...parts].map(([home, own]) => {
+    const others = new Set(own.flatMap((f) => (project.facts?.get(f.path)?.imports ?? []).map((i) => [...named.keys()].find((n) => i.source === n || i.source.startsWith(`${n}/`)))).filter((n) => n && named.get(n) !== home).map((n) => named.get(n)));
+    // ../server/api.js, too
+    const near = new Set(own.flatMap((f) => (project.facts?.get(f.path)?.imports ?? []).filter((i) => i.source.startsWith('.')).map((i) => project.resolveImport(f.path, i.source)).filter((t) => t && !own.includes(t))));
+    return [...own, ...[...others].flatMap((d) => parts.get(d) ?? []), ...near];
+  });
+}
+
+function lookAt(files, project, report) {
+  if (!files.some((f) => /Storage/.test(f.text)) || files.some((f) => SENDS.test(f.text) && !isIdle(f, files, project))) return false;
   const found = new Map(); // Name of the list → where it is saved
   const keep = (name, file, index) => isShared(name) && !found.has(name) && found.set(name, { file, index });
   for (const file of files) {
@@ -41,10 +59,11 @@ export function findStranded(project, report) {
       else for (const c of callsThrough(file, m.index, id, files)) keep(c.name, c.file, c.index);
     }
   }
-  if (!found.size) return;
+  if (!found.size) return false;
   const [first] = [...found.values()].toSorted((a, b) => a.file.path.localeCompare(b.file.path) || a.index - b.index);
   const names = [...found.keys()].slice(0, 5);
   report({ rule: 'data-in-one-browser', file: first.file.path, line: first.file.lineAt(first.index), certainty: 'likely', note: `Saved only in this browser: ${names.map((n) => `"${n}"`).join(', ')}` });
+  return true;
 }
 
 // function save(key, data) { localStorage.setItem(key, …) }: the names stand where it is called.
