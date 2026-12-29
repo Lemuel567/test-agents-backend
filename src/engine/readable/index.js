@@ -92,9 +92,14 @@ function* inBody(fn, text) {
 const LARGEST_FILE = 20_000;
 // What an app does without showing it: it asks its server, keeps something in the browser, or shows a message.
 const DOES = /\bfetch\(\s*(?:["'][^"']*\/|`)|\.(?:get|post|put|patch|delete)\(\s*(?:["']\/[\w-]+["'./?]|["'][\w-]+\/|["']https?:|`\$\{[^{}]+\}\/|`\/?[\w-]+\/)|\b(?:local|session)Storage\.(?:setItem|getItem)\(\s*["']|\balert\(\s*["'`]|https?:\/\/(?:localhost|127\.0\.0\.1)(?::(?!9999\b)\d+|\/\w)|\bbaseURL\s*:/;
+// A setting that was missing while the app was built leaves "undefined/api", { MODE: "production", … }.VITE_API_URL or process.env.NEXT_PUBLIC_API_URL.
+const LACKS = /["'`]undefined\/|\bvoid 0\s*\+\s*["'`]\/|\b(?:MODE|NODE_ENV)\s*:\s*["'`]production["'`][^{}]{0,1500}\}\)?\.[A-Z]|\.env\.NEXT_PUBLIC_\w/;
+// Questions of a quiz: { question: "…", options: […], answer: "…" }
+const ASKS = (raw) => /\b(?:options|choices|answers|alternatives)\s*:\s*\[/i.test(raw) && /\b(?:answer|correct\w*|is_?correct|right_?answer)\s*:/i.test(raw) && /\b(?:question|title|text|prompt|q)\s*:/i.test(raw);
 const HAS_PARTS = /\.jsx(?:s|DEV)?\)?\(|\bcreateElement\)?\(/;
 const WORDS = /\p{L}{3}/u;
 const LARGEST_WITHOUT_PARTS = 20_000;
+const LARGEST_QUIZ = 200_000;
 
 // text: the script. most: how much readable text to make at most.
 // Returns { text, parts, isCut }, or null when nothing in it looks like the work of an app.
@@ -114,7 +119,7 @@ export function readable(text, { most = 700_000 } = {}) {
       const d = part.type === 'VariableDeclaration' ? part.declarations[0] : null;
       if (d?.id.type === 'Identifier' && d.init?.type === 'ObjectExpression' && raw.length < 600) constants.set(d.id.name, d.init);
       const mayShow = HAS_PARTS.test(raw) || hasMaker?.test(raw);
-      const does = raw.length < LARGEST_WITHOUT_PARTS && DOES.test(raw);
+      const does = (raw.length < LARGEST_WITHOUT_PARTS && (DOES.test(raw) || LACKS.test(raw))) || (raw.length < LARGEST_QUIZ && ASKS(raw));
       if ((!mayShow && !does) || LIBRARY.test(raw)) continue;
       const found = { parts: 0, hasWords: false, hasClass: false, isOpen: false };
       const isHidden = (maker) => new RegExp(`(?:\\bfunction\\b[^(]{0,60}\\((?:[^()]*,)?|(?<![\\w$])\\((?:[^()]*,)?|\\b(?:let|var|const)\\s(?:[^;=]{0,80},)?|(?<![\\w$.]))\\s*${maker.replace(/\$/g, '\\$')}\\s*(?:=(?!=)|(?:,[^()]*)?\\)\\s*(?:=>|\\{))`).test(raw);

@@ -14,7 +14,8 @@ export function findMissingLibraries(project, pages, report) {
   const all = pages.map((p) => ({ ...p, sources: sourcesOf(p), uses: usesOf(p) }));
   const everywhere = all.flatMap((p) => p.sources);
   const isKnown = (p) => !p.isUnsure && p.page.isFull;
-  const ownCode = [...project.files].some((f) => /^(?:javascript|typescript)$/.test(f.lang) && !f.isPacked && OWN.test(f.text));
+  // On a live site, Bootstrap may be packed into any of its scripts.
+  const ownCode = (project.files.some((f) => f.isLive) ? project.all : project.files).some((f) => /^(?:javascript|typescript)$/.test(f.lang) && (f.url || !f.isPacked) && OWN.test(f.text));
   if (!inPackages && !ownCode) {
     const isPlain = !all.some((p) => p.isTemplate);
     for (const p of all) {

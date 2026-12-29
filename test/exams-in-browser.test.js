@@ -1,0 +1,52 @@
+// Quizzes and exams whose page knows the right answers and counts the points itself. There is no server of their own that could count again.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import js from '../src/checks/js/index.js';
+import { readable } from '../src/engine/readable/index.js';
+import { Project } from '../src/engine/project.js';
+import { cases, line } from './pairs.js';
+
+const pkg = { react: '19.0.0', 'react-dom': '19.0.0', firebase: '12.0.0', '@supabase/supabase-js': '2.50.0', axios: '1.7.0' };
+const firebase = { 'src/firebase.js': "import { initializeApp } from 'firebase/app';\nimport { getAuth } from 'firebase/auth';\nimport { getFirestore } from 'firebase/firestore';\nconst app = initializeApp({ projectId: 'school' });\nexport const db = getFirestore(app);\nexport const auth = getAuth(app);\n" };
+const load = "  useEffect(() => { getDocs(collection(db, 'questions')).then((s) => setQuestions(s.docs.map((d) => ({ id: d.id, ...d.data() })))); }, []);";
+const show = "  return <form onSubmit={submit}>{questions.map((q) => <fieldset key={q.id}><legend>{q.text}</legend>{q.options.map((o) => <label key={o}><input type=\"radio\" name={q.id} onChange={() => setAnswers({ ...answers, [q.id]: o })} />{o}</label>)}</fieldset>)}<button>Hand in</button></form>;";
+const quiz = (submit, { loads = load, imports = "import { addDoc, collection, doc, getDocs, setDoc } from 'firebase/firestore';\nimport { auth, db } from './firebase';" } = {}) => ({
+  ...firebase,
+  'src/Quiz.jsx': line("import { useEffect, useState } from 'react';", imports, 'export default function Quiz({ user }) {', '  const [questions, setQuestions] = useState([]);', '  const [answers, setAnswers] = useState({});', '  const [score, setScore] = useState(0);', loads,
+    '  const submit = async (e) => {', '    e.preventDefault();', submit, '  };', show, '}'),
+});
+const count = '    let points = 0;\n    questions.forEach((q) => { if (answers[q.id] === q.correctAnswer) points++; });\n';
+const supabase = { loads: "  useEffect(() => { supabase.from('questions').select('*').then(({ data }) => setQuestions(data)); }, []);", imports: "import { createClient } from '@supabase/supabase-js';\nconst supabase = createClient('https://a.supabase.co', import.meta.env.VITE_KEY);" };
+const axios = { loads: "  useEffect(() => { axios.get('/api/questions').then(({ data }) => setQuestions(data)); }, []);", imports: "import axios from 'axios';" };
+
+const fine = [
+  quiz(`${count}    setScore(points);`), // Nobody else sees the points.
+  quiz("    const { data } = await axios.post('/api/hand-in', { answers });\n    setScore(data.score);", axios),
+  quiz("    await addDoc(collection(db, 'answers'), { user: auth.currentUser.uid, answers });"),
+  // A page for teachers
+  { ...firebase, 'src/NewQuestion.jsx': line("import { useState } from 'react';", "import { addDoc, collection } from 'firebase/firestore';", "import { db } from './firebase';", 'export default function NewQuestion() {', "  const [text, setText] = useState('');", "  const [correctAnswer, setCorrectAnswer] = useState('');",
+    "  const save = async (e) => { e.preventDefault(); if (text === correctAnswer) return; await addDoc(collection(db, 'questions'), { text, correctAnswer, marks: 1 }); };", '  return <form onSubmit={save}><input aria-label="Question" value={text} onChange={(e) => setText(e.target.value)} /><input aria-label="Answer" value={correctAnswer} onChange={(e) => setCorrectAnswer(e.target.value)} /><button>Save</button></form>;', '}') },
+  { ...firebase, 'src/Marks.jsx': line("import { useState } from 'react';", "import { addDoc, collection } from 'firebase/firestore';", "import { db } from './firebase';", 'export default function Marks({ student }) {', "  const [marks, setMarks] = useState('');", "  const save = async (e) => { e.preventDefault(); await addDoc(collection(db, 'marks'), { student, marks }); };", '  return <form onSubmit={save}><input aria-label="Marks" value={marks} onChange={(e) => setMarks(e.target.value)} /><button>Save</button></form>;', '}') },
+];
+const flawed = [
+  quiz(`${count}    await addDoc(collection(db, 'results'), { user: auth.currentUser.uid, score: points });`),
+  quiz(`    const right = questions.filter((q) => answers[q.id] === q.answer).length;\n    await setDoc(doc(db, 'results', auth.currentUser.uid), { percentage: (right / questions.length) * 100 });`),
+  quiz(`${count}    await supabase.from('results').insert({ user_id: user.id, score: points });`, supabase),
+  quiz(`${count}    await axios.post('/api/results', { score: points });`, axios),
+];
+cases([
+  { rule: 'score-from-browser', about: 'the page counts the points and saves them', pkg, fine, flawed },
+  { rule: 'right-answers-sent', about: 'the page knows the right answers before the hand-in', pkg, fine, flawed },
+]);
+
+test('the same in the packed script of a live site', async () => {
+  const packed = (submit) => `const j=q;function A(){const[e,t]=v.useState([]),[n,r]=v.useState({});v.useEffect(()=>{Ke(Xe(Ze,"questions")).then(i=>t(i.docs.map(o=>({id:o.id,...o.data()}))))},[]);const s=async i=>{i.preventDefault();${submit}};return j.jsxs("form",{className:"quiz",onSubmit:s,children:[e.map(i=>j.jsx("p",{children:i.text},i.id)),j.jsx("button",{children:"Hand in"})]})}`;
+  const rulesIn = async (code) => {
+    const project = new Project({ name: 'school', origin: 'site', texts: [{ path: 'a.js', text: readable(code).text, url: 'http://localhost/a.js', isBuilt: true }], incomplete: true, packages: { react: '*' } });
+    const rules = [];
+    await js.run({ project, report: (h) => rules.push(h.rule), note() {}, cannot() {}, progress: async () => {} });
+    return rules.filter((r) => /^(?:score-from-browser|right-answers-sent)$/.test(r)).sort();
+  };
+  assert.deepEqual(await rulesIn(packed('let o=0;e.forEach(a=>{n[a.id]===a.correctAnswer&&o++});await Je(Xe(Ze,"results"),{user:Qe.currentUser.uid,score:o,total:e.length})')), ['right-answers-sent', 'score-from-browser']);
+  assert.deepEqual(await rulesIn(packed('await Je(Xe(Ze,"answers"),{user:Qe.currentUser.uid,answers:n})')), []);
+});

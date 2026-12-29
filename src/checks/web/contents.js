@@ -7,6 +7,8 @@ const TAGS = new Set(`a abbr acronym address applet area article aside audio b b
   keygen label legend li link listing main map mark marquee math menu menuitem meta meter model multicol nav nextid nobr noembed noframes noscript object ol optgroup option output p param picture plaintext portal pre
   progress q rb rbc rp rt rtc ruby s samp script search section select selectedcontent shadow slot small source spacer span strike strong style sub summary sup svg table tbody td template textarea tfoot th thead time
   title tr track tt u ul var video wbr xmp`.split(/\s+/));
+// Parts of drawings. They may stand in a file of their own, without <svg> around them.
+const DRAWN = /^(?:path|line|circle|rect|polyline|polygon|ellipse|g|defs|use|stop|symbol|marker|mask|pattern|filter|text|tspan|animate\w*|clippath|lineargradient|radialgradient|foreignobject|fe[a-z]+|set|view|desc|metadata|math|mrow|m[a-z]{1,5})$/;
 const MEANT = ['div', 'span', 'section', 'button', 'header', 'footer', 'table', 'form', 'input', 'label', 'article', 'strong', 'script', 'style', 'link', 'main', 'nav', 'img', 'select', 'option', 'textarea', 'center', 'title'];
 
 // One letter wrong, missing or too many, or two that changed places: dev, sapn, buton
@@ -33,15 +35,17 @@ export function examineContents(page, hit, { isTemplate = false, isWoven = false
   for (const el of page.elements) {
     const { tag, attrs } = el;
     if (el.node.namespaceURI !== 'http://www.w3.org/1999/xhtml') continue;
-    if (!TAGS.has(tag) && /^[a-z][a-z\d]*$/.test(tag) && !isWoven) {
+    if (!TAGS.has(tag) && /^[a-z][a-z\d]*$/.test(tag) && !isWoven && !DRAWN.test(tag)) {
       const meant = MEANT.find((m) => isSlip(tag, m));
+      // <products> … </products>: a name of their own, which the browser shows like a span
+      if (!meant && !/^h\d/.test(tag) && (el.node.sourceCodeLocation.endTag || /\/>$/.test(startOf(page, el)))) continue;
       hit('unknown-tag', el, meant || /^h\d/.test(tag) ? 'confirmed' : 'likely', `There is no element <${tag}>. ${/^h\d/.test(tag) ? 'Headings go from h1 to h6' : meant ? `<${meant}> was probably meant` : 'To show the sign < as text, write &lt;'}`);
     }
     // A script may write the words into it: <h2 id="title"></h2>
     if (/^(?:h[1-6]|th)$/.test(tag) && !textOf(el.node).trim() && !el.children.length && !Object.keys(attrs).some((a) => /^(?:id|aria-label|title|:|v-|x-|ng-|\[|data-i18n|th:|abbr)/.test(a)) && !(usesScripts && attrs.class) && !hasCode(page, el)) hit('empty-heading', el, isTemplate ? 'likely' : 'confirmed', tag === 'th' ? 'A column of a table has no name' : `<${tag}>`);
     if (tag === 'a' && attrs.href && !attrs['aria-label'] && !attrs.title && !attrs['aria-labelledby']) {
       const text = textOf(el.node).replace(/\s+/g, ' ').trim();
-      if (VAGUE.test(text)) hit('vague-link', el, 'confirmed', `"${text}"`);
+      if (VAGUE.test(text) && !/[{}<>]/.test(text)) hit('vague-link', el, 'confirmed', `"${text}"`);
       else if (VAGUE_WHEN_MANY.test(text) && !/^#|^\s*$/.test(attrs.href)) vague.push({ el, text, to: attrs.href });
     }
     if (tag === 'input' && /^number$/i.test(attrs.type ?? '')) {
@@ -52,6 +56,8 @@ export function examineContents(page, hit, { isTemplate = false, isWoven = false
   const first = vague.find((v) => vague.some((o) => o.text.toLowerCase() === v.text.toLowerCase() && o.to !== v.to));
   if (first) hit('vague-link', first.el, 'likely', `${vague.filter((v) => v.text.toLowerCase() === first.text.toLowerCase()).length} links on this page all say "${first.text}", but lead to different pages`);
 }
+
+const startOf = (page, el) => { const { startTag = el.node.sourceCodeLocation } = el.node.sourceCodeLocation; return page.text.slice(startTag.startOffset, startTag.endOffset); };
 
 // Whether the template writes something into the element
 function hasCode(page, el) {
@@ -88,9 +94,12 @@ export function findSameTitles(project, pages, report) {
   }
 
   // Apps that change the page in the browser
-  if (SETS_TITLE.test(project.codeText)) return;
+  if (SETS_TITLE.test(project.codeText) || project.all.some((f) => f.isPacked && /\bdocument\.title\s*=(?!=)/.test(f.text))) return;
   const start = full.find((p) => titleOf(p) && /<(?:div|main)\s+id=["'](?:root|app)["']|<app-root/i.test(p.page.source));
-  const routes = new Set([...project.codeText.matchAll(/<Route\b[^>]{0,300}?\bpath=\{?["'`]([^"'`\n]+)|\bpath\s*:\s*["'`]([^"'`\n]+)["'`][^{}]{0,300}?\b(?:element|component|Component|loadComponent)\s*:/g)].map((m) => m[1] ?? m[2])).size;
+  // In a packed script, <Route> has another name.
+  const isPacked = project.files.some((f) => f.isBuilt);
+  const packed = isPacked ? [...project.codeText.matchAll(/<\w+\b[^<>]{0,120}?\bpath=\{?["'`]([^"'`\n]+)["'`]\}?\s{1,9}(?:element|component|Component)=/g)] : [];
+  const routes = new Set([...packed, ...project.codeText.matchAll(/<Route\b[^>]{0,300}?\bpath=\{?["'`]([^"'`\n]+)|\bpath\s*:\s*["'`]([^"'`\n]+)["'`][^{}]{0,300}?\b(?:element|component|Component|loadComponent)\s*:/g)].map((m) => m[1] ?? m[2])).size;
   if (start && routes > 2) return tell(start, titleOf(start).line, 'likely', `All ${routes} pages of the app show the title "${shortened(textOf(titleOf(start).node).trim(), 50)}"`);
 
   // Next.js: only the frame of all pages has a title

@@ -36,6 +36,9 @@ const LISTS = /(?:^|\/)(?:[\w.-]*requirements[\w.-]*(?:\.(?:txt|in|pip))?|pyproj
 function findMissingList(project, report) {
   const python = usual(project).filter((f) => f.lang === 'python');
   if (!python.length || [...project.paths].some((p) => LISTS.test(p)) || project.all.some((f) => /\bpip3?\s+install\s+(?!-r\b|--upgrade\s+pip\b)[a-z]/i.test(f.text) && /docker|\.sh$|\.ya?ml$|readme|\.md$/i.test(f.path))) return;
+  // One small helper in an app of another language is not the app.
+  const code = usual(project).filter((f) => f.isCode && f.lang !== 'css');
+  if (python.length * 3 < code.length && !python.some((f) => /^(?:app|main|manage|server|wsgi|asgi|run|bot)\.py$/.test(f.name))) return;
   const own = new Set(project.files.filter((f) => f.lang === 'python').flatMap((f) => f.path.replace(/\.py$/, '').split('/')));
   const found = new Map();
   for (const f of python) {

@@ -1,5 +1,6 @@
 // Looks at one HTML page or template. Used for files in the app and for pages of a live site.
 import { parse, parseFragment } from 'parse5';
+import { phpParts } from '../text/php-parts.js';
 import { replaceParts } from '../text/reading.js';
 import { noteOn, passwordsOnPage } from '../first-accounts/on-pages.js';
 import { untoldFields } from './autofill.js';
@@ -13,7 +14,14 @@ const ROLES = new Set('alert alertdialog application article banner blockquote b
 // Replaces template code, so that what is left can be read as HTML. Line breaks stay where they are.
 export function withoutTemplateCode(text) {
   const blank = (m, mark) => mark + m.slice(mark.length).replace(/[^\n]/g, ' ');
-  let out = text.replace(/<\?(?:php|=)?[\s\S]*?(?:\?>|$(?![\s\S]))/g, (m) => blank(m, /^<\?=|echo|print/.test(m) ? 'x' : ''));
+  let out = '';
+  let at = 0;
+  for (const { from, to } of phpParts(text, { any: true })) {
+    const code = text.slice(from, to);
+    out += text.slice(at, from) + blank(code, /^<\?=|echo|print/.test(code) ? 'x' : '');
+    at = to;
+  }
+  out += text.slice(at);
   out = replaceParts(out, /\{\{!?--/g, /--\}\}/g, (m) => blank(m, '')); // {{-- a comment --}}
   out = replaceParts(out, /<%/g, /%>/g, (m) => blank(m, /^<%[=-]/.test(m) ? 'x' : ''));
   out = replaceParts(out, /\{#/g, /#\}/g, (m) => blank(m, ''));

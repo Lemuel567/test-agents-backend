@@ -20,6 +20,8 @@ const IN_BUILT = new Set([
   'dead-form', 'fake-success', 'dead-button', 'dead-link', 'broken-link', 'no-lost-page', 'looks-clickable', 'field-not-sent', 'template-page', 'placeholder-text', 'placeholder-image', 'open-sign-in', 'data-in-one-browser', 'network-start-page', 'misspelled-word',
   'image-no-alt', 'input-no-label', 'no-autofill', 'control-no-name', 'click-no-keyboard', 'fake-link', 'focus-hidden', 'tab-order', 'media-access', 'frame-no-title', 'aria-misuse',
   'hardcoded-localhost', 'unsafe-json-parse', 'fetch-no-status-check', 'promise-no-catch', 'missing-key', 'index-key',
+  'score-from-browser', 'right-answers-sent',
+  'low-contrast', 'mobile-overflow', 'library-missing', 'wrong-checksum', 'same-title', 'answer-not-in-options', 'open-upload-preset', 'setting-not-in-browser',
   'password-in-address', 'password-over-http', 'personal-data-in-logs', 'trackers', 'no-privacy-page',
 ]);
 // The rest of the page can still give these parts something to do, in a way that a packed script does not show.

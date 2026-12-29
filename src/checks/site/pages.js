@@ -1,9 +1,11 @@
 // The HTML of the live pages, with the same rules as for pages in the code.
 import { examineParts, whyEmpty, wiringOf } from '../unfinished/pages.js';
+import { examineContents } from '../web/contents.js';
 import { examinePage, parsePage, phonePages, snippet, textOf } from '../web/examine.js';
 import { linksIn } from '../../engine/site.js';
 import { checkCookies } from './headers.js';
 import { isFileList } from './links.js';
+import { isShell } from '../web/shell.js';
 import { oncePerSite } from './once.js';
 
 const TRACKERS = [
@@ -11,7 +13,6 @@ const TRACKERS = [
   [/clarity\.ms\/tag/, 'Microsoft Clarity'], [/analytics\.tiktok\.com/, 'TikTok Pixel'], [/cdn\.segment\.com/, 'Segment'], [/cdn\.mxpnl\.com/, 'Mixpanel'], [/snap\.licdn\.com/, 'LinkedIn Insight'],
 ];
 const CONSENT = /cookie-?(consent|banner|notice)|cookiebot|onetrust|osano|usercentrics|klaro|tarteaucitron|iubenda|termly|consent[_-]?(mode|manager|banner)|['"]consent['"]\s*,\s*['"]default/i;
-const isShell = (html) => /<(div|main)\s+id=["']?(root|app|__next|___gatsby|q-app|svelte)["']?[^>]*>\s*<\/(div|main)>|<app-root[^>]*>\s*<\/app-root>/i.test(html);
 
 // Whether robots.txt keeps every search engine away from every page.
 export function hidesEverything(text) {
@@ -82,6 +83,7 @@ export default {
       const file = code?.byPath.get(code.byUrl.get(page.url));
       const parts = file ? examineParts(parsed, hit, { file, project: code, wiring: wiringOf(file, code), hasServer: !handsOutFiles(site), isLive: true }) : null;
       examinePage(parsed, (rule, ...rest) => rule !== 'no-link-preview' && hit(rule, ...rest), { isLive: true, isSpa: isEmpty, hasIconFile, path: new URL(page.url).pathname, isDeadLink: parts?.isDeadLink });
+      if (!isEmpty) examineContents(parsed, hit, { usesScripts: !page.rendered && parsed.elements.some((e) => e.tag === 'script') });
       const why = page.rendered ? (isBlank(parsed) ? 'It stays blank, even after its scripts have run' : null) : isEmpty || isFileList(page.html) ? null : whyEmpty(page.html, parsed);
       if (why) hit('empty-page', 1, 'confirmed', why);
       const title = textOf(parsed.elements.find((e) => e.tag === 'title')?.node ?? { childNodes: [] }).replace(/\s+/g, ' ').trim();
@@ -92,7 +94,7 @@ export default {
       if (/<input[^<>]+type=["']?(email|tel|password)/i.test(html)) signUp ??= page.url;
     }
     onPhones.finish();
-    for (const [title, urls] of titles) if (urls.length > 2) once.report({ rule: 'no-page-title', url: urls[1], line: 1, certainty: 'confirmed', note: `${urls.length} pages have the same title: "${title.slice(0, 80)}"` });
+    for (const [title, urls] of titles) if (urls.length > 2) once.report({ rule: 'same-title', url: urls[1], line: 1, certainty: 'confirmed', note: `${urls.length} pages have the same title: "${title.slice(0, 80)}"` });
     once.finish();
     if (signUp && !privacy) report({ rule: 'no-privacy-page', url: signUp, certainty: 'likely' });
     const all = site.pages.map((p) => p.rendered ?? p.html).join('\n');

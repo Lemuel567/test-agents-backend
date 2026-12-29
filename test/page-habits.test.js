@@ -85,8 +85,20 @@ cases([
     fine: [
       { 'index.html': page('<main><details><summary>More</summary><p>Hello</p></details><center>Old</center><my-card>Own</my-card><svg viewBox="0 0 1 1"><g><path d="M0 0"/></g></svg></main>') },
       { 'src/App.vue': '<template><transition><p>Hello</p></transition></template>\n<script setup>\n</script>\n' },
+      // Code that holds the end of PHP in a text
+      { 'src/Rule.php': "<?php\nclass Rule {\n  /** @return array<string> */\n  public function names(): array { return preg_split('/\\?>/', $this->rule); }\n  /** @return list<number> */\n  public function all(): array { return []; }\n}\n" },
+      { 'export.php': "<?php\n// Don't close it\n$xml = '<?xml version=\"1.0\"?>' . PHP_EOL;\n$xml .= '<accounts>' . PHP_EOL;\necho <<<END\n<account>?>\nEND;\necho $xml;\n" },
+      { 'icons/arrow.html': '<path d="M0 0h5"/>\n<line x1="0" x2="5"/>\n<polyline points="1 1 2 2"/>\n' },
+      { 'index.html': page('<products><p>Bread</p></products>') },
+      { 'Prices.aspx': '<%@ Page Language="C#" %>\n<asp:GridView runat="server"><AlternatingRowStyle BackColor="White" /></asp:GridView>\n' },
+      { 'server/site.conf.j2': '<VirtualHost *:80>\n  ServerName {{ name }}\n</VirtualHost>\n' },
     ],
-    flawed: [{ 'index.html': page('<dev class="box"><p>Hello</p></dev>') }, { 'index.html': page('<p>Hello <sapn>you</sapn></p>') }],
+    flawed: [
+      { 'index.html': page('<dev class="box"><p>Hello</p></dev>') },
+      { 'index.html': page('<p>Hello <sapn>you</sapn></p>') },
+      { 'index.html': page('<p>Write it as <surname> in capital letters.</p>') },
+      { 'index.php': `<?php $a = '?>'; ?>\n${page('<dev class="box"><p>Hello</p></dev>')}` },
+    ],
   },
   {
     rule: 'empty-heading', about: 'headings without words', pkg: react,
@@ -105,6 +117,7 @@ cases([
     fine: [
       { 'index.html': page('<a href="prices.html">See all prices</a>'), 'prices.html': page('<a href="index.html">Home</a>') },
       { 'index.html': page('<a href="prices.html" aria-label="See all prices">here</a>'), 'prices.html': page('<a href="index.html">Home</a>') },
+      { 'invite.html': page('<p>Open <a href="{{Link}}">{{Link}}</a></p>') },
     ],
     flawed: [
       { 'index.html': page('<p>For prices <a href="prices.html">click here</a>.</p>'), 'prices.html': page('<a href="index.html">Home</a>') },

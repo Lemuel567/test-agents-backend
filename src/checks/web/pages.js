@@ -12,11 +12,14 @@ import { examineContents, findSameTitles } from './contents.js';
 import { examineTemplate, findNeverShown, isPythonTemplate } from './frames.js';
 import { findMissingLibraries } from './libraries.js';
 import { examineLooks } from './looks.js';
+import { isShell } from './shell.js';
 import { comparePages, scriptsOf } from './page-scripts.js';
 import { examinePage, parsePage, phonePages, textOf, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
 // Templates that make another kind of file: for search engines, news readers or pictures.
+// site.conf.j2, tables.sql.erb: templates of other files
+const OTHER_FILE = /\.(?:conf|ya?ml|json|ini|cfg|service|sh|env|toml|xml|sql|txt|properties|md|csv|js|ts|css|py|rb|php)\.(?:j2|jinja2?|erb|ejs|hbs|mustache|twig|tmpl|tpl)$/i;
 const NO_PAGE = /^(?:OpenSearchDescription|rss|feed|urlset|sitemapindex|svg)$/;
 const IS_MAIL = /(^|\/)(e?mails?|newsletters?|mjml|notifications?)[\w-]*(\/|\.)/i;
 const TRACKERS = [
@@ -97,7 +100,7 @@ export default {
         if (!repeated.take(finding)) onPhones.report(finding);
       };
       findRawHtml(file, project, report);
-      if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|razor|liquid)$/.test(file.path) || NO_PAGE.test(/<([A-Za-z][\w:-]*)/.exec(file.text)?.[1] ?? '')) continue;
+      if (IS_MAIL.test(file.path) || OTHER_FILE.test(file.path) || /\.(pug|jade|cshtml|razor|liquid)$/.test(file.path) || NO_PAGE.test(/<([A-Za-z][\w:-]*)/.exec(file.text)?.[1] ?? '')) continue;
       const isTemplate = file.lang !== 'html' || /\{\{|\{%|<%/.test(file.text);
       let source = isTemplate ? withoutTemplateCode(file.text) : file.text;
       if (file.lang === 'vue') source = onlyMarkup(source);
@@ -135,9 +138,12 @@ export default {
     findOwnDisk(project, report);
     comparePages(project, withScripts, report);
     findNeverShown(project, report);
-    findMissingLibraries(project, withScripts, report);
-    findSameTitles(project, withScripts, report);
-    examineLooks(project, withScripts, report);
+    // Another check reads what live pages say. How they look and what they load belongs to their styles and scripts.
+    const live = project.files.filter((f) => f.isLive && f.lang === 'html').map((file) => ({ project, file, page: parsePage(file.text), isTemplate: false, isUnsure: false, scripts: scriptsOf(file, project, (source) => findScript(source, file, project)) }));
+    const all = [...withScripts, ...live];
+    findMissingLibraries(project, all, report);
+    findSameTitles(project, [...withScripts, ...live.filter((p) => isShell(p.file.text))], report);
+    examineLooks(project, all, report);
   },
 };
 

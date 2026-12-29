@@ -122,12 +122,13 @@ function findPaleText(all, { values, isUsed, report }) {
 
 // class="bg-green-500 text-white", with the colours of Tailwind CSS
 function findPaleClasses(project, report) {
-  const isTailwind = project.hasPackage('tailwindcss', '@tailwindcss/vite', '@tailwindcss/postcss', '@nuxtjs/tailwindcss') || /cdn\.tailwindcss\.com|@tailwindcss\/browser/.test(project.codeText) || project.files.some((f) => PAGES.test(f.lang) && /cdn\.tailwindcss\.com|@tailwindcss\/browser/.test(f.text));
+  const isOutside = project.files.some((f) => f.url);
+  const isTailwind = (isOutside && project.all.some((f) => f.lang === 'css' && /--tw-|tailwindcss v\d/.test(f.text))) || project.hasPackage('tailwindcss', '@tailwindcss/vite', '@tailwindcss/postcss', '@nuxtjs/tailwindcss') || /cdn\.tailwindcss\.com|@tailwindcss\/browser/.test(project.codeText) || project.files.some((f) => PAGES.test(f.lang) && /cdn\.tailwindcss\.com|@tailwindcss\/browser/.test(f.text));
   if (!isTailwind) return;
   const settings = project.all.filter((f) => /(^|\/)tailwind\.config\.\w+$/.test(f.path) || (f.lang === 'css' && /@theme\b/.test(f.text))).map((f) => f.text).join('\n');
   const isOwn = (name) => new RegExp(`\\b${name}\\s*:|--color-${name}-`).test(settings);
   for (const f of project.files) {
-    if (f.isTest || f.isExample || f.isBuilt || !/\bbg-/.test(f.text) || !(PAGES.test(f.lang) || /\.[jt]sx?$/.test(f.path))) continue;
+    if (f.isTest || f.isExample || (f.isBuilt && !isOutside) || !/\bbg-/.test(f.text) || !(PAGES.test(f.lang) || /\.m?[jt]sx?$/.test(f.path))) continue;
     for (const m of f.text.matchAll(/(["'`])((?:(?!\1)[^\\\n<>]){0,600}?\bbg-(?:(?!\1)[^\\\n<>]){0,600})\1/g)) {
       const words = m[2].replace(/\$\{[^}]*\}/g, ' ').split(/\s+/);
       const back = words.filter((w) => /^bg-(?:white|black|[a-z]+-\d{2,3})$/.test(w));
@@ -169,7 +170,7 @@ function findWideBoxes(all, { isUsed, report }) {
       const wide = /^([\d.]+)px$/.exec(said?.value ?? '')?.[1];
       if (!wide || Number(wide) < 420 || (property === 'width' && r.says.has('max-width')) || /fixed|absolute/.test(r.says.get('position')?.value ?? '') || /auto|scroll/.test(`${r.says.get('overflow')?.value} ${r.says.get('overflow-x')?.value}`)) continue;
       // The same box may get another width on small screens, or everywhere.
-      if (all.some((o) => o !== r && (nameOf(o) === nameOf(r) || nameOf(o).split(', ').includes(nameOf(r)) || nameOf(o).endsWith(` ${nameOf(r)}`)) && (o.says.has(property) || o.says.has('max-width') || (property === 'min-width' && o.says.has('width'))))) continue;
+      if (all.some((o) => o !== r && (nameOf(o) === nameOf(r) || nameOf(o).split(', ').includes(nameOf(r)) || nameOf(o).endsWith(` ${nameOf(r)}`)) && ((o.says.get(property)?.value ?? said.value) !== said.value || o.says.has('max-width') || (property === 'min-width' && o.says.has('width'))))) continue;
       report({ rule: 'mobile-overflow', file: r.file.path, line: r.line(said.at), certainty: 'likely', note: `${shortened(nameOf(r), 60)} is always ${wide} pixels wide. Phones have about 360 to 430`, example: `.${/[\w-]+/.exec(nameOf(r))[0]} { width: 100%; max-width: ${wide}px; }` });
       break;
     }

@@ -1,4 +1,5 @@
 // Splits PHP files into statements, and finds the functions and methods in them.
+import { phpParts } from './php-parts.js';
 import { closing, DEEPEST, pieces, splitArguments } from './reading.js';
 
 // Keeps only the PHP parts of a file. Everything else becomes spaces, so positions stay the same.
@@ -6,14 +7,11 @@ function phpOnly(text) {
   if (!/<\?(php|=)/i.test(text)) return text.replace(/[^\n]/g, ' ');
   let out = '';
   let at = 0;
-  for (const m of text.matchAll(/<\?(?:php\b|=)([\s\S]*?)(?:\?>|$(?![\s\S]))/gi)) {
-    out += text.slice(at, m.index).replace(/[^\n]/g, ' ');
-    const isEcho = m[0].startsWith('<?=');
-    const open = isEcho ? 3 : 5;
-    const closes = m[0].endsWith('?>');
+  for (const { from, inside, to, isEcho, isClosed } of phpParts(text)) {
+    out += text.slice(at, from).replace(/[^\n]/g, ' ');
     out += isEcho ? '  =' : '     ';
-    out += m[0].slice(open, closes ? -2 : undefined) + (closes ? '; ' : '');
-    at = m.index + m[0].length;
+    out += text.slice(inside, isClosed ? to - 2 : to) + (isClosed ? '; ' : '');
+    at = to;
   }
   return out + text.slice(at).replace(/[^\n]/g, ' ');
 }

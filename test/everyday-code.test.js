@@ -50,6 +50,14 @@ cases([
     flawed: [{ 'app/page.jsx': "'use client';\nexport default function Page() { return <a href={process.env.API_URL}>Hello</a>; }\n" }],
   },
   {
+    rule: 'setting-not-in-browser', about: 'an app in Next.js that packs one script with Vite', pkg: { ...next, vite: '6.0.0' },
+    fine: [
+      { 'app/page.jsx': 'export default function Page() { return <a href={process.env.API_URL}>Hello</a>; }\n', 'src/app/Menu.jsx': 'export const Menu = () => <a href={process.env.API_URL}>Hello</a>;\n' },
+      { 'app/page.jsx': "'use client';\nexport default function Page() { return <a href={process.env.API_URL}>Hello</a>; }\n", 'next.config.mjs': "const API_URL = process.env.API_URL;\nexport default { env: { API_URL } };\n" },
+    ],
+    flawed: [{ 'app/page.jsx': "'use client';\nexport default function Page() { return <a href={process.env.API_URL}>Hello</a>; }\n" }],
+  },
+  {
     rule: 'failure-not-shown', about: 'nobody hears that saving failed', pkg: { ...vite, axios: '1.7.0' },
     fine: [
       form("    try { await axios.post('/api/names', { name }); setName(''); } catch { setError('It could not be saved.'); }"),
@@ -114,6 +122,8 @@ cases([
       { 'app.py': 'import json\nimport os\nprint(json.dumps(dict(os.environ)))\n' },
       { 'app.py': 'from flask import Flask\napp = Flask(__name__)\n', 'pyproject.toml': '[project]\nname = "shop"\ndependencies = ["flask>=3"]\n' },
       { 'app.py': 'from helpers import greet\ngreet()\n', 'helpers.py': 'def greet():\n    print("Hello")\n' },
+      // A small helper of an app in another language
+      { 'package.json': '{ "name": "shop", "dependencies": { "react": "19.0.0" } }\n', 'src/App.jsx': 'export default () => <p>Hello</p>;\n', 'src/Menu.jsx': 'export const Menu = () => <p>Menu</p>;\n', 'src/Cart.jsx': 'export const Cart = () => <p>Cart</p>;\n', 'assets/fonts/convert.py': 'from fontTools.ttLib import TTFont\nTTFont("a.ttf").save("a.woff2")\n' },
     ],
     flawed: [{ 'app.py': 'from flask import Flask\napp = Flask(__name__)\n' }, { 'manage.py': 'import django\n', 'shop/settings.py': 'DEBUG = False\n' }],
   },

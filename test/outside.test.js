@@ -146,7 +146,7 @@ test('what is wrong with every page is one flaw, and pages need names of their o
   const { report } = await check(url);
   const found = (rule) => report.findings.find((f) => f.rule === rule);
   assert.deepEqual([found('dead-link').total, /It is on 3 pages$/.test(found('dead-link').places[0].note)], [1, true], found('dead-link').places[0].note);
-  assert.match(found('no-page-title').places[0].note, /^3 pages have the same title: "Corner shop"/);
+  assert.match(found('same-title').places[0].note, /^3 pages have the same title: "Corner shop"/);
   assert.equal(found('empty-page').places[0].url, `${url}b`);
 });
 
@@ -165,3 +165,56 @@ test('says when there is nothing to read', () => {
   assert.equal(siteCode.applies({ start: { html: '' } }), false);
   assert.equal(siteCode.applies({ start: { html: '<p>Hi</p>' } }), true);
 });
+
+test('what a visitor sees on a live page: pale text, menus for mice, fields that lose digits, parts of Bootstrap without their script', { timeout: 60_000 }, async () => {
+  const boot = '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css">';
+  const styles = '<style>.note { color: #aaa; background: #fff; }\n.list { display: none; }\n.menu:hover .list { display: block; }\n.box { width: 900px; }</style>';
+  const body = (more) => `<header><div class="menu"><span>Bread</span><div class="list"><a href="/a">Rye</a> <a href="/b">Wheat</a></div></div></header><main class="box"><h1>Bread</h1><h2></h2><p class="note">Fresh every day.</p><p>Our prices: <a href="/a">click here</a>.</p>${more}</main>`;
+  const menu = '<button type="button" data-bs-toggle="collapse" data-bs-target="#more" aria-label="More">+</button><div class="collapse" id="more">All about bread</div>';
+  const form = '<form action="/send" method="post"><label>Phone <input type="number" name="phone" autocomplete="tel"></label><button>Send</button></form>';
+  const wanted = ['low-contrast', 'click-no-keyboard', 'mobile-overflow', 'library-missing', 'number-loses-digits', 'empty-heading', 'vague-link'];
+  const bad = await serve({ '/': page(body(menu + form), boot + styles) });
+  const found = rulesIn((await check(bad.url)).report);
+  for (const rule of wanted) assert.ok(found.includes(rule), `${rule} is missing in ${found.join(', ')}`);
+
+  const good = await serve({ '/': page(body(menu + form).replace('type="number"', 'type="tel"').replace('<h2></h2>', '<h2>Today</h2>').replace('Our prices: <a href="/a">click here</a>', 'See <a href="/a">our prices</a>'),
+    `${boot}<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"></script>${styles.replace('#aaa', '#444').replace('.menu:hover .list {', '.menu:hover .list, .menu:focus-within .list {').replace('width: 900px', 'max-width: 900px')}`) });
+  const rest = rulesIn((await check(good.url)).report);
+  for (const rule of wanted) assert.ok(!rest.includes(rule), `${rule} is wrong here`);
+});
+
+test('a packed app: settings that were missing when it was built, one title for all pages, questions without an answer', { timeout: 60_000 }, async () => {
+  const routes = 'function R(){return j.jsxs(Rs,{children:[j.jsx(Re,{path:"/",element:j.jsx(A,{})}),j.jsx(Re,{path:"/cart",element:j.jsx(B,{})}),j.jsx(Re,{path:"/about",element:j.jsx(C,{})})]})}';
+  const env = '{BASE_URL:"/",DEV:!1,MODE:"production",PROD:!0,SSR:!1,VITE_NAME:"Shop"}';
+  const quiz = (right) => `const q=[{question:"Which bread is dark?",options:["Rye","Wheat"],answer:"${right}"},{question:"And which is light?",options:["Rye","Wheat"],answer:"Wheat"}];`;
+  const look = (text) => `function P(){return j.jsx("p",{className:"bg-white ${text} p-4",children:"Fresh every day"})}`;
+  const css = `/*! tailwindcss v4.1.0 | MIT License */${'.p-4{padding:1rem}'.repeat(40)}`;
+  const make = (code) => serve({ '/': shell, '/assets/index-1a.js': `${packed}${code}`, '/assets/index-2b.css': css });
+  const bad = await make(`${routes}${quiz('Ryee')}${look('text-gray-300')}fetch(${env}.VITE_API_URL+"/api");`);
+  const { report } = await check(bad.url);
+  const wanted = ['setting-not-in-browser', 'same-title', 'answer-not-in-options', 'low-contrast'];
+  for (const rule of wanted) assert.ok(rulesIn(report).includes(rule), `${rule} is missing in ${rulesIn(report).join(', ')}`);
+
+  const good = await make(`${routes}${quiz('Rye')}${look('text-gray-700')}fetch((${env}.VITE_API_URL||"")+"/api/"+${env}.VITE_NAME);function T(t){document.title=t+" – Shop"}T("Cart");`);
+  const rest = rulesIn((await check(good.url)).report);
+  for (const rule of wanted) assert.ok(!rest.includes(rule), `${rule} is wrong here`);
+
+  // The other traces that a missing setting leaves
+  const others = ['fetch("undefined/api/orders");', 'fetch(`undefined/api/orders/${u1(2)}`);', 'j.get({NODE_ENV:"production",PUBLIC_URL:"",FAST_REFRESH:!0}.REACT_APP_API+"/orders");', 'fetch(void 0+"/api/orders");', 'fetch(p.env.NEXT_PUBLIC_API_URL+"/orders");'];
+  for (const code of others) {
+    const project = await outsideOf(code);
+    assert.ok(project.includes('setting-not-in-browser'), code);
+  }
+  for (const code of ['fetch("/undefined/api");', 'j.get(({NODE_ENV:"production",PUBLIC_URL:""}.REACT_APP_API||"/api")+"/orders");', 'if(p.env.NEXT_PUBLIC_DEBUG)alert("Debugging is switched on");']) assert.ok(!(await outsideOf(code)).includes('setting-not-in-browser'), code);
+});
+
+// The rules that a packed script breaks, without the pages around it
+async function outsideOf(code) {
+  const { readable } = await import('../src/engine/readable/index.js');
+  const { default: js } = await import('../src/checks/js/index.js');
+  const { Project } = await import('../src/engine/project.js');
+  const project = new Project({ name: 'shop', origin: 'site', texts: [{ path: 'a.js', text: readable(`${packed}${code}`).text, url: 'http://localhost/a.js', isBuilt: true }], incomplete: true });
+  const rules = [];
+  await js.run({ project, report: (h) => rules.push(h.rule), note() {}, cannot() {}, progress: async () => {} });
+  return rules;
+}

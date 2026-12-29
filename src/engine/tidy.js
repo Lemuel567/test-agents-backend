@@ -52,5 +52,7 @@ export function tidy(hits, project) {
   }
   const atLine = new Map();
   for (const h of kept) if (h.file && h.line) (atLine.get(`${h.file}:${h.line}`) ?? atLine.set(`${h.file}:${h.line}`, new Set()).get(`${h.file}:${h.line}`)).add(h.rule);
-  return kept.filter((h) => !h.file || !h.line || ![...atLine.get(`${h.file}:${h.line}`)].some((other) => COVERS[other]?.includes(h.rule)));
+  // A browser measures the colours on the live pages, which is better than reading them in the styles.
+  const isMeasured = kept.some((h) => h.rule === 'accessibility-issue' && h.group === 'color-contrast');
+  return kept.filter((h) => !(isMeasured && h.rule === 'low-contrast' && h.url)).filter((h) => !h.file || !h.line || ![...atLine.get(`${h.file}:${h.line}`)].some((other) => COVERS[other]?.includes(h.rule)));
 }
