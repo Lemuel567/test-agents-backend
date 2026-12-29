@@ -276,7 +276,32 @@ export function factRules({ src, taint, facts, file, project }) {
     return Boolean(getProp(options, 'dest') || (storage && !/memoryStorage/.test(src.getText(storage))));
   }
 
-  function addRoute(call, method, path, router, handlers, hasSchema = false) {
+  // [protect, validate(schema)], ...steps and const steps = [protect, validate(schema)]: each step by itself
+  function eachStep(nodes, depth = 0) {
+    return nodes.flatMap((node) => {
+      const n = unwrap(node?.type === 'SpreadElement' ? node.argument : node);
+      if (n?.type === 'ArrayExpression') return eachStep(n.elements, depth);
+      const list = n?.type === 'Identifier' && depth < 4 ? setOnce(n) : null;
+      return list?.type === 'ArrayExpression' ? eachStep(list.elements, depth + 1) : n ? [n] : [];
+    });
+  }
+
+  // The value of a variable that never gets another one
+  function setOnce(n) {
+    const variable = findVariable(n);
+    const def = variable?.defs[0];
+    if (def?.type !== 'Variable' || def.node.id.type !== 'Identifier' || variable.references.filter((r) => r.isWrite()).length !== 1) return null;
+    return unwrap(def.node.init);
+  }
+
+  // const checkBody = validate(schema); router.post('/', checkBody, save)
+  function checksInput(step) {
+    const made = step.type === 'Identifier' ? setOnce(step) : null;
+    return [step, made?.type === 'CallExpression' ? made : null].some((n) => n && SCHEMA.test(src.getText(n).slice(0, 2000)));
+  }
+
+  function addRoute(call, method, path, router, given, hasSchema = false) {
+    const handlers = eachStep(given);
     facts.routes.push({
       handedIn: isHandedIn(receiverOf(call)),
       method: method === 'del' ? 'DELETE' : method.toUpperCase(),
@@ -286,7 +311,7 @@ export function factRules({ src, taint, facts, file, project }) {
       guards: guardNames(handlers.slice(0, -1)),
       known: knownChecks(handlers.slice(0, -1)),
       others: otherChecks(handlers.slice(0, -1)),
-      validated: hasSchema || handlers.slice(0, -1).some((h) => SCHEMA.test(src.getText(h).slice(0, 2000))),
+      validated: hasSchema || handlers.slice(0, -1).some(checksInput),
       handler: handlers.length ? targetOf(handlers.at(-1)) : {},
       ...stepsOf(handlers.slice(0, -1)),
     });

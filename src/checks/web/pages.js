@@ -182,9 +182,25 @@ function isAnswered(project, target, method, file, hasServer) {
   const path = normalise((target.startsWith('/') || !file.dir ? '' : `${file.dir}/`) + target.replace(/^\//, ''));
   if (path === null) return null;
   if ([path, `public/${path}`, `static/${path}`, `${path}.html`, `${path}/index.html`, `${path}/index.php`].some((p) => project.paths.has(p)) || [...project.paths].some((p) => p.endsWith(`/${path}`))) return true;
+  if (!target.startsWith('/') && loadersOf(project, file).some((dir) => project.paths.has(normalise((dir ? `${dir}/` : '') + target)))) return true;
   if (/\.(?:php\d?|aspx?|jspx?|cgi|pl|py|rb|html?)$/i.test(path)) return isRewritten(project) ? null : false;
   return hasServer ? null : 'elsewhere';
 }
+
+// The folders of the pages that load a part, such as parts/menu.php: the browser looks for the addresses in it from there.
+function loadersOf(project, file, seen = new Set()) {
+  if (!/^(?:php|template)$/.test(file.lang) || seen.has(file)) return [];
+  seen.add(file);
+  if (!loads.has(project)) {
+    const byName = new Map();
+    for (const f of project.files) if (/^(?:php|template|html)$/.test(f.lang)) for (const m of f.text.matchAll(LOADS)) (byName.get(m[1]) ?? byName.set(m[1], new Set()).get(m[1])).add(f);
+    loads.set(project, byName);
+  }
+  return [...loads.get(project).get(file.name) ?? []].flatMap((f) => [f.dir, ...loadersOf(project, f, seen)]);
+}
+const loads = new WeakMap(); // For each app: the name of a part → the files that load it
+const LOADS = /\b(?:include|require)(?:_once)?\b[^;\n]{0,200}?([\w.-]+\.(?:php|phtml|inc|tpl|html?))['"]/g;
+
 const isRewritten = (project) => project.all.some((f) => /(^|\/)(?:\.htaccess|nginx\.conf|web\.xml|web\.config|vercel\.json|netlify\.toml|_redirects|firebase\.json)$/.test(f.path) && /rewrite|servlet-mapping|url-pattern|redirect/i.test(f.text));
 
 // Pages that a phone app brings along and shows itself. No search engine ever sees them.

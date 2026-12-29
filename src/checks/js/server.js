@@ -3,7 +3,7 @@ import { createHtml } from './html.js';
 import { keepHandOver } from '../hand-over.js';
 import { isEnough, isHalfway } from './signs.js';
 import { isTool } from './common.js';
-import { ancestor, calleeName, enclosingFunction, getProp, hasSpread, isFalse, isFunction, isTrue, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
+import { ancestor, calleeName, enclosingFunction, getProp, hasSpread, heldAt, isFalse, isFunction, isTrue, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
 
 const SQL = /^\s*\(?\s*(?:select\b[\s\S]*?\bfrom\b|insert\s+(?:ignore\s+)?into\b|update\b[\s\S]*?\bset\b|delete\s+from\b|replace\s+into\b|(?:create|drop|alter|truncate)\s+(?:table|database|user|index|view)\b|with\s+\w+\s+as\s*\()/i;
 const SQL_CASE = /\b(?:SELECT|INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|REPLACE|TRUNCATE|WITH)\b|=|\bwhere\b|\bvalues\s*\(|\*/;
@@ -27,6 +27,8 @@ const SECRET_NAME = /^(password|passwd|pwd|pass|passphrase|token|accesstoken|ref
 const PEOPLE = /^(users?|accounts?|members?|customers?|admins?|students?|employees?|patients?|profiles?|clients?|staff)$/i;
 const BLOCKING = /^(readFileSync|writeFileSync|appendFileSync|execSync|execFileSync|spawnSync|hashSync|compareSync|genSaltSync|pbkdf2Sync|scryptSync|gzipSync|gunzipSync|brotliCompressSync|deflateSync|copyFileSync|readdirSync)$/;
 const ERROR_NAME = /^(e|err|error|ex|exception)$/i;
+
+const MAKES_LIST = /^(?:split|map|filter|flatMap|flat|sort|reverse|splice|toSorted|toReversed)$/;
 
 export function serverRules({ src, taint, hit, file, project, text }) {
   const { taintOf, isFixed, isChecked, isClean, wordsOf, pieces, importOf, findVariable, isRequest, named } = taint;
@@ -433,9 +435,17 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     return /^(?:send|write|end)$/.test(name) && isResponse(receiverOf(node)) ? node.arguments[0] : null;
   }
 
+  // A list or an object goes out as JSON, and browsers do not show that as a page.
+  function isList(node, depth = 0) {
+    const n = unwrap(node);
+    if (/^(?:Array|Object)Expression$/.test(n?.type)) return true;
+    if (n?.type === 'CallExpression') return MAKES_LIST.test(propName(n.callee) ?? '') || /^(?:Object\.(?:keys|values|entries)|Array\.from)$/.test(pathOf(n.callee)?.join('.') ?? '');
+    return n?.type === 'Identifier' && depth < 4 && isList(heldAt(n, findVariable(n)), depth + 1);
+  }
+
   function checkHtmlAnswer(node, name) {
     const page = unwrap(pageIn(node, name));
-    if (!page || page.type === 'ObjectExpression') return;
+    if (!page || isList(page)) return;
     const fn = enclosingFunction(node);
     if (fn && /text\/plain|application\/json|\.type\(['"](?:text|txt|json)/i.test(src.getText(fn))) return;
     const { changing, isAware, isHtml } = html.valuesIn(page);

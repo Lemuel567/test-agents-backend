@@ -213,7 +213,8 @@ function summary(file, facts, isSmall) {
     if (!c.name || c.isLoose || !c.count || c.count > 8) continue;
     const values = c.node.arguments.map((a) => settle(valueOf(a), c.scope, functions.get(c.scope)));
     if (!values.some((v) => v && !('text' in v) && !v.is && !('list' in v))) continue;
-    info.calls.push({ key: `${c.isNew ? 'new' : c.isMethod ? 'm' : 'f'}:${c.name.toLowerCase()}`, info, values, cls: classes.get(c.cls) ?? null });
+    const on = c.isMethod ? settle(valueOf(c.node), c.scope, functions.get(c.scope)) : null;
+    info.calls.push({ key: `${c.isNew ? 'new' : c.isMethod ? 'm' : 'f'}:${c.name.toLowerCase()}`, info, values, on, cls: classes.get(c.cls) ?? null });
   }
   return info;
 }

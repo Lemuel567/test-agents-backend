@@ -138,10 +138,25 @@ export function createTypes(world) {
       return whole === 'row' ? 'cell' : whole === 'input' ? 'input' : null;
     }
     if (value.method) {
-      const type = value.on?.self ? (place.cls ?? place.scope?.cls)?.full : value.from ? (/^(?:self|static|parent)$/i.test(value.from) ? (place.cls ?? place.scope?.cls)?.full : value.from) : next(value.on);
+      const type = ownerOf(value, place, depth);
       return type ? ofMethod(type, value, depth) : null;
     }
     return null;
+  }
+
+  // The class that a method is called on: $store->update(…), $this->update(…), Store::update(…)
+  function ownerOf(value, place, depth) {
+    if (value.on?.self || /^(?:self|static|parent)$/i.test(value.from ?? '')) return (place.cls ?? place.scope?.cls)?.full;
+    return value.from ?? typeOf(value.on, place, depth + 1);
+  }
+
+  // Two classes can have a method of the same name. 'yes': the call means this one, 'no': another one, null: that is not clear.
+  function means(call, fn, place, depth) {
+    if (!call.on || world.methodsNamed(fn.name).length < 2) return 'yes';
+    const cls = world.classNamed(ownerOf(call.on, place, depth) ?? '');
+    const own = cls && world.methodOf(cls, fn.name.toLowerCase());
+    if (!own || own.isAbstract) return null;
+    return own === fn ? 'yes' : world.chain(fn.cls ?? cls).includes(cls) ? null : 'no';
   }
 
   // An arrow function sees the names around it.
@@ -192,7 +207,12 @@ export function createTypes(world) {
     if (index < 0) return null;
     return once(fn, index, () => {
       const calls = world.callsTo(fn);
-      return calls?.length ? same(calls.map((c) => (c.values[index] ? typeOf(c.values[index], { info: c.info, scope: null, cls: c.cls }, depth + 1) ?? 'unknown' : 'unknown'))) : null;
+      return calls?.length ? same(calls.map((c) => {
+        const from = { info: c.info, scope: null, cls: c.cls };
+        const answer = means(c, fn, from, depth + 1);
+        if (answer === 'no') return undefined;
+        return (answer && c.values[index] ? typeOf(c.values[index], from, depth + 1) : null) ?? 'unknown';
+      })) : null;
     });
   }
 

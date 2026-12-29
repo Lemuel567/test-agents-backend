@@ -33,8 +33,9 @@ export function createHtml(taint) {
       if (name === 'join') {
         const list = unwrap(receiverOf(call));
         const variable = list?.type === 'Identifier' ? findVariable(list) : null;
-        const added = variable?.defs[0]?.node.init?.type === 'ArrayExpression' ? variable.references.flatMap((r) => putInto(r.identifier)) : [];
-        return void (added.length ? added : list?.type === 'ArrayExpression' ? list.elements : [list]).forEach((x) => next(x, ''));
+        const added = variable?.defs[0]?.type === 'Variable' ? variable.references.flatMap((r) => putInto(r.identifier)) : [];
+        const first = variable?.defs[0]?.node.init?.type === 'ArrayExpression' && added.length ? [] : list?.type === 'ArrayExpression' ? list.elements : [list];
+        return void [...added, ...first].forEach((x) => next(x, ''));
       }
       if (name === 'map') {
         const work = unwrap(call.arguments[0]);

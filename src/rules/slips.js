@@ -49,6 +49,13 @@ export default {
     fix: 'Compare with 0, so that the answer is true or false.',
     example: '{items.length > 0 && <List items={items} />}',
   },
+  'stray-sign': {
+    field: 'reliability', severity: 'low',
+    title: 'A sign of the code shows up on the page',
+    why: 'A bracket or another sign too many stands between the parts of the page. React shows it to people as text, and newer tools such as Vite 8 or Next.js refuse some of these pages.',
+    fix: 'Delete the sign. If it is meant as text, put it in quotation marks and curly brackets.',
+    example: '<ul>\n  {items.map((item) => <Item key={item.id} item={item} />)}\n</ul>',
+  },
   'page-reloads': {
     field: 'reliability', severity: 'high',
     title: 'Sending the form loads the page again',

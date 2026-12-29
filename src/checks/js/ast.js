@@ -150,3 +150,19 @@ export function walk(root, visit) {
     }
   }
 }
+
+/** What a variable surely holds at the place that uses it, from the lines above: list = text.split(','); send(list). null when that is not clear. */
+export function heldAt(use, variable) {
+  const writes = variable?.references.filter((r) => r.isWrite()) ?? [];
+  if (writes.length === 1) return writes[0].writeExpr ?? null;
+  for (let at = use; at?.parent && !isFunction(at); at = at.parent) {
+    const list = /^(?:BlockStatement|Program)$/.test(at.parent.type) ? at.parent.body : at.parent.type === 'SwitchCase' ? at.parent.consequent : [];
+    for (const line of list.slice(0, Math.max(0, list.indexOf(at))).reverse()) {
+      const here = writes.filter((w) => w.identifier.range[0] >= line.range[0] && w.identifier.range[1] <= line.range[1]);
+      if (!here.length) continue;
+      const isSure = here.length === 1 && (line.type === 'VariableDeclaration' || (line.type === 'ExpressionStatement' && line.expression.type === 'AssignmentExpression' && line.expression.operator === '=' && line.expression.left === here[0].identifier));
+      return isSure ? here[0].writeExpr ?? null : null;
+    }
+  }
+  return null;
+}

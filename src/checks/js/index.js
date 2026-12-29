@@ -31,6 +31,7 @@ import { serverSlipRules } from './server-slips.js';
 import { examRules, tellSplitExams } from './exams.js';
 import { loopExitRules } from './loop-exits.js';
 import { quizSlipRules } from './quiz-slips.js';
+import { aboutStray, drawsStrays, strayIn, straySignRules } from './stray-signs.js';
 import { pageSlipRules } from './page-slips.js';
 import { serverRules } from './server.js';
 import { sideOf, usesReact } from './side.js';
@@ -103,7 +104,7 @@ const plugin = {
           parts.push(handoverRules(env), routeRules(env), handedOutRules(env), wholeListRules(env), smallSlipRules(env), nextRules(env), examRules(env), loopExitRules(env));
           if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env), onceRules(env));
           if (usesReact(file, project)) parts.push(reactSlipRules(env));
-          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), contentRules(env), settingRules(env), unansweredRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env), pageSlipRules(env), quizSlipRules(env));
+          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), contentRules(env), settingRules(env), unansweredRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env), pageSlipRules(env), quizSlipRules(env), straySignRules(env));
         }
         return mergeVisitors(parts);
       },
@@ -316,23 +317,35 @@ export default {
         const hasElements = HAS_ELEMENTS.test(script.code);
         let messages = [];
         let failure = null;
-        const tries = attempts(file, script).map((a) => ({ ...a, code: script.code }));
-        const plainer = withoutProposals(script.code);
-        for (const attempt of plainer === script.code ? tries : [...tries, ...tries.map((a) => ({ ...a, code: plainer }))]) {
-          const start = () => {
-            hits.length = 0;
-            Object.assign(fileFacts, noFacts());
-            current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, graphql, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
-          };
-          const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
-          messages = verify(attempt.code, { ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart), hasElements, isReact, isBuilt: Boolean(file.isBuilt) }, name, start);
-          const fatal = messages.find((m) => m.fatal);
-          if (!fatal) {
-            failure = null;
-            break;
+        let code = script.code; // Without the signs that do not belong there
+        const strays = [];
+        const read = () => {
+          failure = null;
+          const tries = attempts(file, script).map((a) => ({ ...a, code }));
+          const plainer = withoutProposals(code);
+          for (const attempt of plainer === code ? tries : [...tries, ...tries.map((a) => ({ ...a, code: plainer }))]) {
+            const start = () => {
+              hits.length = 0;
+              Object.assign(fileFacts, noFacts());
+              current = { file, project, side, hit, facts: fileFacts, asyncExports, hasSchemas, graphql, links, declared: new Set(), declaredRanges: [], implied: new Set(), isPart: Boolean(script.isPart) };
+            };
+            const name = attempt.typescript ? `file.${attempt.jsx ? 'tsx' : 'ts'}` : 'file.jsx';
+            messages = verify(attempt.code, { ...attempt, isTest: file.isTest, side, isPart: Boolean(script.isPart), hasElements, isReact, isBuilt: Boolean(file.isBuilt) }, name, start);
+            const fatal = messages.find((m) => m.fatal);
+            if (!fatal) {
+              failure = null;
+              break;
+            }
+            failure ??= fatal;
           }
-          failure ??= fatal;
+        };
+        read();
+        const first = failure;
+        for (let stray; failure && strays.length < 20 && (stray = strayIn(failure, code)); read()) {
+          strays.push(stray);
+          code = `${code.slice(0, stray.at)} ${code.slice(stray.at + 1)}`;
         }
+        if (failure) failure = first; // Something else is wrong with it.
         if (/call stack|too much recursion/i.test(failure?.message ?? '')) throw new TooDeep();
         if (failure) {
           const flow = /@flow\b/.test(script.code.slice(0, 500));
@@ -342,6 +355,11 @@ export default {
           wiring.unread += `${script.code.trim()}\n`;
           fileFacts.wiring = wiring;
           continue;
+        }
+        const isDrawn = strays.length > 0 && drawsStrays(file, project);
+        for (const stray of strays) {
+          const about = aboutStray(stray, script.code, isDrawn);
+          if (about) found.items.push({ ...about, file: file.path, certainty: 'confirmed' });
         }
         if (fileFacts.wiring) {
           wiring.listeners.push(...fileFacts.wiring.listeners);
