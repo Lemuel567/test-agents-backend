@@ -164,19 +164,24 @@ export const LONGEST = 20_000;
 export const DEEPEST = 60;
 
 // Collects a statement and its bare form piece by piece, up to the longest one. Added letter by letter to a text, each letter would take the memory of thirty.
-export function pieces() {
+export function pieces(most = LONGEST) {
   const codes = [];
   const bares = [];
   return {
     size: 0,
+    isCut: false,
     add(code, bare) {
-      if (this.size > LONGEST) return;
+      if (this.size > most) {
+        this.isCut = true;
+        return;
+      }
       codes.push(code);
       bares.push(bare);
       this.size += code.length;
     },
     addLetters(code, bare) {
-      const room = LONGEST + 1 - this.size;
+      const room = most + 1 - this.size;
+      if (room < code.length) this.isCut = true;
       if (room > 0) this.add(code.slice(0, room), bare.slice(0, room));
     },
     lastOf: (count) => bares.slice(-count).join('').slice(-count),

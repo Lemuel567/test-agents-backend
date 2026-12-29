@@ -146,12 +146,17 @@ export function checkMissing({ project, app, files, report }, { isNew, isBroken 
     const last = path.endsWith('/__init__.py') ? path.split('/').slice(-2).join('/') : path.split('/').at(-1);
     return files.some((i) => i.path !== path && (i.path === last || i.path.endsWith(`/${last}`)) && hasName(i.path, name));
   }
+  // "import regex" means the library of that name, and not the file documents/regex.py of a package.
+  function isOutside(module, path) {
+    return /^\w+$/.test(module) && path.split('/').at(-1) === `${module}.py` && project.paths.has(path.replace(/[^/]*$/, '__init__.py'));
+  }
   function checkImports(info) {
     const told = new Set();
     for (const { module, name, line, isOptional } of info.scopes.from) {
       if (isOptional || told.has(`${module} ${name}`)) continue;
       told.add(`${module} ${name}`);
       const to = app.find(info.file, module, name);
+      if (to && isOutside(module, to.path)) continue;
       if (to) {
         if (!to.name || to.path === info.path || hasName(to.path, name) || isElsewhere(to.path, name)) continue;
         const near = closest(name, namesOf(app.files.get(to.path)));
@@ -177,7 +182,7 @@ export function checkMissing({ project, app, files, report }, { isNew, isBroken 
       if (told.has(key)) continue;
       told.add(key);
       const there = app.find(info.file, to.module, to.kind === 'import' ? to.name : null);
-      if (!there || there.name || there.path === info.path || hasName(there.path, attribute) || isElsewhere(there.path, attribute)) continue;
+      if (!there || isOutside(to.module, there.path) || there.name || there.path === info.path || hasName(there.path, attribute) || isElsewhere(there.path, attribute)) continue;
       // import notes.models makes both "notes" and "notes.models" known.
       if (project.ask(`sets ${attribute}`, (code) => new RegExp(`\\.${plain(attribute)}[ \\t]*=(?!=)|["']${plain(attribute)}["']`).test(code))) continue;
       const near = closest(attribute, namesOf(app.files.get(there.path)));

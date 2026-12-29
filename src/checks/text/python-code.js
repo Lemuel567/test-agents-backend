@@ -1,8 +1,11 @@
 // Reads Python source as text: lines that belong together, the functions and classes in a file, and what it imports.
-import { DEEPEST, pieces, splitArguments } from './reading.js';
+import { DEEPEST, LONGEST, pieces, splitArguments } from './reading.js';
 
 // A name for use inside a pattern.
 export const plain = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The list of addresses of a large Django app is long, and every one of them counts.
+const ADDRESSES = /^[ \t]*urlpatterns\b/;
 
 // Joins lines that belong together (open brackets, triple quotes, backslashes) and drops comments.
 export function logicalLines(text) {
@@ -12,7 +15,7 @@ export function logicalLines(text) {
   let current = null;
   let depth = 0;
   let openText = null; // Where a text begins that nobody closes
-  const begin = () => (current ??= { line, ...pieces() });
+  const begin = () => (current ??= { line, ...pieces(ADDRESSES.test(text.slice(text.lastIndexOf('\n', i - 1) + 1, i + 12)) ? 3 * LONGEST : LONGEST) });
   const add = (c, bare = c) => {
     begin();
     if (depth <= DEEPEST) current.add(c, bare);
@@ -33,7 +36,7 @@ export function logicalLines(text) {
   };
   const finish = () => {
     const { code = '', bare = '' } = current?.ready() ?? {};
-    if (code.trim()) out.push({ line: current.line, indent: code.length - code.trimStart().length, code, bare, ...(current.strings && { strings: current.strings }), ...(current.breaks && { breaks: current.breaks }) });
+    if (code.trim()) out.push({ line: current.line, indent: code.length - code.trimStart().length, code, bare, ...(current.strings && { strings: current.strings }), ...(current.isCut && { isCut: true }), ...(current.breaks && { breaks: current.breaks }) });
     current = null;
   };
   while (i < text.length) {

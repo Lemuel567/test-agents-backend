@@ -97,6 +97,7 @@ export function djangoNames({ files, find }) {
     if (folder && info.file.name === 'urls.py') out.folders.set(folder, own);
     for (const l of info.lines) {
       if (/\.register\(/.test(l.code)) out.hasRouter = true;
+      if (l.isCut) out.isOpen = true; // A list that is too long to be read to its end
       const calls = callsIn(l.code, /^(?:path|re_path|url)$/).filter((c) => !isInText(l, c.index));
       for (const c of calls) {
         const line = lineIn(l, c.index);
@@ -138,7 +139,8 @@ export function djangoNames({ files, find }) {
       if (!i.module || i.to) continue;
       const ready = READY[i.module];
       for (const n of ready?.split(' ') ?? []) out.names.set(n, []);
-      if (!ready && !i.spaces.length) out.outside = true;
+      // allauth makes more names for every company that people can sign in with.
+      if ((!ready || /^allauth\b/.test(i.module)) && !i.spaces.length) out.outside = true;
     }
   }
   return out;

@@ -42,6 +42,21 @@ cases([
     ],
   },
   {
+    rule: 'broken-import', about: 'Python, a library with the same name as a file next to it',
+    fine: [
+      { 'documents/__init__.py': '', 'documents/regex.py': line('def search(text):', '    return text'), 'documents/match.py': line('import regex', 'from regex import Match', '', 'FLAGS = regex.IGNORECASE', '', 'def find(text) -> Match:', "    return regex.compile('tea', FLAGS).search(text)") },
+    ],
+    flawed: [
+      { 'documents/__init__.py': '', 'documents/words.py': line('def search(text):', '    return text'), 'documents/match.py': line('from .words import serch', '', 'print(serch("tea"))') },
+      { 'words.py': line('def search(text):', '    return text'), 'match.py': line('import words', '', 'print(words.serch("tea"))') },
+    ],
+  },
+  {
+    rule: 'unknown-page-name', about: 'Django, names that a library for sign-ins makes for each company',
+    fine: { 'shop/urls.py': line('from django.urls import include, path', 'from . import views', '', "urlpatterns = [path('', views.home, name='home'), path('accounts/', include('allauth.urls'))]"), 'shop/views.py': line('from django.shortcuts import redirect, render', '', 'def home(request):', "    return render(request, 'home.html')", '', 'def enter(request):', "    return redirect('google_login')") },
+    flawed: { 'shop/urls.py': line('from django.urls import path', 'from . import views', '', "urlpatterns = [path('', views.home, name='home'), path('enter/', views.enter, name='enter')]"), 'shop/views.py': line('from django.shortcuts import redirect, render', '', 'def home(request):', "    return render(request, 'home.html')", '', 'def enter(request):', "    return redirect('google_login')") },
+  },
+  {
     rule: 'literal-placeholder', about: 'a place for a value that is put back into a text on purpose',
     fine: { 'src/page.js': line("export function clean(html, title) {\n  return html.replace(/<title>.*?<\\/title>/, '<title>${title}</title>') + title;\n}") },
     flawed: { 'src/page.js': line("export function show(title) {\n  return '<title>${title}</title>';\n}") },
