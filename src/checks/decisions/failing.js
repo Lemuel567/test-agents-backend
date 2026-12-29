@@ -27,9 +27,10 @@ export function checkFailing(fn, { project, report, handlersAsk }) {
   if (fn.lang === 'ruby') return checkRuby(fn, blocks, project, handlersAsk, hit);
   const isSoft = SOFT.test(spaced(fn.name)) || SOFT.test(spaced(fn.owner));
   const name = `${spaced(fn.name)} ${spaced(fn.owner)}`;
-  if (isSoft || !GUARDS.test(`${name} ${fn.file.name}`)) return;
+  if (isSoft) return;
   const kind = GUARD_KINDS.find((k) => k.langs.test(fn.lang) && k.is(fn, project));
-  if (!kind) return;
+  // const check = (req, res, next) => { … jwt.verify(…) … }: what it does tells more than its name.
+  if (!kind || !(GUARDS.test(`${name} ${fn.file.name}`) || (/script$/.test(fn.lang) && /\bjwt\.verify\(|\bjwtVerify\(/.test(fn.bare)))) return;
   const { bare } = fn;
   const goesOn = [...bare.matchAll(kind.goesOn)].map((m) => m.index);
   if (!goesOn.length) return;

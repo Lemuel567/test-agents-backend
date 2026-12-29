@@ -4,7 +4,7 @@ import { createElements } from './elements.js';
 import { shortened } from './words.js';
 
 const SHOWS = /^(?:element|component|Component|components|render|lazy|loader|children|errorElement|ErrorBoundary|redirect|redirectTo|loadChildren|loadComponent|index)$/;
-const LOST = /not_?-?found|404|missing|error|lost|unknown|navigate|redirect|catch|fallback|page_?not|no_?match|home|landing/i;
+const LOST = /not_?-?found|do(?:es)?(?: ?n['’]?t| not) exist|no such page|nothing here|can(?:no|['’])t find|404|missing|error|lost|unknown|navigate|redirect|catch|fallback|page_?not|no_?match|home|landing/i;
 const ADDRESS = /^(?:href|to|path|url|link|route|pathname|slug|page)$/;
 const NAME = /^(?:name|label|title|text|children|display|caption|header|heading|id|key|icon)$/;
 const USES_ROUTER = /react-router|vue-router|wouter|@angular\/router|\bRouterModule\b|createBrowserRouter|createRouter|VueRouter/;

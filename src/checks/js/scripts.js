@@ -12,6 +12,22 @@ const isNote = (text, at) => /^\s*(?:\*|\/\/|\/\*|#)/.test(text.slice(text.lastI
 // A compressed library, pasted into the page
 export const isPasted = (code) => code.length > 1500 && code.length / code.split('\n').length > 350;
 
+// Whether a whole library or app is pasted into this page. Such a script wires everything itself.
+export function hasPastedScript({ text }) {
+  if (text.length <= 1500) return false;
+  const next = closer(text, /<\/script>/gi);
+  let after = 0;
+  for (const m of text.matchAll(/<script\b([^>]{0,1000})>/gi)) {
+    if (m.index < after) continue;
+    const from = m.index + m[0].length;
+    const end = next(from);
+    if (!end) return false;
+    after = end.stop;
+    if (!/\bsrc\s*=|json|template/i.test(m[1]) && isPasted(text.slice(from, end.index))) return true;
+  }
+  return false;
+}
+
 export function scriptsIn(file, { quick = false } = {}) {
   if (WHOLE.has(file.lang)) {
     if (/\.d\.[mc]?ts$/.test(file.path)) return quick ? false : [];

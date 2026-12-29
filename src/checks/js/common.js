@@ -16,6 +16,14 @@ const hasOtherSettings = (file, project) => /(^|\/)environment\.ts$/.test(file.p
 export function commonRules({ src, taint, hit, side, file, text, project }) {
   const { importOf, findVariable, isFixed, taintOf, named } = taint;
   const last = (node) => pathOf(node)?.at(-1) ?? '';
+  // password.value, document.getElementById('password').value and $('#password').val(): the name of the field
+  function fieldOf(node) {
+    const n = unwrap(node);
+    const on = unwrap(n.type === 'CallExpression' ? receiverOf(n) : n.object);
+    if (on?.type === 'Identifier') return on.name.replace(/(?:_?(?:input|field|box|el|element))$/i, '');
+    const name = on?.type === 'CallExpression' ? staticString(on.arguments[0]) ?? '' : propName(on) ?? '';
+    return /type\s*=\s*["']?password/i.test(name) ? 'password' : name.replace(/^.*[#.\s]/, '').replace(/-/g, '_').replace(/_?(?:input|field|box)$/i, '');
+  }
   const isDevFile = isTool(file.path) || hasOtherSettings(file, project);
 
   // The keys of known services are looked for in all files. That check also knows which of them may be public, such as the one of Firebase.
@@ -107,7 +115,7 @@ export function commonRules({ src, taint, hit, side, file, text, project }) {
     },
     'BinaryExpression'(node) {
       if (!/^[!=]==?$/.test(node.operator)) return;
-      const names = [last(node.left), last(node.right)];
+      const names = [node.left, node.right].map((n) => (/^val(?:ue)?$/.test(last(n) || (unwrap(n).type === 'CallExpression' ? calleeName(unwrap(n)) ?? '' : propName(unwrap(n)) ?? '')) ? fieldOf(n) : last(n)));
       const texts = [staticString(node.left), staticString(node.right)];
       const at = names.findIndex((n) => PASSWORD.test(n));
       if (at < 0) return;

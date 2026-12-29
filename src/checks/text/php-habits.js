@@ -2,7 +2,8 @@
 import { sameSides } from '../code/logic.js';
 import { valueAt } from '../decisions/sent.js';
 import { choiceInPhp } from './choices.js';
-import { brief, callsIn } from './reading.js';
+import { decidesNothing } from './always.js';
+import { brief, callsIn, closing } from './reading.js';
 
 // Runs once or by hand, where one query more does no harm.
 const RUNS_ONCE = /(^|\/)(?:database|migrations?|seed\w*|console|commands?|cron|bin|scripts?|install\w*|setup|jobs)(?:\/|\.php$)/i;
@@ -58,6 +59,11 @@ export function checkPhpHabits(info, project, hit) {
     }
 
     for (const m of sameSides(code, 'php')) hit('broken-logic', line, 'confirmed', m.note);
+    // if ($role == 'admin' || 'editor')
+    const asked = /\|\||&&|\b(?:or|and)\b/i.test(code) ? /^\s*(?:\}\s*)?(?:else\s*)?(?:if|while)\s*\(/i.exec(code) : null;
+    const close = asked ? closing(code, asked[0].length - 1) : -1;
+    const nothing = close > 0 ? decidesNothing(code.slice(asked[0].length, close)) : null;
+    if (nothing) hit(nothing.never ? 'broken-logic' : 'always-true', line, 'confirmed', nothing.note);
     const choice = /str|pos/.test(code) ? choiceInPhp(code, whole) : null;
     if (choice) hit('broken-logic', line, 'likely', choice);
     // $table->timestamp('published_at')->default(now())

@@ -21,9 +21,17 @@ import { integrityRules } from './integrity.js';
 import { logicRules } from './logic.js';
 import { patternRules } from './patterns.js';
 import { randomRules, tellAcrossFiles } from './random.js';
+import { reactSlipRules } from './react-slips.js';
+import { earlyRules } from './early.js';
+import { arrivalRules } from './arrival.js';
+import { onceRules } from './answers-once.js';
+import { handedOutRules } from './handed-out.js';
+import { serverSlipRules } from './server-slips.js';
+import { pageSlipRules } from './page-slips.js';
 import { serverRules } from './server.js';
 import { sideOf, usesReact } from './side.js';
 import { slipRules } from './slips.js';
+import { conditionRules } from './conditions.js';
 import { createTaint } from './taint.js';
 import { scriptsIn } from './scripts.js';
 import { unfinishedRules } from '../unfinished/react.js';
@@ -81,10 +89,11 @@ const plugin = {
           'TSModuleDeclaration'(node) { current.declaredRanges.push([node.loc.start.line, node.loc.end.line]); },
         }];
         if (!file.isTest) {
-          parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env), slipRules(env));
-          parts.push(handoverRules(env), routeRules(env));
-          if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env));
-          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env));
+          parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env), slipRules(env), earlyRules(env), arrivalRules(env), serverSlipRules(env), conditionRules(env));
+          parts.push(handoverRules(env), routeRules(env), handedOutRules(env));
+          if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env), onceRules(env));
+          if (usesReact(file, project)) parts.push(reactSlipRules(env));
+          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env), pageSlipRules(env));
         }
         return mergeVisitors(parts);
       },
@@ -292,7 +301,7 @@ export default {
       const wiring = noWiring(); // Of all scripts in a page together
       for (const script of scriptsIn(file)) {
         const hits = [];
-        const hit = (rule, node, certainty, text, secrets) => hits.push({ rule, line: node.loc.start.line, certainty, note: text, secrets });
+        const hit = (rule, node, certainty, text, secrets, more) => hits.push({ rule, line: node.loc.start.line, certainty, note: text, secrets, ...more });
         const hasElements = HAS_ELEMENTS.test(script.code);
         let messages = [];
         let failure = null;

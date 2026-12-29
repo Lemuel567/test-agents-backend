@@ -2,11 +2,13 @@
 import { TYPED } from '../typed-by-people.js';
 import { handedOver } from '../hand-over.js';
 import { closer, closing, replaceComments, replaceParts } from '../text/reading.js';
-import { examineParts, whyEmpty, wiringOf } from '../unfinished/pages.js';
+import { examineParts, findScript, whyEmpty, wiringOf } from '../unfinished/pages.js';
 import { findMissingPages, linksInTemplate } from '../unfinished/routes.js';
 import { findMissingPictures } from '../unfinished/pictures.js';
 import { findStranded } from '../unfinished/one-browser.js';
 import { findOpenSignIns } from '../unfinished/sign-in.js';
+import { examineAttributes, findOwnDisk } from './attributes.js';
+import { comparePages, scriptsOf } from './page-scripts.js';
 import { examinePage, parsePage, phonePages, textOf, withoutTemplateCode } from './examine.js';
 
 const PAGE_LANGS = /^(html|template|php|vue|svelte|astro)$/;
@@ -79,9 +81,10 @@ export default {
     const hasServer = answersForms(project);
     const answers = (target, method, file) => isAnswered(project, target, method, file, hasServer);
     const links = new Map(); // The links in templates, by file
+    const withScripts = [];
     let hasTop = false;
     for (const file of pages) {
-      const hit = (rule, where, certainty, note, secrets) => onPhones.report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note, secrets });
+      const hit = (rule, where, certainty, note, secrets, more) => onPhones.report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note, secrets, ...more });
       findRawHtml(file, project, report);
       if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|razor|liquid)$/.test(file.path) || NO_PAGE.test(/<([A-Za-z][\w:-]*)/.exec(file.text)?.[1] ?? '')) continue;
       const isTemplate = file.lang !== 'html' || /\{\{|\{%|<%/.test(file.text);
@@ -92,7 +95,10 @@ export default {
       links.set(file.path, linksInTemplate(page, textOf));
       const isSpa = /<(div|main)\s+id=["'](root|app|__next|___gatsby|q-app|svelte)["']|<app-root|<div id="?mount/i.test(source);
       const isWoven = isTemplate || WOVEN.test(file.path) || WOVEN_IN.test(file.text);
-      const parts = examineParts(page, hit, { file, project, wiring: wiringOf(file, project, { isTemplate: isWoven }), isTemplate: isWoven, hasServer, answers });
+      const wiring = wiringOf(file, project, { isTemplate: isWoven });
+      const parts = examineParts(page, hit, { file, project, wiring, isTemplate: isWoven, hasServer, answers });
+      if (/^(?:html|template|php)$/.test(file.lang)) examineAttributes(page, hit, { isTemplate });
+      if (/^(?:html|template|php)$/.test(file.lang)) withScripts.push({ project, file, page, isTemplate: isWoven || file.lang !== 'html', isUnsure: wiring.isUnsure, hasOthers: wiring.others.length > 0, hasImportMap: /<script\b[^>]*\bimportmap\b/i.test(file.text), scripts: scriptsOf(file, project, (source) => findScript(source, file, project)) });
       examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file), path: file.path, isDeadLink: parts.isDeadLink });
       const empty = file.lang === 'html' ? whyEmpty(file.text, page, { hasScripts: project.packages.length > 0 }) : null;
       if (empty && !isMeantToBeEmpty(file)) hit('empty-page', 1, 'confirmed', empty);
@@ -110,6 +116,8 @@ export default {
     findOpenSignIns(project, report);
     findStranded(project, report);
     findMissingPictures(project, report);
+    findOwnDisk(project, report);
+    comparePages(project, withScripts, report);
   },
 };
 

@@ -13,7 +13,7 @@ const NOT_INPUT = /^(request|req|response|db|session|current_user|user|backgroun
 const COMMON_NAME = /^(get|post|put|patch|delete|execute|executemany|run|query|filter\w*|find|all|first|one|add|save|update|create|insert|remove|close|open|read|write|send|commit|format|join|split|append|extend|pop|items|keys|values|loads?|dumps?|encode|decode|render|info|debug|error|warning|log|print|search|match|sub|compile|fetch\w*|count|index|replace|strip|set|clear|copy|sort|apply|map|start|stop|connect|login|logout|process|handle|validate|parse|call|exists|order_by|limit|group_by)$/;
 
 export function readPython(file) {
-  const { lines, unclosed } = logicalLines(file.text);
+  const { lines, unclosed, openText } = logicalLines(file.text);
   const { functions, classes } = functionsIn(lines);
   const tools = AI_TOOLS.test(file.text) ? toolsIn(file.text) : null;
   const hasBare = HAS_BARE.test(file.text);
@@ -26,7 +26,7 @@ export function readPython(file) {
     fn.route = fn.decorators.map((d) => ROUTE.exec(d) ?? (hasBare ? BARE_ROUTE.exec(d) : null)).find(Boolean) ?? null;
     fn.entry = fn.route ? valuesInAddress(fn) : tools?.(fn) ? valuesForTool(fn) : hasQuestions ? valuesInQuestion(fn, file.text) : new Map();
   }
-  return { file, path: file.path, lines, unclosed, functions, classes };
+  return { file, path: file.path, lines, unclosed, openText, functions, classes };
 }
 
 // Values that a visitor puts in the address, for functions that answer one.
@@ -182,8 +182,9 @@ export function createPythonApp(project, files) {
   const known = new Map(); // Function → name → what it means there
   const resolve = (info, fn, name) => resolveAll(info, fn, name)[0] ?? null;
   function resolveAll(info, fn, name) {
-    if (!known.has(fn)) known.set(fn, new Map());
-    const names = known.get(fn);
+    const at = fn ?? info; // Without a function, the name stands outside of all functions.
+    if (!known.has(at)) known.set(at, new Map());
+    const names = known.get(at);
     if (!names.has(name)) {
       names.set(name, []); // Also stops names that explain each other: file = file.open()
       names.set(name, lookUp(info, fn, name));
@@ -194,11 +195,12 @@ export function createPythonApp(project, files) {
   function lookUp(info, fn, name) {
     const parts = name.split('.');
     if (/^(self|cls|super)$/.test(parts[0])) {
+      if (!fn) return [];
       if (parts.length === 2 && fn.owner) return [methodOf(info, fn.owner, parts[1])].filter(Boolean);
       const kinds = parts.length === 3 ? classesBehind(info, fn, parts.slice(0, 2).join('.')) : [];
       if (kinds.length) return methodsOf(kinds, parts[2]);
     } else {
-      const nested = parts.length === 1 && info.functions.find((f) => f.isNested && f.name === name && f.start > fn.start && f.end <= fn.end);
+      const nested = fn && parts.length === 1 && info.functions.find((f) => f.isNested && f.name === name && f.start > fn.start && f.end <= fn.end);
       if (nested) return [{ info, fn: nested }];
       for (let n = parts.length; n > 0; n--) {
         const target = info.imports.get(parts.slice(0, n).join('.'));
@@ -206,7 +208,7 @@ export function createPythonApp(project, files) {
       }
       const local = inFile(info.path, parts);
       if (local) return [local];
-      const kinds = parts.length === 2 ? classesBehind(info, fn, parts[0]) : [];
+      const kinds = fn && parts.length === 2 ? classesBehind(info, fn, parts[0]) : [];
       if (kinds.length) return methodsOf(kinds, parts[1]);
     }
     // user_repo.find_by_mail(…), when only one function in the whole app has that name.

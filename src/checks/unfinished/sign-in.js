@@ -59,6 +59,8 @@ export function createJudge({ src, find, effects }) {
       const sides = [unwrap(n.left), unwrap(n.right)];
       const [a, b] = sides.map((s) => (s.type === 'Literal' ? '' : say(s)));
       if (sides.some(isOff) || (saysPassword(a) && saysPassword(b) && !/\./.test(a + b))) return; // Empty, or typed twice
+      // field.value === 'hunting4trees': some word is asked for, whatever the field is called.
+      if (sides.some((s, i) => /\.val(?:ue\b|\(\))/.test(src.getText(s)) && (staticString(sides[1 - i]) ?? '').length > 2)) isAsked = true;
       if ([a, b].some((text) => saysPassword(text) || (PERSON.test(text) && !NO_CHECK.test(text) && !/role|\.length/i.test(text)))) isAsked = true;
     }
 

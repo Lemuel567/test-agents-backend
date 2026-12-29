@@ -11,6 +11,7 @@ import unread from './text/unread.js';
 import phone from './phone/index.js';
 import structure from './project/structure.js';
 import api from './project/api.js';
+import fitting from './project/fitting.js';
 import graphql from './project/graphql.js';
 import accounts from './project/accounts.js';
 import decisions from './decisions/index.js';
@@ -54,6 +55,7 @@ export const CODE_CHECKS = [
   { check: phone, step: 'Reading the phone app', share: 2, shares: true },
   { check: structure, step: 'Following how the files fit together', share: 3, shares: true },
   { check: api, step: 'Mapping the server addresses', share: 3, shares: true },
+  { check: fitting, step: 'Comparing the parts of the app with each other', share: 1, shares: true },
   { check: graphql, step: 'Looking at the GraphQL server', share: 1, shares: true },
   { check: accounts, step: 'Looking at password reset and sign-in', share: 1, shares: true },
   { check: decisions, step: 'Looking at who decides what', share: 3, shares: true },

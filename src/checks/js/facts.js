@@ -205,7 +205,7 @@ export function factRules({ src, taint, facts, file, project }) {
       if (isFunction(fn)) return { info: { ...about(fn), wrapped } };
       if (fn?.type === 'CallExpression') {
         const inner = targetOf(fn);
-        if (inner.info) return inner;
+        if (inner.info || (inner.module && calls.isInApp(inner.module))) return inner; // const orders = require('./orders')(io)
       }
     }
     return { local: path.at(-1), wrapped };

@@ -1,6 +1,6 @@
 // Getting in and out: tokens that nobody checks, logins that only ask for a name, logouts that end nothing, and codes that others can work out.
 import { COOKIE_LOGIN, spacedPath } from '../project/logins.js';
-import { brief } from '../text/reading.js';
+import { brief, SQL, textsIn } from '../text/reading.js';
 import { isCodeName, ONLY_AT_HOME } from './words.js';
 
 const isScript = (fn) => /^(?:javascript|typescript)$/.test(fn.lang);
@@ -40,17 +40,29 @@ const LOGIN_PATH = /(?:^|[/_.-])(?:log_?-?in|sign_?-?in|log_?-?on|authenticate|a
 const OTHER_LOGIN = /guest|demo|anonym|impersonat|\bdev|test|mock|fake|google|github|facebook|oauth|sso|saml|callback|social|provider/i;
 const GIVES_LOGIN = /\bjwt\.(?:sign|encode)\(|\bsign(?:Async|Token|Jwt|JWT)?\(\s*\{|\b(?:create|generate|make|issue|sign|new|build)_?\w{0,12}_?(?:token|jwt|session)\w{0,4}\s*\(|(?<!\.)\bsession\[[^\]\n]{1,40}\]\s*=(?!=)|\.session\.\w+\s*=(?!=)|\$_SESSION\s*\[[^\]\n]{1,40}\]\s*=(?!=)|\blogin_user\(|\bSignInAsync\(|\bauth\(\)\s*->\s*login|\bAuth::login|\btokens?\.\w*(?:create|sign|issue)\w*\(/i;
 const BY_NAME = /(?<![a-z])(?:e-?mail|user_?name|user|login|phone|name|account)(?![a-z])/i;
-const FINDS = /\b(?:find|get|select|query|load|first|where|fetch|look_?up)\w*\s*\(|\bSELECT\b/i;
+const FINDS = /\b(?:find|get|select|query|load|first|where|fetch|look_?up|filter)\w*\s*\(|\bSELECT\b/i;
 const PROOF = /pass|pwd|\bpin\b|otp|\bcode\b|_code|Code\b|credential|secret|signature|verif|challenge|nonce|magic|oauth|google|github|gitlab|facebook|twitter|discord|apple|microsoft|azure|firebase|supabase|clerk|auth0|saml|sso|oidc|ldap|kerberos|ticket|assertion|attempt|authenticat|captcha|webauthn|passkey|wallet|refresh|id_?token|api_?key|certificate|fingerprint|(?:check|valid|confirm|compare|match|guard)\w*\s*\(|\bisValid|hash/i;
 // process.env.JWT_SECRET and SECRET_KEY are settings of the server, and no proof of the visitor.
 const withoutSettings = (text) => text.replace(/process\.env\.\w+|os\.environ[^\n,)]*|getenv\([^)\n]*\)|\bconfig(?:\.\w+|\[[^\]\n]*\]|\([^)\n]*\))+|\b[A-Z][A-Z\d]*(?:_[A-Z\d]+)+\b/g, ' ').replace(/\b(?:jwt|token|app|session)_?(?:secret|key)(?:_?key)?\b|status_?code|Unauthori[sz]ed\w*/gi, ' ');
+
+// "Wrong email or password" only talks about one. A question to the database is no sentence.
+function withoutSentences(text) {
+  let out = '';
+  let from = 0;
+  for (const t of textsIn(text, ['"""', "'''", '"', "'", '`'], { oneLine: true })) {
+    if (!/\S\s+\S/.test(t.value) || SQL.test(t.value) || t.value.includes('${')) continue;
+    out += `${text.slice(from, t.index)}""`;
+    from = t.end;
+  }
+  return out + text.slice(from);
+}
 
 export function checkNameOnly(fn, { report }) {
   const route = fn.routes.find((r) => /^(?:POST|ALL|GET)$/.test(r.method) && LOGIN_PATH.test(spacedPath(r.path)) && !r.guards.length && !r.central);
   if (!route || fn.isPage || OTHER_LOGIN.test(fn.says) || ONLY_AT_HOME.test(fn.text)) return;
   const gives = GIVES_LOGIN.exec(fn.text);
   if (!gives || !BY_NAME.test(fn.text) || !FINDS.test(fn.text)) return;
-  if (PROOF.test(withoutSettings(withoutName(fn)))) return;
+  if (PROOF.test(withoutSettings(withoutSentences(withoutName(fn))))) return;
   report({ rule: 'login-without-password', file: fn.file.path, line: fn.lineAt(gives.index), certainty: 'likely', note: `${route.method} ${route.path} never looks at a password` });
 }
 

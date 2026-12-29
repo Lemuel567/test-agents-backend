@@ -10,6 +10,8 @@ const COVERS = {
   'xss-from-input': ['html-from-variable'], 'leaked-key': ['hardcoded-secret', 'default-secret'], 'leaked-webhook': ['hardcoded-secret'], 'test-key': ['hardcoded-secret'],
   'login-in-browser': ['plain-text-password'], 'browser-api-key': ['hardcoded-secret'], 'database-password-in-url': ['hardcoded-secret'], 'hardcoded-login': ['hardcoded-secret', 'plain-text-password'], 'easy-first-account': ['hardcoded-secret'], 'password-on-page': ['hardcoded-secret', 'easy-first-account', 'hardcoded-login'], 'cors-any-site-login': ['cors-any-site'],
   'fast-password-hash': ['weak-hash'], 'docker-secret': ['hardcoded-secret'], 'secret-in-public-setting': ['hardcoded-secret'], 'default-secret': ['hardcoded-secret'],
+  'will-crash': ['unsafe-json-parse'], 'endless-loading': ['effect-deps'], 'old-value-used': ['effect-deps'],
+  'always-true': ['broken-logic'], 'login-without-password': ['always-true', 'broken-logic'],
   'control-no-name': ['fake-link'], 'dead-link': ['fake-link'], 'broken-import': ['wrong-case-import'], 'jwt-not-verified': ['jwt-no-expiry'],
 };
 const LEVELS = ['potential', 'likely', 'confirmed'];

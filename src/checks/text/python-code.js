@@ -11,6 +11,7 @@ export function logicalLines(text) {
   let line = 1;
   let current = null;
   let depth = 0;
+  let openText = null; // Where a text begins that nobody closes
   const begin = () => (current ??= { line, ...pieces() });
   const add = (c, bare = c) => {
     begin();
@@ -59,6 +60,7 @@ export function logicalLines(text) {
       begin();
       const start = current.size;
       const opens = i + quote.length;
+      const first = line;
       add(quote);
       i += quote.length;
       while (i < text.length && !text.startsWith(quote, i)) {
@@ -70,7 +72,10 @@ export function logicalLines(text) {
           continue;
         }
         if (text[i] === '\n') {
-          if (quote.length === 1) break;
+          if (quote.length === 1) {
+            if (!isF) openText ??= line;
+            break;
+          }
           line++;
         }
         if (isF && text[i] === '{' && text[i + 1] === '{') { // {{ stands for {
@@ -91,6 +96,7 @@ export function logicalLines(text) {
         add(text[i], ' ');
         i++;
       }
+      if (i >= text.length) openText ??= first;
       add(quote);
       i += quote.length;
       (current.strings ??= []).push({ start, end: current.size, isF, value: text.slice(opens, Math.max(opens, opens + current.size - start - 2 * quote.length)) });
@@ -103,7 +109,7 @@ export function logicalLines(text) {
   }
   const unclosed = depth > 0 ? current?.line : null;
   finish();
-  return { lines: out, unclosed };
+  return { lines: out, unclosed, openText };
 }
 
 const PLAIN = /[^#\\\n"'()[\]{}]+/y;

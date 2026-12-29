@@ -1,5 +1,5 @@
 // Which elements of a page the scripts look for, and what they do when someone clicks them. Kept as facts, for the pages that load the script.
-import { calleeName, getProp, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap } from '../js/ast.js';
+import { calleeName, getProp, isFunction, keyName, pathOf, propName, receiverOf, staticString, unwrap, walk } from '../js/ast.js';
 import { createEffects } from './effects.js';
 import { createJudge } from './sign-in.js';
 
@@ -18,10 +18,31 @@ export function wiringRules({ src, taint, facts, side, text }) {
   const { listeners, lookups, functions } = facts.wiring;
   const effects = createEffects({ find: taint.findVariable, src });
   const { judge } = createJudge({ src, find: taint.findVariable, effects });
-  const does = (fn) => {
-    const opens = judge(effects.functionBehind(fn));
-    return { ...effects.effectsOf(fn), ...(opens && { letsIn: opens }) };
+  const isInModule = src.ast.sourceType === 'module';
+  const does = (given) => {
+    const fn = effects.functionBehind(given);
+    const opens = judge(fn);
+    const code = fn ? codeBehind(fn) : null;
+    return {
+      ...effects.effectsOf(given), ...(opens && { letsIn: opens }),
+      // prevents: event.preventDefault(). refuses: return false, which is enough for onsubmit="return send()" and for jQuery. null: nobody knows.
+      prevents: code === null ? null : /\bpreventDefault\b|\breturnValue\s*=\s*false/.test(code), refuses: code === null ? null : /\breturn\s*\(?\s*(?:false|!1)\b/.test(code),
+      // What is stored is still there when the page loads again, and .submit() sends the form on purpose.
+      survives: code !== null && /\b(?:local|session)Storage\b|\bdocument\.cookie\b|\bindexedDB\b|\.(?:requestS|s)ubmit\(\)/.test(code),
+    };
   };
+  // The code of a function and of those that it calls
+  function codeBehind(fn, seen = new Set()) {
+    if (seen.has(fn) || seen.size > 12) return '';
+    seen.add(fn);
+    let out = src.getText(fn);
+    walk(fn.body, (n) => {
+      const other = n.type === 'CallExpression' ? effects.functionBehind(n.callee) : null;
+      if (other) out += `\n${codeBehind(other, seen)}`;
+      return true;
+    });
+    return out;
+  }
   const definition = (id) => taint.findVariable(id)?.defs?.[0] ?? null;
   if (!HAS_PAGE.test(text)) return { 'Program:exit': (program) => collectFunctions(program) };
   const heard = [];
@@ -132,13 +153,13 @@ export function wiringRules({ src, taint, facts, side, text }) {
     return null;
   }
 
-  function listen(target, event, handler, inner = null) {
-    heard.push({ target, event: String(event ?? '').split(/[\s.]/)[0].toLowerCase(), handler, inner });
+  function listen(target, event, handler, inner = null, isStrict = false) {
+    heard.push({ target, event: String(event ?? '').split(/[\s.]/)[0].toLowerCase(), handler, inner, isStrict });
   }
 
   function collectFunctions(program) {
     const add = (name, fn) => {
-      if (name && isFunction(fn)) functions[name] = does(fn);
+      if (name && isFunction(fn)) functions[name] = { ...does(fn), isInModule };
     };
     for (const statement of program.body) {
       const s = /^Export(?:Named|Default)Declaration$/.test(statement.type) && statement.declaration ? statement.declaration : statement;
@@ -158,7 +179,7 @@ export function wiringRules({ src, taint, facts, side, text }) {
     'CallExpression'(node) {
       const name = calleeName(node);
       const on = receiverOf(node);
-      if (name === 'addEventListener') listen(on, staticString(node.arguments[0]), node.arguments[1]);
+      if (name === 'addEventListener') listen(on, staticString(node.arguments[0]), node.arguments[1], null, true);
       else if (name === 'on' && on && node.arguments.length >= 2) {
         const inner = node.arguments.length > 2 ? staticString(node.arguments[1]) : null;
         listen(on, staticString(node.arguments[0]), node.arguments.at(-1), inner);
@@ -198,10 +219,11 @@ export function wiringRules({ src, taint, facts, side, text }) {
     },
     'Program:exit'(program) {
       collectFunctions(program);
-      for (const { target, event, handler, inner } of heard) {
+      for (const { target, event, handler, inner, isStrict } of heard) {
         const places = inner ? [{ by: 'css', value: inner, isLoose: false }] : placesOf(target);
         const done = does(handler);
-        listeners.push({ places: places === 'page' ? [] : places, isPage: places === 'page', event, done });
+        // isStrict: only preventDefault() keeps the page where it is. For the others, "return false" does the same.
+        listeners.push({ places: places === 'page' ? [] : places, isPage: places === 'page', event, done, stays: done.prevents === null ? null : done.prevents || (!isStrict && done.refuses) });
       }
       for (const node of looked) if (!used.has(node)) lookups.push(lookupIn(node));
     },

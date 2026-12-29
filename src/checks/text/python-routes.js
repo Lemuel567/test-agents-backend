@@ -33,6 +33,7 @@ export function pythonRoutes(app, project) {
     out.push({ file: info.path, line: fn.line, ...more, handler: withCalls(app, info, list, more.handler) });
   };
   const routers = createRouters(app, project);
+  app.routers = routers;
   byDecorator(app, routers, add);
   byCall(app, routers, add);
   byDjango(app, project, add);

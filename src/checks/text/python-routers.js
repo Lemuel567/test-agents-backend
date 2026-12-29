@@ -63,7 +63,7 @@ export function createRouters({ files }, project) {
         }
         // Django Ninja: api.add_router('/orders', router)
         const isNinja = c.name.endsWith('.add_router') && text(c.args[0]) !== null;
-        plug(homeOf(info, c.args[isNinja ? 1 : 0] ?? ''), { by, prefix: isNinja ? text(c.args[0]) : prefixIn(c.args), guards: checksIn(c.args) });
+        plug(homeOf(info, c.args[isNinja ? 1 : 0] ?? ''), { by, name: text(named(c.args, 'name')), prefix: isNinja ? text(c.args[0]) : prefixIn(c.args), guards: checksIn(c.args) });
       }
     }
     // @bp.before_request: a check that runs before everything on this blueprint.
@@ -82,7 +82,7 @@ export function createRouters({ files }, project) {
   };
 
   return {
-    constant,
+    constant, homeOf, routers, mounts,
     placesAt(info, name) {
       const at = `${info.path}#${name}`;
       return placesOf(routers.has(at) || mounts.has(at) ? at : homeOf(info, name));

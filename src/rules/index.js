@@ -5,11 +5,12 @@ import security from './security.js';
 import decisions from './decisions.js';
 import completeness from './completeness.js';
 import reliability from './reliability.js';
+import slips from './slips.js';
 import experience from './experience.js';
 import upkeep from './upkeep.js';
 import site from './site.js';
 
-export const RULES = { ...security, ...decisions, ...cloud, ...phone, ...ai, ...completeness, ...reliability, ...experience, ...upkeep, ...site };
+export const RULES = { ...security, ...decisions, ...cloud, ...phone, ...ai, ...completeness, ...reliability, ...slips, ...experience, ...upkeep, ...site };
 
 // OWASP Top 10:2025 category for each weakness type used above, from the lists in its official text.
 // Not on those lists, and placed with their closest relatives: 134, 184, 204, 208, 250, 697, 698, 770, 943, 1188, 1236, 1284, 1321, 1336, 1385 and 1427.

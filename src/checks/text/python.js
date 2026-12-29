@@ -6,6 +6,9 @@ import { wordsIn } from '../code/name-lists.js';
 import { followPython } from '../code/python-flow.js';
 import { createPythonApp, readPython } from './python-app.js';
 import { checkLine } from './python-lines.js';
+import { checkParts } from './python-parts.js';
+import { checkSlips } from './python-slips.js';
+import { mistakesIn } from './python-syntax.js';
 import { pythonRoutes } from './python-routes.js';
 import { brief, callsIn, SECRET_WORD } from './reading.js';
 
@@ -20,22 +23,34 @@ export default {
   async run({ project, report, note }) {
     const guard = createGuard();
     const files = new Map();
+    const read = [];
     for (const file of project.files) {
       if (file.lang !== 'python') continue;
       const info = guard.run(file.path, () => readPython(file));
       if (!info) continue;
-      if (info.unclosed) report({ rule: 'syntax-error', file: file.path, line: info.unclosed, certainty: 'likely', note: 'A bracket that opens here is never closed' });
       if (!file.isTest) files.set(file.path, info);
+      read.push(info);
     }
+    const isNew = needsPython3(project, read);
+    for (const info of read) if (!info.file.isExample) for (const wrong of guard.run(info.file.path, () => mistakesIn(info, { isNew })) ?? []) report({ rule: 'syntax-error', file: info.file.path, line: wrong.line, certainty: 'confirmed', note: wrong.note });
     const app = createPythonApp(project, files);
     project.pythonRoutes = pythonRoutes(app, project);
     project.pythonFiles = files;
     const isWhole = followPython(project, app, guard, report);
-    for (const info of files.values()) guard.run(info.file.path, () => checkFile(info, project, report));
+    for (const info of files.values()) {
+      guard.run(info.file.path, () => checkFile(info, project, report));
+      if (!info.file.isExample) guard.run(info.file.path, () => checkSlips(info, app, project, report));
+    }
+    checkParts(project, app, guard, report);
     if (!isWhole) note('The Python code was too large to follow every value in the time there was. Some flaws may be missing.');
     guard.tell(note);
   },
 };
+
+// Python 2 still wrote print "Hello". An app with one of these signs needs Python 3, where that is a mistake.
+const NEW_PACKAGE = /\b(?:flask\s*[=~>]=\s*(?:2\.[1-9]|[3-9])|django\s*[=~>]=\s*[2-9]|fastapi|uvicorn|pydantic|streamlit|aiohttp|httpx)\b/i;
+const NEW_CODE = /(?<![\w"'])[rb]?f["']|^[ \t]*async[ \t]+def\b|^[ \t]*nonlocal\b|^[ \t]*print\([^)\n]*\b(?:end|sep|file|flush)[ \t]*=/m;
+const needsPython3 = (project, read) => read.some((i) => NEW_CODE.test(i.file.text)) || project.all.some((f) => /(?:^|\/)(?:requirements[\w.-]*\.txt|Pipfile|pyproject\.toml|setup\.(?:py|cfg))$/.test(f.path) && NEW_PACKAGE.test(f.text));
 
 // The one-time code protects people who are logged in by a cookie. An address for programs, with a key or a signature, does without.
 function asksCookies(info, line) {

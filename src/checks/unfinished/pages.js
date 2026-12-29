@@ -1,6 +1,6 @@
 // Unfinished parts of ordinary web pages and templates.
 import { parse } from 'espree';
-import { isPasted } from '../js/scripts.js';
+import { hasPastedScript } from '../js/scripts.js';
 import { textOf } from '../web/examine.js';
 import { claimsSuccess, createEffects, whyNothing } from './effects.js';
 import { classesOf, isMeant, parseSelector } from './selectors.js';
@@ -35,7 +35,7 @@ function selectorOf({ by, value, isLoose }) {
 }
 
 // Whether a lookup of a script means this element. A loose one only knows how the text begins: '#item-' + id
-function means(place, el) {
+export function means(place, el) {
   const { by, value, isLoose } = place;
   if (by === 'css') {
     if (isLoose) {
@@ -56,11 +56,11 @@ function means(place, el) {
 // Everything that the scripts of one page do. isUnsure: one of its own scripts is missing, so nobody can say what its parts do. others: scripts of somebody else that are not known.
 export function wiringOf(file, project, { isTemplate = false } = {}) {
   const facts = project.facts ?? new Map();
-  const all = noWiring();
+  const all = { ...noWiring(), hidden: new Set() }; // hidden: functions inside of modules, which onclick="…" cannot reach
   const seen = new Set();
   const missing = [];
   const others = [];
-  const add = (path) => {
+  const add = (path, isModule = false) => {
     if (!path || seen.has(path)) return;
     seen.add(path);
     const known = facts.get(path);
@@ -68,11 +68,12 @@ export function wiringOf(file, project, { isTemplate = false } = {}) {
     if (known.wiring) {
       all.listeners.push(...known.wiring.listeners);
       all.lookups.push(...known.wiring.lookups);
-      Object.assign(all.functions, known.wiring.functions);
+      for (const [name, fn] of Object.entries(known.wiring.functions)) if (!(isModule || fn.isInModule) || isOnWindow(name, project)) all.functions[name] = fn; else all.hidden.add(name);
       all.unread += known.wiring.unread;
     }
-    for (const i of known.imports ?? []) if (/^[./]/.test(i.source)) add(project.resolveImport(path, i.source)?.path);
+    for (const i of known.imports ?? []) if (/^[./]/.test(i.source)) add(project.resolveImport(path, i.source)?.path, true);
   };
+  const asModule = new Set([...file.text.matchAll(/<script\b([^>]{0,1000})>/gi)].filter((m) => /\btype\s*=\s*["']?module\b/i.test(m[1])).map((m) => /\bsrc\s*=\s*["']?([^"'\s>]+)/i.exec(m[1])?.[1]).filter(Boolean));
   add(file.path);
   for (const m of file.text.matchAll(/<script\b[^>]{0,1000}?\bsrc\s*=\s*["']?([^"'\s>]+)/gi)) {
     const source = m[1];
@@ -81,20 +82,24 @@ export function wiringOf(file, project, { isTemplate = false } = {}) {
       continue;
     }
     if (/^data:/i.test(source)) continue;
-    const path = source.split(/[?#]/)[0].replace(/^\.?\//, '');
-    const found = [file.dir ? `${file.dir}/${path}` : path, path, `public/${path}`, `static/${path}`, `src/${path}`].map(normal).find((p) => project.byPath.has(p))
-      ?? [...project.byPath.keys()].find((p) => p.endsWith(`/${path.replace(/^(?:\.\.\/)+/, '')}`)) ?? onlyOne(path.split('/').at(-1), project);
+    const found = findScript(source, file, project);
     if (found && !project.byPath.get(found).text.trim() && project.byPath.get(found).lang !== 'javascript') missing.push(source);
-    else if (found) add(found);
+    else if (found) add(found, asModule.has(source));
     if (!found && !KNOWN_LIBRARY.test(source)) missing.push(source);
     if (found && project.byPath.get(found).isBuilt) missing.push(source); // Parts of it were left out when it was made readable again.
     // Scripts of somebody else are not read.
     if (found && !facts.has(found) && project.byPath.get(found).text.trim() && !KNOWN_LIBRARY.test(source)) missing.push(source);
   }
   if (isTemplate) for (const f of project.files) if (!f.isTest) add(f.path); // The frame around a template loads the scripts.
-  // A whole app that is pasted into its page wires everything itself.
-  const isPacked = file.text.length > 1500 && [...file.text.matchAll(/<script\b(?![^>]{0,500}\bsrc\s*=)[^>]{0,500}>([^<]{1500}[^]*?)<\/script>/gi)].some((m) => isPasted(m[1]) && !/json|template/i.test(m[0].slice(0, m[0].indexOf('>'))));
-  return { ...all, missing, others, isUnsure: missing.length > 0 || isPacked };
+  return { ...all, missing, others, isUnsure: missing.length > 0 || hasPastedScript(file) };
+}
+
+// The file behind <script src="…">
+export function findScript(source, file, project) {
+  if (/^(?:https?:)?\/\/|^data:/i.test(source)) return undefined;
+  const path = source.split(/[?#]/)[0].replace(/^\.?\//, '');
+  return [file.dir ? `${file.dir}/${path}` : path, path, `public/${path}`, `static/${path}`, `src/${path}`].map(normal).find((p) => project.byPath.has(p))
+    ?? [...project.byPath.keys()].find((p) => p.endsWith(`/${path.replace(/^(?:\.\.\/)+/, '')}`)) ?? onlyOne(path.split('/').at(-1), project);
 }
 
 // Some upload all their files without the folders. When only one script has the name, it is the one that was meant.
@@ -178,6 +183,8 @@ const below = (el, out = []) => {
   return out;
 };
 const isLater = (text) => saysLater([text]);
+// window.add = add, Object.assign(window, { add })
+const isOnWindow = (name, project) => project.ask(`window ${name}`, (code) => new RegExp(`\\b(?:window|globalThis|self)\\s*(?:\\.\\s*${name}\\b|\\[\\s*['"\`]${name}['"\`]\\s*\\])\\s*=|Object\\.assign\\(\\s*(?:window|globalThis)\\s*,\\s*\\{[^{}]*\\b${name}\\b`).test(code));
 const isHidden = (el) => isOff(el) || Boolean(inside(el, isOff));
 const isOff = (el) => 'hidden' in el.attrs || /^\s*false\s*$/.test(el.attrs['v-if'] ?? el.attrs['*ngif'] ?? el.attrs['v-show'] ?? '') || /display\s*:\s*none/i.test(el.attrs.style ?? '') || el.attrs['aria-hidden'] === 'true';
 
@@ -219,6 +226,8 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     if (own !== undefined && !isAlive) {
       if (isDynamic(own)) return { isAlive: true };
       const e = inlineEffects(own, wiring.functions);
+      const shut = e.missing.find((name) => wiring.hidden?.has(name));
+      if (shut && !isTemplate) return { why: `It calls ${shut}(), which stands inside of a module. The page cannot see it`, isMissing: true };
       if (e.missing.length && !isTemplate && !project.incomplete && !e.missing.some(isWritten)) {
         return wiring.isUnsure || wiring.others.length ? { isAlive: true } : { why: `It calls ${e.missing[0]}(), which does not exist`, isMissing: true };
       }
@@ -302,6 +311,7 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     const buttons = parts.filter(isButton);
     const tell = (rule, certainty, note) => {
       hit(rule, form, certainty, note);
+      deadForms.add(form);
       for (const b of buttons) told.add(b);
     };
     const opens = NO_GOAL.test((form.attrs.action ?? '').trim()) ? letsEverybodyIn(form, buttons) : null;
@@ -351,6 +361,37 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
     if (known === 'elsewhere') tell('dead-form', 'potential', `${about} goes to "${shortened(target, 60)}", and nothing in this project answers there`);
     if (/\.html?$/i.test(target) && !hasServer && !isSearch && !readsAddress(target)) return void tell('fake-success', 'likely', `${about} only opens "${shortened(target, 60)}". A page like that cannot take what people typed`);
     examineNames(form, fields, about, tell);
+  }
+
+  // A script takes what people typed, but nothing keeps the browser from sending the form the old way as well. Then the page starts again from the beginning.
+  const deadForms = new Set();
+  function examineReload(form) {
+    const action = (form.attrs.action ?? '').trim();
+    if (isTemplate || wiring.isUnsure || deadForms.has(form) || 'target' in form.attrs || /^dialog$/i.test(form.attrs.method ?? '') || (hasServer && 'method' in form.attrs)) return;
+    if ((!NO_GOAL.test(action) && !action.startsWith('#')) || /^javascript:/i.test(action) || Object.keys(form.attrs).some((k) => BY_ATTRIBUTE.test(k) && k !== 'form')) return;
+    const parts = below(form);
+    const sends = parts.filter((p) => (p.tag === 'button' && !/^(?:button|reset)$/i.test(p.attrs.type ?? '')) || (p.tag === 'input' && /^(?:submit|image)$/i.test(p.attrs.type ?? '')));
+    if (!sends.length || /\.(?:validate|ajaxForm|ajaxSubmit|parsley)\(|\bsubmitHandler\b/.test(scriptText())) return;
+    const ways = [];
+    for (const code of [form.attrs.onsubmit, ...sends.map((b) => b.attrs.onclick)]) {
+      if (code === undefined) continue;
+      const own = [...code.matchAll(/(?<![\w.$])([A-Za-z_$][\w$]*)\s*\(/g)].filter((m) => !BROWSER_NAMES.test(m[1])).map((m) => wiring.functions[m[1]]);
+      const isKnown = !isDynamic(code) && own.every((f) => f && f.prevents !== null);
+      const stays = isKnown ? /preventDefault|returnValue\s*=\s*false|\breturn\s*\(?\s*(?:false|!1)\b/.test(code) || own.some((f) => f.prevents || (f.refuses && /\breturn\b/.test(code))) : null;
+      ways.push({ stays, survives: own.some((f) => f?.survives) || /Storage\b|cookie|submit\(\)/.test(code), done: isKnown ? inlineEffects(code, wiring.functions) : null });
+    }
+    for (const l of wiring.listeners) {
+      const isMeant = (el) => Boolean(l.places?.some((p) => means(p, el)));
+      const isOwn = (l.event === 'submit' && isMeant(form)) || (l.event === 'click' && sends.some(isMeant));
+      if (isOwn) ways.push({ stays: l.stays, survives: l.done.survives, done: l.done });
+      else if (/^(?:submit|click)$/.test(l.event) && l.stays !== false && (l.isPage || !l.places || inside(form, isMeant) || sends.some((b) => below(b).some(isMeant)))) return; // It may take the event further up.
+    }
+    const works = ways.filter((w) => w.done && (w.done.does || w.done.keeps || w.done.shows || w.done.moves !== null));
+    if (!works.length || ways.some((w) => w.stays !== false || w.survives)) return;
+    const to = works.find((w) => w.done.moves)?.done.moves;
+    const first = parts.find((p) => (p.tag === 'input' && TYPED.test(p.attrs.type ?? '')) || p.tag === 'textarea');
+    const label = first && (first.attrs.placeholder || first.attrs['aria-label'] || first.attrs.name || first.attrs.id);
+    hit('page-reloads', form, unsure('confirmed'), `${label ? `The form with the field "${shortened(label, 40)}"` : nameOf(sends[0])}${to ? ` should open "${shortened(to, 40)}", but the browser loads this page again instead` : ' has a script, but the script does not stop the browser'}`);
   }
 
   const readsAddress = (target) => {
@@ -505,6 +546,7 @@ export function examineParts(page, hit, { file, project, wiring, isTemplate = fa
   const start = startPageIn(page.text);
   if (start) hit('template-page', 1, 'confirmed', `It still shows the start page of ${start}`);
   for (const el of elements) if (el.tag === 'form') examineForm(el);
+  for (const el of elements) if (el.tag === 'form') examineReload(el);
   for (const el of elements) if (/^(?:ul|ol)$/.test(el.tag)) examineList(el);
   for (const el of elements) {
     if (isButton(el)) examineButton(el);

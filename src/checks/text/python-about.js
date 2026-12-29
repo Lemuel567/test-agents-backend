@@ -44,3 +44,7 @@ export function lineage(start, classNamed) {
   }
   return all;
 }
+
+// What a visitor sent, as text: request.form["age"], request.args.get("page"), request.GET.get("q")
+export const ASKED = String.raw`(?:flask\.|self\.)?request\.(?:args|form|values|GET|POST|query_params)(?:\.get\([^()]*\)|\[[^\]]*\])`;
+export const NOT_TEXT = /\btype\s*=/; // request.args.get("page", type=int)
