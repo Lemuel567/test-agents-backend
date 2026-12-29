@@ -16,7 +16,8 @@ export class SourceFile {
   // text: what is in the file. With isMade, it was put together by SENTINEL and stays as it is.
   constructor(path, text, { isMade = false } = {}) {
     this.path = path;
-    Object.assign(this, isMade ? { text, data: [], gaps: [] } : cutEndless(text));
+    // Lines end with \r\n on Windows. All checks expect \n.
+    Object.assign(this, isMade ? { text, data: [], gaps: [] } : cutEndless(text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text));
     this.lang = languageOf(path);
     if (this.lang === 'other' && text.startsWith('#!') && !/\.\w+$/.test(path)) this.lang = languageOfFirstLine(text);
     if (this.lang === 'other' && (/\.inc$/i.test(path) ? /<\?php\b/i : /^\s*<\?php\b/i).test(text)) this.lang = 'php'; // includes/database.inc

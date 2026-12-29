@@ -9,14 +9,16 @@ const MANY_FILES = 1500; // Beyond that, what is handed from file to file takes 
 
 // --- PHP's own functions: name → { least, most, fills: which values it changes }
 let ownList = null;
-function phpList() {
-  if (ownList) return ownList;
-  const [functions, classes, classNames] = readFileSync(new URL('./php-functions.txt', import.meta.url), 'utf8').split('\n\n');
+const phpList = () => (ownList ??= readPhpList(readFileSync(new URL('./php-functions.txt', import.meta.url), 'utf8')));
+
+/** Reads php-functions.txt. Git on Windows may have given its lines other ends. */
+export function readPhpList(text) {
+  const [functions, classes, classNames] = text.replace(/\r\n?/g, '\n').split('\n\n');
   const read = (word) => {
     const [name, least, most, fills] = word.split(':');
     return [name, { least: Number(least), most: most === '+' ? Infinity : Number(most), fills: fills ? fills.split(',').map((x) => ({ from: parseInt(x, 10), all: x.endsWith('+') })) : [] }];
   };
-  ownList = {
+  return {
     classNames: new Set(classNames.trim().split(/\s+/).map((n) => n.toLowerCase())),
     functions: new Map(functions.split(/\s+/).map(read)),
     classes: new Map(classes.trim().split('\n').map((row) => {
@@ -24,7 +26,6 @@ function phpList() {
       return [name.toLowerCase(), { name, methods: new Map(parts.filter((p) => !p.startsWith('$')).map((p) => { const [n, is] = read(p); return [n.toLowerCase(), { ...is, name: n }]; })), fields: new Set(parts.filter((p) => p.startsWith('$')).map((p) => p.slice(1))) }];
     })),
   };
-  return ownList;
 }
 export const phpFunction = (name) => phpList().functions.get(name) ?? null;
 export const phpFunctionNames = () => phpList().functions.keys();

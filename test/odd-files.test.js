@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { CODE_CHECKS } from '../src/checks/index.js';
+import { readPhpList } from '../src/checks/text/php-world.js';
 import { closer, replaceComments, replaceParts, textsIn, withoutComments } from '../src/checks/text/reading.js';
 import { cutEndless } from '../src/engine/endless.js';
 import { SourceFile } from '../src/engine/project.js';
@@ -87,6 +88,25 @@ test('endless words, spaces and empty lines are cut, and lines keep the number t
   const report = buildReport({ name: 'app', project, site: null, ...await scanApp({ project, site: null }, { online: false }), startedAt: new Date().toISOString() });
   const place = report.findings.find((f) => f.rule === 'code-from-text').places[0];
   assert.deepEqual([place.line, place.code.from], [2001, 2000]);
+});
+
+test('files from Windows end their lines in another way, which changes nothing', async () => {
+  const files = {
+    'pubspec.yaml': 'name: shop\ndependencies:\n  http: 0.12.0\n',
+    'login.php': "<?php\n$conn = mysqli_connect('localhost', 'shop', 'x');\n$name = $_POST['name'];\n// The name\n$found = mysqli_query($conn, \"SELECT * FROM users WHERE name = '$name'\");\necho strlenn($name);\n",
+    'app.py': "from flask import Flask, request\n\napp = Flask(__name__)\n\n@app.route('/x')\ndef x():\n    # Its text\n    return eval(request.args['q'])\n",
+    'spec/shop_spec.rb': "describe Shop do\n  it 'opens' do\n    Shop.new\n  end\nend\n",
+  };
+  const from = (end) => Object.fromEntries(Object.entries(files).map(([path, text]) => [path, text.replaceAll('\n', end)]));
+  const shown = ({ hits }) => hits.map((h) => `${h.rule} ${h.file}:${h.line} ${h.note}`).sort();
+  const here = shown(await runAll(from('\n')));
+  for (const rule of ['sql-injection login.php:5', 'undefined-name login.php:6', 'code-from-input app.py:8']) assert.ok(here.some((h) => h.startsWith(rule)), rule);
+  assert.deepEqual(shown(await runAll(from('\r\n'))), here);
+  assert.deepEqual(new SourceFile('a.js', 'a\r\nb\rc\n').lines, ['a', 'b', 'c', '']);
+  // Git may also have changed the lines of SENTINEL's own list.
+  const list = readFileSync(new URL('../src/checks/text/php-functions.txt', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+  assert.deepEqual(readPhpList(list.replaceAll('\n', '\r\n')), readPhpList(list));
+  assert.ok(readPhpList(list).functions.has('strlen') && readPhpList(list).classes.has('mysqli'));
 });
 
 test('a picture inside the code is named, does not take long, and the rest is still checked', async () => {
