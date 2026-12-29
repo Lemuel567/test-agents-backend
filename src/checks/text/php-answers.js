@@ -8,6 +8,13 @@ const HELD_BACK = 4096; // So many letters XAMPP and others keep before they sen
 // Pieces of pages: nobody opens them by themselves.
 const PIECE = /(^|\/)(?:inc|includes?|partials?|parts|templates?|layouts?|components?|views?|blocks?|elements?|sections?|lib|libs|libraries|helpers?|classes|models?|core|src|config)\/|(^|\/)_?[\w.-]*(?:header|footer|head|nav|navbar|navigation|menu|sidebar|topbar|functions?|config|init|helpers?|constants?|session|auth|class|connect|connection|db|database)[\w-]*\.(?:inc\.)?php$/i;
 
+const EMPTY_LINE = {
+  title: 'Empty lines around the PHP code are sent before the page begins',
+  why: 'Many servers send everything outside of <?php at once, also an empty line. After that, the login session and the redirects fail with "headers already sent". On other computers the same page works, which makes this hard to find.',
+  fix: 'Let the file begin with <?php in the very first line, and leave out ?> at the end.',
+  example: "<?php\nsession_start();",
+};
+
 /** facts: what readScopes() gave for this file. world: createPhpWorld() */
 export function checkPhpAnswers({ info, facts, world, project }, hit) {
   const { infos, isUnclear } = world.aroundOf(info);
@@ -52,6 +59,10 @@ export function checkPhpAnswers({ info, facts, world, project }, hit) {
     }
     if (!late.length) return;
     const [first] = late.toSorted((a, b) => a.line - b.line);
+    if (first.before.isBlank) {
+      const where = first.before.file ? `"${first.before.file}" has empty lines ${first.before.where}` : `There is an empty line ${first.before.where}`;
+      return void hit('header-too-late', first.before.file ? first.line : 1, 'likely', `${where}. ${first.name ? `${first.name}() in line ${first.line}` : `"${first.file}"`} comes too late then`, EMPTY_LINE);
+    }
     const what = first.name ? `${first.name}()` : `"${first.file}" calls ${first.does}() and`;
     hit('header-too-late', first.line, first.before.size >= HELD_BACK ? 'confirmed' : 'likely', `${what} ${first.name ? 'stands' : 'is loaded'} behind the start of the page, which ${first.before.file ? `"${first.before.file}" writes` : `begins in line ${first.before.line}`}${late.length > 1 ? `. The same goes for ${late.length === 2 ? 'one more place' : `${late.length - 1} more places`}` : ''}`);
   }
@@ -63,11 +74,14 @@ export function checkPhpAnswers({ info, facts, world, project }, hit) {
     let first = null;
     const take = (x, more) => { if (!first || x.order < first.order) first = { order: x.order, ...more }; };
     for (const p of facts.prints) if (isBefore(p)) { size += p.size; take(p, { line: p.line }); }
+    if (/^in front/.test(info.blank ?? '') && at.scope === facts.page) take({ order: -1 }, { line: 1, isBlank: true, where: info.blank });
     for (const c of facts.calls) if (!c.isMethod && !c.isNew && c.name && isBefore(c) && world.functionNamed(c.name)?.writes) take(c, { line: c.line });
     for (const [i, inc] of facts.includes.entries()) {
       const found = info.loads.filter((l) => l.index === i);
       if (found.length !== 1 || !isBefore(inc)) continue;
       const wrote = writtenBy(found[0].info);
+      const { blank, file } = found[0].info;
+      if (wrote === null && blank) take(inc, { file: file.path.split('/').at(-1), isBlank: true, where: blank });
       if (wrote === null) continue;
       size += wrote;
       take(inc, { file: found[0].info.file.path.split('/').at(-1) });

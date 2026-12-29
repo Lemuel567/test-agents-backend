@@ -42,8 +42,18 @@ export function stuckAccounts(project) {
   const place = signUpPlace(project);
   if (!place) return null;
   for (const e of project.endpoints ?? []) if (/DELETE/i.test(e.method) && /(?:^|\/)(?:users?|accounts?|profiles?|me|members?|customers?)(?:\/[:{<[*][^/]*)?\/?$/i.test(e.path)) return null;
-  for (const f of usual(project)) if ((f.isCode && LEAVES.test(f.text)) || SAYS.test(f.text)) return null;
+  for (const f of usual(project)) if ((f.isCode && LEAVES.test(withoutUndoing(f.text))) || SAYS.test(f.text)) return null;
   return place;
+}
+
+// const cred = await createUserWithEmailAndPassword(…); … deleteUser(cred.user) takes the new account back when a later step fails.
+function withoutUndoing(text) {
+  const made = [...text.matchAll(/\b(?:const|let|var)\s+(\{[^{}=]{1,80}\}|\w+)\s*=\s*await\s+createUserWithEmailAndPassword\s*\(/g)].map((m) => (m[1].startsWith('{') ? 'user' : m[1]));
+  if (!made.length) return text;
+  const taken = new RegExp(`\\bdeleteUser\\(\\s*(?:${made.join('|')})(?:\\.user)?\\s*\\)|\\b(?:${made.join('|')})(?:\\.user)?\\.delete\\(`, 'g');
+  if (!taken.test(text)) return text;
+  const rest = text.replace(taken, ' ').replace(/\bimport\s*\{[^{}]{0,2000}\}\s*from\s*['"][^'"\n]{1,100}['"]/g, ' ');
+  return rest;
 }
 
 const isAside = (project, path) => {

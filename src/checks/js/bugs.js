@@ -215,6 +215,9 @@ export function labelRules({ src, hit, text, file }) {
     if (/^(?:\.|[~#]|@\/)/.test(m[3]) && !/components\/ui\//.test(m[3])) continue;
     for (const part of (m[1] ?? m[2]).split(',')) if (/^(?:Input|TextField|Field|InputText|TextInput|Form)$/.test(part.trim())) handsOn.add(part.trim());
   }
+  // Pictures of framer-motion, and of Next.js, which takes over the text of alt
+  const nextImage = /\bimport\s+(\w+)\s+from\s*['"]next\/(?:legacy\/)?image['"]/.exec(text)?.[1];
+  const isPicture = (tag) => /^(?:motion|m|animated)\.img$/.test(tag) || (Boolean(nextImage) && tag === nextImage);
   const forms = new Map();
   const collect = (node) => {
     const tag = src.getText(node.name);
@@ -242,6 +245,7 @@ export function labelRules({ src, hit, text, file }) {
     'JSXOpeningElement'(node) {
       const tag = node.name.name;
       collect(node);
+      if (isPicture(src.getText(node.name)) && !node.attributes.some((a) => a.type === 'JSXSpreadAttribute') && !attribute(node, 'alt') && !attribute(node, 'aria-label') && staticString(attribute(node, 'aria-hidden')?.value) !== 'true') hit('image-no-alt', node, 'confirmed');
       if (!/^(input|select|textarea)$/.test(tag ?? '')) return;
       if (node.attributes.some((a) => a.type === 'JSXSpreadAttribute')) return;
       const type = staticString(attribute(node, 'type')?.value) ?? '';
@@ -263,19 +267,38 @@ export function labelRules({ src, hit, text, file }) {
       const open = node.openingElement;
       if (!/^(button|a)$/.test(open.name.name ?? '')) return;
       if (open.attributes.some((a) => a.type === 'JSXSpreadAttribute' || /^(aria-label|aria-labelledby|title|dangerouslySetInnerHTML|children)$/.test(a.name?.name ?? ''))) return;
-      const children = node.children.filter((c) => !(c.type === 'JSXText' && !c.value.trim()) && !(c.type === 'JSXExpressionContainer' && c.expression.type === 'JSXEmptyExpression'));
-      if (!children.length || !children.every(isIcon)) return;
+      if (!onlyIcons(node)) return;
       hit('control-no-name', node, 'confirmed', `This ${open.name.name === 'a' ? 'link' : 'button'} only shows an icon`);
     },
   };
 
+  function onlyIcons(node) {
+    const children = node.children.filter((c) => !(c.type === 'JSXText' && !c.value.trim()) && !(c.type === 'JSXExpressionContainer' && c.expression.type === 'JSXEmptyExpression'));
+    return children.length > 0 && children.every(isIcon);
+  }
+
+  // {open ? <X /> : <Menu />}, {open && <X />}
+  function showsIcon(node) {
+    const n = unwrap(node);
+    if (n?.type === 'ConditionalExpression') {
+      const sides = [n.consequent, n.alternate].map(unwrap).filter((s) => !(s.type === 'Literal' && !s.value));
+      return sides.length > 0 && sides.every(showsIcon);
+    }
+    if (n?.type === 'LogicalExpression' && n.operator === '&&') return showsIcon(n.right);
+    return n?.type === 'JSXElement' || n?.type === 'JSXFragment' ? isIcon(n) : false;
+  }
+
   function isIcon(child) {
+    if (child.type === 'JSXExpressionContainer') return showsIcon(child.expression);
+    if (child.type === 'JSXFragment') return onlyIcons(child);
     if (child.type !== 'JSXElement') return false;
     const name = src.getText(child.openingElement.name);
     if (/<title|sr-only|visually-hidden|aria-label=/i.test(src.getText(child))) return false;
     if (name === 'svg') return true;
     if (name === 'i') return !child.children.some((c) => c.type !== 'JSXText' || c.value.trim());
     if (/Icon$|^Icon/.test(name) || /^(Fa|Md|Io|Bi|Ai|Fi|Hi|Bs|Ri|Tb|Lu|Gi|Ci|Cg)[A-Z]\w+$/.test(name)) return child.openingElement.selfClosing;
+    // A frame around the icon, without any words
+    if (/^(?:(?:motion|m)\.)?(?:span|div)$/.test(name)) return onlyIcons(child) && !child.openingElement.attributes.some((a) => a.type === 'JSXSpreadAttribute' || /^(?:title|dangerouslySetInnerHTML|children)$/.test(a.name?.name ?? ''));
     const from = child.openingElement.name.type === 'JSXIdentifier' ? iconPackages.get(name) : null;
     return Boolean(from) && child.openingElement.selfClosing;
   }

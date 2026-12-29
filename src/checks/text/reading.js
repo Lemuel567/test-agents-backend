@@ -124,6 +124,11 @@ export function replaceParts(text, open, close, change) {
   return out.join('');
 }
 
+const blank = (part) => part.replace(/[^\n]/g, ' ');
+// The notes in templates of Django, Jinja and Twig. The lines stay where they are.
+export const withoutNotes = (text) => replaceParts(replaceParts(text, /\{#/g, /#\}/g, blank), /\{%[-+]?\s*comment\b/g, /\bendcomment\s*[-+]?%\}/g, blank);
+export const withoutPageNotes = (text) => replaceParts(text, /<!--/g, /-->/g, blank);
+
 // Every text in quotes, once through the code: { index, end, value }. signs: longest first, such as ['"""', '"'].
 export function* textsIn(code, signs, { oneLine = false } = {}) {
   const single = {}; // Up to there, this sign has no partner.

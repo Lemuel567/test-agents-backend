@@ -23,10 +23,12 @@ export class UserError extends Error {}
 
 const MANY = new Intl.NumberFormat('en-US');
 
-function decode(buffer) {
+// isPhp: the invisible mark that some editors write in front of a text stays, because PHP sends it to the browser.
+function decode(buffer, isPhp = false) {
   if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.toString('utf16le').slice(1);
   if (buffer.subarray(0, 8000).includes(0)) return null; // Binary.
-  return buffer.toString('utf8').replace(/^\uFEFF/, '');
+  const text = buffer.toString('utf8');
+  return isPhp ? text : text.replace(/^\uFEFF/, '');
 }
 
 function safePath(raw) {
@@ -82,7 +84,7 @@ async function buildProject(list, { name, origin }) {
     }
     const buffer = await e.read();
     total += buffer.length;
-    const text = decode(buffer);
+    const text = decode(buffer, /\.php$/i.test(e.path));
     if (text === null) assets.push({ path: e.path, size: e.size, kind: 'binary' });
     else texts.push({ path: e.path, text });
   }

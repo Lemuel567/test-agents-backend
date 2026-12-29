@@ -147,6 +147,7 @@ const HANDS_IN = /submit|finish|complete|hand_?in|result|attempt|answers|evaluat
 const NOW = /Date\.now|new Date\(|\.now\(|\bnow\(|utcnow|time\(\)|time\.time|\bmoment\(|\bdayjs\(|Carbon|strtotime|DateTime|CURRENT_TIMESTAMP|getTime\(|\bInstant\b|time\.(?:Now|Since)|Time\.(?:now|current)/;
 const MOMENT = /(?<![a-z])(?:start|begin|began|end|expir|deadline|due|closes|closed|elapsed|until)/i;
 const TIME_SENT = /time_?(?:left|taken|spent|used|remaining|elapsed)\w*|(?:remaining|elapsed|spent)_?(?:time|seconds|minutes)/i;
+const SHOWS_TIME = /\b(?:remaining|left)_?(?:time|seconds|minutes|secs?|mins?|ms)\b|\b(?:time|seconds|minutes)_?(?:left|remaining)\b/i;
 const ASKS_TIME = /\b\w*(?:is_?(?:expired|over|late)|expired|time_?(?:is_?)?(?:up|over|out)|check_?(?:time|deadline)|within_?time|after_?deadline|too_?late)\w*\s*\(/i;
 
 // Date.now() > attempt.endsAt, now - started_at > limit, moment().isAfter(end)
@@ -159,10 +160,14 @@ export function checkTimeLimit(fns, { project, report }) {
   const candidates = fns.filter((fn) => about(fn) && fn.routes.some((r) => /^(?:POST|PUT|PATCH|ALL)$/.test(r.method)) && HANDS_IN.test(fn.says) && !isForStaff(fn) && !/create|add_?question|edit|delete|update_?(?:quiz|question|exam)|import|generate/i.test(fn.says) && /answer|score|result|response/i.test(fn.text));
   if (!candidates.length) return;
   // Some function of the exam compares the time: then the server does watch it, perhaps when it saves each answer.
-  if (fns.some((fn) => about(fn) && comparesTime(fn))) return;
+  // Working out the time that is left, only to show it on the page, stops nobody.
+  const watches = fns.filter((fn) => about(fn) && comparesTime(fn));
+  if (watches.some((fn) => fn.routes.some((r) => r.method !== 'GET'))) return;
+  const shows = watches.map((fn) => SHOWS_TIME.exec(fn.text)?.[0]).find(Boolean);
+  if (watches.length && !shows) return;
   for (const fn of candidates) {
     const from = TIME_SENT.exec(fn.text);
-    if (!timed && !from) continue;
-    return void report({ rule: 'time-limit-in-browser', file: fn.file.path, line: fn.lineAt(from?.index ?? 0), certainty: 'likely', note: timed ? `Nothing on the server compares "${timed.f}" of ${timed.t.name} with the time that has passed` : `"${from[0]}" comes from the browser, and nothing on the server measures the time` });
+    if (!timed && !from && !shows) continue;
+    return void report({ rule: 'time-limit-in-browser', file: fn.file.path, line: fn.lineAt(from?.index ?? 0), certainty: 'likely', note: shows ? `The page gets "${shows}", but handing in never looks at the clock` : timed ? `Nothing on the server compares "${timed.f}" of ${timed.t.name} with the time that has passed` : `"${from[0]}" comes from the browser, and nothing on the server measures the time` });
   }
 }

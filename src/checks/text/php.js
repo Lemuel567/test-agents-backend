@@ -250,7 +250,7 @@ function checkFile(info, app, project, changed) {
     for (const c of callsIn(bare, /^mysql_(connect|query|fetch_\w+|select_db|num_rows|real_escape_string|error|pconnect|result)$/)) hit('removed-function', line, 'confirmed', `${c.name}()`);
     for (const c of callsIn(code, /^(mysqli_connect|mysqli|PDO|mysql_connect|mysqli_real_connect|pg_connect)$/)) checkConnection(c, line, hit);
     if (!isProgram && /\bdisplay_errors['"]?\s*,\s*['"]?(?:1|on|true|E_ALL)/i.test(code)) checkShownErrors(list, i, file, project, hit);
-    if (!isProgram && /\b(die|exit|echo|print)\b[\s\S]{0,3000}?(mysqli_error|mysql_error|->error\b(?!\s*\()|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
+    if (!isProgram && /\b(die|exit|echo|print)\b[\s\S]{0,3000}?(mysqli_error|mysqli_stmt_error|mysql_error|pg_last_error|pg_result_error|sqlsrv_errors|oci_error|->error\b(?!\s*\()|mysqli_connect_error|->connect_error|getMessage\(\)|errorInfo\()/.test(code)) hit('error-details-leak', line, 'confirmed', 'Database errors are shown to visitors');
     if (/^\s*extract\s*\(\s*\$_(GET|POST|REQUEST)/.test(code)) hit('mass-assignment', line, 'confirmed', 'extract() lets visitors set any variable');
     for (const c of callsIn(bare, /(^|::|->)(create|update|fill|insert|forceCreate|forceFill)$/)) if (!/(?:Request|Response|Http|Validator|Mail\w*|Event|Job|Notification)::/.test(c.name) && /\$request->all\(\)|request\(\)->all\(\)|Input::all\(\)/.test(c.inside)) {
       const flaw = wholeFormInto(project, c.name, bare.slice(0, c.index), list.slice(Math.max(0, i - 60), i + 1).map((s) => s.code).join('\n'));

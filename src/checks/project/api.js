@@ -19,6 +19,7 @@ const CHANGE_PATH = /(^|[/_.-])(delete|del|remove|destroy|erase|purge|cancel|app
 // One password for everybody who works there: the app does not know who is logged in, so no record belongs to anyone.
 const ONE_PASSWORD = /(?:process\.env\.|environ(?:\.get)?[([]\s*["']|getenv\(\s*["']|\benv\(\s*["'])(?:ADMIN|LOGIN|SITE|APP|STAFF|OWNER|MASTER|SHARED|DASHBOARD|OFFICE)_?PASS(?:WORD|PHRASE|CODE)?\b/;
 const KNOWS_WHO = /\b(?:req|request|ctx|context|session|locals|state|g)\b(?:\?\.|\.|\[\s*["'])(?:session(?:\?\.|\.|\[\s*["']))?(?:user|account|customer|member|uid|email|current)\w*|current_?user|\$_SESSION\s*\[\s*["'](?:user|id|email|account|member|customer|login)|\bjwt\b|passport|getServerSession/i;
+const CHANGE_WORDS = /(?:^|\/)(?:start|begin|take|submit|finish|complete|enrol?l|join|leave|borrow|return|issue|renew|reserve|cast|accept|confirm|mark|assign|activate|insert|increase|decrease|increment|decrement)[_-]?(?:in_?)?(?:exam|quiz|test|attempt|book|item|order|request|course|class|group|team|event|vote|attendance|as|all|paid|done|room|seat|task|todo|user|student|loan|product|quantity|qty|stock)s?(?:[/_.:<{[?-]|$)/i;
 const SMALL_CHANGE = /cart|basket|wish|compare|cookie|filter|session|notification|theme|subscri|preview/i;
 // The first start of an app that everybody installs for themselves. Somebody has to make the first account.
 const FIRST_START = /(^|[/_-])(?:bootstrap|set-?up|install(?:ation|er)?|first-?(?:run|start|user)|initiali[sz]e|initial-?(?:setup|user)|onboarding|init)([/_.-]|$)/i;
@@ -78,7 +79,7 @@ export default {
     const staysUp = /\bprocess\s*\.\s*(?:on|once|addListener)\s*\(\s*['"`](?:unhandledRejection|uncaughtException)/.test(project.codeText);
     const cookies = COOKIE_LOGIN.test(project.codeText);
     // Opening the address is enough to change something. With a list of methods, one handler may answer the form as well.
-    const isLink = (r) => (r.method === 'GET' || (r.method === 'ALL' && r.handler.asksMethod === false)) && !r.isPage && r.handler.writes && r.handler.known !== false && CHANGE_PATH.test(spacedPath(r.path)) && !SMALL_CHANGE.test(r.path) && !SECRET_IN_PATH.test(r.path) && !r.guards.some((g) => BY_KEY.test(g))
+    const isLink = (r) => (r.method === 'GET' || (r.method === 'ALL' && r.handler.asksMethod === false)) && !r.isPage && r.handler.writes && r.handler.known !== false && (CHANGE_PATH.test(spacedPath(r.path)) || CHANGE_WORDS.test(spacedPath(r.path))) && !SMALL_CHANGE.test(r.path) && !SECRET_IN_PATH.test(r.path) && !r.guards.some((g) => BY_KEY.test(g))
       && !(r.handler.asksMethod !== false && routes.some((o) => o !== r && o.path === r.path && o.file === r.file && o.line === r.line && o.method !== 'GET'));
     for (const r of routes) {
       const where = { file: r.file, line: r.line };

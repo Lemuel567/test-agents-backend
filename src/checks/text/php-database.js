@@ -1,8 +1,9 @@
 // PHP code that talks to its database in a way that cannot work: PDO and MySQLi mixed up, too few values, one row read like a list.
+import { SMALL_LIST } from '../names.js';
 import { closest } from './python-lookups.js';
 import { isVariable, lineOf } from './php-tree.js';
 import { createTypes, lastSet, valueOf } from './php-values.js';
-import { marks, queryOf } from './php-queries.js';
+import { marks, queryOf, textAt } from './php-queries.js';
 import { amount, tooFew } from './php-names.js';
 import { fills, phpClass, phpFunction } from './php-world.js';
 
@@ -51,6 +52,10 @@ const FIRST = [
 const FIXED = /^(?:string|number|boolean|nullkeyword|array|encapsed|nowdoc|bin|retif|cast|unary|match)$/;
 
 /** facts: what readScopes() gave for this file. world: createPhpWorld() */
+// Runs by hand, or gives out everything on purpose: setup.php, export.php
+const MEANS_ALL = /(^|\/)(?:database|migrations?|console|commands?|cron|bin|scripts?|jobs)\/|(?:install|setup|seed|export|backup|report|print|csv|excel|pdf|sync|import|test)\w*\.php$/i;
+const GIVES_FILE = /\bfputcsv\b|text\/csv|Content-Disposition|\bFPDF\b|Dompdf|PhpSpreadsheet/i;
+
 export function checkPhpDatabase({ info, facts, world }, hit) {
   const typeOf = world.typeOf ??= createTypes(world);
   const placeOf = (x) => ({ info, scope: x.scope, cls: x.cls, at: x });
@@ -66,6 +71,16 @@ export function checkPhpDatabase({ info, facts, world }, hit) {
     if (cls && !world.isWhole(cls) && !world.builtInOf(type)) return null;
     return world.builtInOf(type);
   };
+
+  // $conn->query("SELECT * FROM students"), and a loop that shows all of them
+  if (!MEANS_ALL.test(info.file.path) && !GIVES_FILE.test(info.file.text) && /\b(?:while|foreach)\s*\(|fetch_?all\b/i.test(info.file.text)) {
+    for (const c of facts.calls) {
+      const m = /^\s*select\b([^]+?)\bfrom\s+[`"[]?(\w+)([^]*)$/i.exec(textAt(c)?.text ?? '');
+      if (!m || SMALL_LIST.test(m[2]) || /\b(?:count|sum|max|min|avg)\s*\(|\bdistinct\b|\btop\b/i.test(m[1]) || /\b(?:where|limit|group\s+by|having|fetch\s+(?:first|next)|union)\b|\u0000/i.test(m[3])) continue;
+      hit('load-everything', c.line, 'likely', `This query reads the whole table "${m[2]}"`);
+      break;
+    }
+  }
 
   for (const c of facts.calls) {
     if (!c.isMethod || c.node.what.kind === 'staticlookup') continue;

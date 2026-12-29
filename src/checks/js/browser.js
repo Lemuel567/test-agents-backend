@@ -2,10 +2,19 @@
 import { createAccounts } from './browser-logins.js';
 import { HARMLESS_NAME } from '../secret-shapes.js';
 import { createHtml } from './html.js';
+import { createStates } from './states.js';
 import { calleeName, getProp, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
 
 const LOGIN_NAME = /token|jwt|auth|session|access|refresh/i;
 const PASSWORD_NAME = /passw|\bpwd\b/i;
+// Names of things that belong to nobody else: password, confirmPassword, cardNumber, accessToken
+const SECRET_VALUE = /^(?:(?:new|old|current|confirm|repeat|user|my)_?)?(?:password|passwd|pwd|pass|passcode)\d?$|^(?:otp|cvv|cvc|pin|card_?(?:number|no)|(?:access|refresh|auth|id)_?token|jwt)$/i;
+const IN_CONSOLE = {
+  title: 'The page writes private data to the console',
+  why: 'Everybody who opens the developer tools on this computer can read it there. Services that collect errors often send the console along.',
+  fix: 'Take this line out before visitors use the page.',
+  severity: 'low',
+};
 const PRIVATE_SETTING = /(SECRET|PRIVATE|PASSWORD|PASSWD|SERVICE_ROLE|ADMIN_KEY|DATABASE_URL|DB_URL|MONGO|OPENAI|ANTHROPIC|GEMINI|GROQ|SENDGRID|TWILIO_AUTH|AWS_ACCESS)/;
 const PUBLIC_PREFIX = /^(VITE_|REACT_APP_|NEXT_PUBLIC_|EXPO_PUBLIC_|VUE_APP_|NUXT_PUBLIC_|PUBLIC_|GATSBY_)/;
 
@@ -15,6 +24,7 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
   const { taintOf, isFixed, isChecked, pieces, findVariable, importOf } = taint;
   const html = createHtml(taint);
   const accounts = createAccounts({ src, taint, project, file });
+  const states = createStates({ src, taint });
 
   // Text that ends up as HTML: a visitor's value is worst, any other changing value still needs a look.
   function checkHtml(value, node, where) {
@@ -33,6 +43,36 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
   }
 
   const isStorage = (node) => /^(localStorage|sessionStorage|AsyncStorage)$/.test(pathOf(node)?.at(-1) ?? '');
+
+  // console.log('Login attempt:', { email, password }), console.log(form) for a form that holds the password
+  function checkConsole(call) {
+    for (const arg of call.arguments) {
+      const found = secretIn(arg);
+      if (found) return hit('personal-data-in-logs', call, 'confirmed', `${shorten(src.getText(found.node), 40)} ${found.holds ? `holds "${found.holds}"` : 'is written there'}`, undefined, IN_CONSOLE);
+    }
+  }
+
+  function secretIn(node, depth = 0) {
+    const n = unwrap(node);
+    if (!n || depth > 3) return null;
+    if (n.type === 'SpreadElement') return secretIn(n.argument, depth + 1);
+    if (n.type === 'ObjectExpression') return n.properties.map((p) => secretIn(p.type === 'Property' ? p.value : p, depth + 1)).find(Boolean) ?? null;
+    if (n.type === 'TemplateLiteral' || n.type === 'BinaryExpression') return pieces(n).map((p) => (p.node && p.node !== n ? secretIn(p.node, depth + 1) : null)).find(Boolean) ?? null;
+    if (n.type === 'MemberExpression') return SECRET_VALUE.test(propName(n) ?? '') ? { node: n } : null;
+    if (n.type !== 'Identifier') return null;
+    if (SECRET_VALUE.test(n.name)) return { node: n };
+    const holds = secretKey(states.stateOf(n)?.first) ?? secretFromForm(n);
+    return holds ? { node: n, holds } : null;
+  }
+  const secretKey = (first) => (first?.type === 'ObjectExpression' ? first.properties.map((p) => (p.type === 'Property' ? keyName(p) : null)).find((k) => k && SECRET_VALUE.test(k)) ?? null : null);
+  // handleSubmit(send) hands everything that was typed to send(data).
+  function secretFromForm(id) {
+    const def = states.definition(id);
+    if (def?.type !== 'Parameter' || def.node.params[0] !== def.name) return null;
+    const name = def.node.id?.name ?? (def.node.parent.type === 'VariableDeclarator' ? def.node.parent.id.name : null);
+    const isGiven = name ? new RegExp(`\\bhandleSubmit\\(\\s*${name}\\b`).test(text) : def.node.parent.type === 'CallExpression' && calleeName(def.node.parent) === 'handleSubmit';
+    return isGiven ? /\bregister\(\s*['"`](\w*passw\w*|pwd)['"`]/i.exec(text)?.[1] ?? null : null;
+  }
 
   // Asks the words of the program itself. An example of a page that only stands in quotes says nothing about this file.
   const isPage = () => side === 'browser' || src.ast.tokens.some(({ value }, i, all) => /^['"]react-dom\/client['"]$/.test(value) || (/^(?:useState|useEffect|createRoot)$/.test(value) && /^[(<]$/.test(all[i + 1]?.value)));
@@ -73,6 +113,7 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
       const on = receiverOf(node);
       const path = pathOf(node.callee) ?? [];
       if (path.join('.') === 'document.write' || path.join('.') === 'document.writeln') checkHtml(node.arguments[0], node, 'the page');
+      if (side === 'browser' && path.length === 2 && path[0] === 'console' && /^(?:log|info|debug|warn|error|table|dir)$/.test(path[1])) checkConsole(node);
       if (name === 'insertAdjacentHTML') checkHtml(node.arguments[1], node, 'the page');
       if (name === 'execCommand' && /^insertHTML$/i.test(staticString(node.arguments[0]) ?? '') && node.arguments[2]) checkHtml(node.arguments[2], node, 'the page');
       if (/^(html|append|prepend|after|before)$/.test(name ?? '') && node.arguments.length === 1 && on && isJquery(on)) {

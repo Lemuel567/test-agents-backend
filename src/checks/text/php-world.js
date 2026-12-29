@@ -230,6 +230,9 @@ function aboutAnswers(info, facts) {
   info.sendsHead = named('headers_sent') ? null : facts.calls.find((c) => onPage(c) && isHead(c))?.name ?? null;
   const written = facts.prints.filter((p) => onPage(p) && isAlways(p));
   info.writes = written.length ? written.reduce((sum, p) => sum + p.size, 0) : null;
+  // PHP swallows one line break behind ?>. All other empty lines around the code are sent.
+  const { text } = info.file;
+  info.blank = /^\s+<\?/.test(text) ? 'in front of the first <?php' : /\?>(?:\r?\n|[ \t]+)[ \t]*\r?\n\s*$/.test(text) ? 'behind the last ?>' : null;
   info.isShown = facts.prints.some(onPage) || facts.sent.some(onPage); // A page of its own, not only functions
   // What it takes from forms, and the questions around it: if (isset($_POST['save'])) { … $_POST['title'] … }
   const asked = new Map(facts.tests.map((t) => [t.node, namesIn(t.test)]));

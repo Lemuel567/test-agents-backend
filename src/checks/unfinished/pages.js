@@ -1,6 +1,7 @@
 // Unfinished parts of ordinary web pages and templates.
 import { parse } from 'espree';
 import { hasPastedScript } from '../js/scripts.js';
+import { withoutNotes, withoutPageNotes } from '../text/reading.js';
 import { textOf } from '../web/examine.js';
 import { claimsSuccess, createEffects, whyNothing } from './effects.js';
 import { classesOf, isMeant, parseSelector } from './selectors.js';
@@ -606,5 +607,16 @@ export function whyEmpty(text, page, { hasScripts = false } = {}) {
   const main = parts.filter((p) => !/^(?:nav|header|footer|a|ul|li)$/.test(p.tag) && !inside(p, (x) => /^(?:nav|header|footer)$/.test(x.tag)));
   const own = main.filter((p) => !main.includes(p.parent)).map((p) => textOf(p.node)).join(' ').replace(/\s+/g, ' ').trim();
   return own.length < 40 && said.length < 400 ? (own ? `It only says "${shortened(own)}"` : 'It only has a menu') : null;
+}
+
+/** A page that only takes over the frame of another page: {% extends "base.html" %}{% block content %}{% endblock %}. isFrame: other pages take over this one. */
+export function whyNothingAdded(text, { isFrame = false } = {}) {
+  if (isFrame || !/\{%/.test(text)) return null;
+  const own = withoutPageNotes(withoutNotes(text)).trimStart();
+  if (!/^\{%[-+]?\s*extends\s/.test(own)) return null;
+  const blocks = [...own.matchAll(/\{%[-+]?\s*block\s+([\w.-]+)[^%]*%\}([^]*?)\{%[-+]?\s*endblock\b/g)];
+  const main = blocks.filter((b) => /^(?:page_?)?(?:content|container|main|body|inner|page)/i.test(b[1]));
+  if (!main.length || main.some((b) => b[2].trim()) || blocks.some((b) => /\{%[-+]?\s*(?:include|block|for|if|import|call)\b|\{\{|<(?:div|p|h[1-6]|form|table|section|main|ul|img)\b/i.test(b[2]))) return null;
+  return `The part "${main[0][1]}" is empty, so only the frame of the other pages shows`;
 }
 const textOfScript = (e) => (e.node.childNodes ?? []).map((c) => c.value ?? '').join('').trim();

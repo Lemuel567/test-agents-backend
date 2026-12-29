@@ -1,9 +1,10 @@
 // Habits that make PHP apps slow or unreliable, login tokens that nobody checks, and what logs and answers give away.
 import { sameSides } from '../code/logic.js';
 import { valueAt } from '../decisions/sent.js';
+import { REVEALS } from '../names.js';
 import { choiceInPhp } from './choices.js';
 import { decidesNothing } from './always.js';
-import { brief, callsIn, closing } from './reading.js';
+import { brief, callsIn, closing, textsIn } from './reading.js';
 
 // Runs once or by hand, where one query more does no harm.
 const RUNS_ONCE = /(^|\/)(?:database|migrations?|seed\w*|console|commands?|cron|bin|scripts?|install\w*|setup|jobs)(?:\/|\.php$)/i;
@@ -13,6 +14,11 @@ const READS = /\b(?:query|prepare|mysqli_query|mysqli_prepare|pg_query|DB::selec
 const NOT_REACHED = /^\s*(?:case\b|default\b|end\w+|else|break\b|function\b|class\b|abstract\b|final\b|interface\b|trait\b|enum\b|namespace\b|use\b|const\b|[A-Za-z_]\w*\s*:(?!:)|#\[|;|\?>)/;
 const LOGS = /^(?:error_log|syslog|logger|\\?(?:[\w\\]+\\)?Log::\w+|file_put_contents)$|->(?:info|debug|error|warning|notice|critical|alert|log)$/;
 const SECRET = /(?:\$_(?:POST|GET|REQUEST)\[\s*["']|->(?:input\(\s*["']|get\(\s*["'])?|\$|\[\s*["'])((?:\w{1,20}_)?(?:password|passwd|pwd|card_?number|cvv|cvc|otp|api_?key|client_?secret))\b(?!\s*(?:=>|_))/i;
+
+// A page where people log in: it compares the password, and then it remembers who came.
+const LOGS_IN = /password_verify\s*\(|\bHash::check\(|\bmd5\s*\(|\bsha1\s*\(|\bpassw\w*['"\]]*\s*={2,3}|={2,3}\s*\$?\w*passw|\bselect\b[^;]{0,300}\bwhere\b[^;]{0,300}\bpassw/i;
+const KEEPS_LOGIN = /\$_SESSION\[\s*["'](?:\w*(?:user|uid|login|logged|auth|admin|account|member|customer|student)\w*|id|email|name)["']\s*\]\s*=(?!=)/i;
+const TAKES_NAME = /\$_(?:POST|REQUEST)\[\s*["']\w*(?:user|e?mail|login|name|phone|matric|index_?n)\w*["']/i;
 
 const models = new WeakMap();
 // The classes that stand for a table: class Product extends Model
@@ -86,7 +92,20 @@ export function checkPhpHabits(info, project, hit) {
     const elsewhere = project.ask('php renews sessions', (text) => /session_regenerate_id/.test(text));
     if (s) hit('session-not-renewed', s.line, elsewhere ? 'potential' : 'likely', 'session_regenerate_id(true) is not called first');
   }
+  if (LOGS_IN.test(whole) && KEEPS_LOGIN.test(whole) && TAKES_NAME.test(whole)) tellsNames();
   if (waits && /\bcurl_(?:multi_)?exec\s*\(/.test(whole) && !/TIMEOUT|["']timeout["']/i.test(whole)) hit('request-no-timeout', waits, 'confirmed', 'curl waits as long as it takes. Set CURLOPT_TIMEOUT');
+
+  // $message = "Username not found", where another answer stands for a wrong password
+  function tellsNames() {
+    for (const s of list) {
+      if (/\b(?:error_log|syslog|throw)\b|->(?:info|debug|error|warning|log)\(/.test(s.code)) continue;
+      for (const { value } of textsIn(s.code, ['"', "'"])) {
+        if (value.length > 400) continue;
+        const said = [value.replace(/<[^<>]*>/g, ' '), ...[...value.matchAll(/["']([^"'\n]{4,120})["']/g)].map((m) => m[1])].map((t) => t.trim()).find((t) => t.length < 120 && REVEALS.test(t) && !/password/i.test(t));
+        if (said) return hit('login-reveals-users', s.line, 'likely', `One of the answers is "${brief(said, 80)}"`);
+      }
+    }
+  }
 
   function readsData(code) {
     if (READS.test(code)) return true;

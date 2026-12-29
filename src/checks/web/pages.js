@@ -2,7 +2,7 @@
 import { TYPED } from '../typed-by-people.js';
 import { handedOver } from '../hand-over.js';
 import { closer, closing, replaceComments, replaceParts } from '../text/reading.js';
-import { examineParts, findScript, whyEmpty, wiringOf } from '../unfinished/pages.js';
+import { examineParts, findScript, whyEmpty, whyNothingAdded, wiringOf } from '../unfinished/pages.js';
 import { findMissingPages, linksInTemplate } from '../unfinished/routes.js';
 import { findMissingPictures } from '../unfinished/pictures.js';
 import { findStranded } from '../unfinished/one-browser.js';
@@ -59,6 +59,9 @@ const isTranslated = (value) => /^(?:_|\w*gettext)\(\s*(?:"(?:[^"\\]|\\.)*"|'(?:
 // Input that a template reads by itself: {{ request.args.q|safe }}, {!! request('q') !!}
 const OWN_INPUT = /\brequest\.(?:args|form|values|GET|POST|cookies|query|params|get\(|query_params)|\breq\.(?:query|body|params)\b|\$_(?:GET|POST|REQUEST|COOKIE)\b|\brequest\(\s*["']|\bRequest(?:::(?:input|get|query)|\.(?:Query|Form|QueryString|Params)\b)|\bapp\.request\b|\$\{\s*param\b|\bparams\[/;
 
+// Names of the pages that other pages take over: {% extends "store/main.html" %}
+const takenOver = (project) => project.ask('pages that others take over', () => new Set(project.files.flatMap((f) => (/^(?:html|template)$/.test(f.lang) ? [...f.text.matchAll(/\{%[-+]?\s*extends\s+["']([^"'\n]+)["']/g)].map((m) => m[1].split('/').at(-1)) : []))));
+
 // Pages that a framework works through before anybody sees them
 const WOVEN = /\.(?:component|page|dialog|modal|directive|tpl|tmpl|partial|template|view)\.html?$/i;
 const WOVEN_IN = /<[^<>]*\s(?:th:\w+|ng-\w+|uib-\w+|\*ng\w+|\(\w+\)|\[\(?\w[\w.]*\)?\]|v-\w+|x-data|hx-\w+|data-ng-\w+)\s*(?:=|>|\s)|^[ \t]*@(?:if|for|switch) \(/im;
@@ -104,7 +107,7 @@ export default {
       if (/^(?:html|template|php)$/.test(file.lang)) examineAttributes(page, hit, { isTemplate });
       if (/^(?:html|template|php)$/.test(file.lang)) withScripts.push({ project, file, page, isTemplate: isWoven || file.lang !== 'html', isUnsure: wiring.isUnsure, hasOthers: wiring.others.length > 0, hasImportMap: /<script\b[^>]*\bimportmap\b/i.test(file.text), scripts: scriptsOf(file, project, (source) => findScript(source, file, project)) });
       examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file), path: file.path, isDeadLink: parts.isDeadLink });
-      const empty = file.lang === 'html' ? whyEmpty(file.text, page, { hasScripts: project.packages.length > 0 }) : null;
+      const empty = (file.lang === 'html' ? whyEmpty(file.text, page, { hasScripts: project.packages.length > 0 }) : null) ?? (isTemplate ? whyNothingAdded(file.text, { isFrame: takenOver(project).has(file.name) }) : null);
       if (empty && !isMeantToBeEmpty(file)) hit('empty-page', 1, 'confirmed', empty);
       onPhones.count(page);
       if (page.isFull && page.hasHead) hasTop = true;

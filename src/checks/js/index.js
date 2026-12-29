@@ -34,6 +34,7 @@ import { slipRules } from './slips.js';
 import { conditionRules } from './conditions.js';
 import { createTaint } from './taint.js';
 import { tooSoonRules } from './too-soon.js';
+import { wholeListRules } from './whole-lists.js';
 import { scriptsIn } from './scripts.js';
 import { unfinishedRules } from '../unfinished/react.js';
 import { routeRules } from '../unfinished/routes.js';
@@ -91,7 +92,7 @@ const plugin = {
         }];
         if (!file.isTest) {
           parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env), slipRules(env), earlyRules(env), arrivalRules(env), serverSlipRules(env), conditionRules(env), tooSoonRules(env));
-          parts.push(handoverRules(env), routeRules(env), handedOutRules(env));
+          parts.push(handoverRules(env), routeRules(env), handedOutRules(env), wholeListRules(env));
           if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env), onceRules(env));
           if (usesReact(file, project)) parts.push(reactSlipRules(env));
           if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env), pageSlipRules(env));

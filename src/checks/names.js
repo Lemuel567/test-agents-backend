@@ -19,5 +19,7 @@ export const PERSON_NAME = /^_?(?:(?:current|logged_?in|active|my|the|login|auth
 // --- Logging in ---
 export const LOGIN_PART = /log-?in|sign-?in|authenticate|forg[eo]t|reset|recover|passport|LocalStrategy|session/i;
 export const NAME_PARAM = /\b(e-?mail\w*|user_?name|login|identifier|phone\w*)\b/i;
+// Small tables that are meant to be read whole: categories, roles, countries, settings
+export const SMALL_LIST = /categor|\btag|tags?$|role|countr|currenc|status|type|setting|config|language|locale|permission|option|level|plan|region|cit(?:y|ies)|state|faq|menu|feature|semester|department|facult|subject|course|class(?:es)?$|section|slider|banner|service|social/i;
 // Answers that tell whether an account exists: "User not found".
 export const REVEALS = /^\W*(?:(?:the|this|that|your|given|provided|entered|sorry)\W+){0,2}(?:(?:no such|unknown|invalid|incorrect|wrong)\s+(?:login\s+)?(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b(?!.*(?:\bor\b|\band\b|\/|password|credential))|(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b[^.]{0,30}?\b(?:not (?:found|registered|exist)|does(?:n.?t| not) exist|is not registered)|no (?:user|account) (?:found|with|exists|registered)|(?:invalid|incorrect|wrong) password\W*$|password (?:is )?(?:incorrect|wrong|invalid)\W*$)/i;
