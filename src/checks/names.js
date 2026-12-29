@@ -3,9 +3,12 @@ export const PAYMENT = /stripe|paymentIntents?|checkout|paystack|razorpay|flutte
 export const ORDER = /^(\w*(order|booking|purchase|reservation))s?(Model)?$/i;
 export const PRICE = /^(total(price|amount|cost)?|grandtotal|subtotal|amount|price|\w+price|unit_?amount|discount\w*|cost)$/i;
 export const MONEY = /^(balance|\w+_?balance|wallet|credits?|points|coins|funds)$/i;
-export const STOCK = /^(stock|\w+_?stock|countInStock|inventory|seats\w*|available(Seats|Tickets|Quantity)|tickets(Left|Available|Remaining))$/i;
+export const STOCK = /^(stock|\w+_?stock|countInStock|inventory|seats\w*|available(Seats|Tickets|Quantity)|tickets(Left|Available|Remaining)|(?:total_?|no_?of_?)?votes?(?:_?(?:count|total))?)$/i;
 export const FREE_AMOUNT = /donat|top-?up|deposit|\btips?\b|fundrais|contribut/i; // Here people do choose the amount.
-export const IN_ONE_STEP = /transaction|startSession|FOR UPDATE|\block\w*\(|\$inc|\.increment\(|\.decrement\(|redlock|mutex/i;
+// The database does it in one step, or keeps others waiting. A transaction alone does not: two of them can read the same old number. Only MongoDB stops the second one.
+const ONE_STEP = /FOR\s+UPDATE|for_update|lockForUpdate|sharedLock|with_lock|\block[!\w]*\(|\block!|\.LOCK\b|\block\s*:|\bLOCK\b|Locking\{|PESSIMISTIC|OPTIMISTIC|serializable|\$inc\b|\.(?:increment|decrement)\(|redlock|mutex|startSession|withTransaction|\bF\(\s*['"]/i;
+export const inOneStep = (text) => ONE_STEP.test(text) || (/transaction/i.test(text) && /mongo/i.test(text));
+export const readFirst = (what, text) => `${what} is read first and saved later${/transaction|\batomic\b/i.test(text) ? '. The transaction alone does not keep others waiting' : ''}`;
 
 // Amounts of money that are added up or compared.
 export const MONEY_NAME = /^_?(?:(?:account|user|wallet|current|available|opening|closing|total|sub|grand|unit|sale|list|net|gross|order|item|product|base|final|paid|due|min|max)_?)*(?:balance|price|amount|cost|total|salary|fee|tax|discount|payment|revenue|subtotal|credit)(?:_?(?:paid|due|amount|price|usd|eur))?$/i;

@@ -5,6 +5,7 @@ import { closer, closing, replaceComments, replaceParts } from '../text/reading.
 import { examineParts, whyEmpty, wiringOf } from '../unfinished/pages.js';
 import { findMissingPages, linksInTemplate } from '../unfinished/routes.js';
 import { findMissingPictures } from '../unfinished/pictures.js';
+import { findStranded } from '../unfinished/one-browser.js';
 import { findOpenSignIns } from '../unfinished/sign-in.js';
 import { examinePage, parsePage, phonePages, textOf, withoutTemplateCode } from './examine.js';
 
@@ -80,7 +81,7 @@ export default {
     const links = new Map(); // The links in templates, by file
     let hasTop = false;
     for (const file of pages) {
-      const hit = (rule, where, certainty, note) => onPhones.report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note });
+      const hit = (rule, where, certainty, note, secrets) => onPhones.report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note, secrets });
       findRawHtml(file, project, report);
       if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|razor|liquid)$/.test(file.path) || NO_PAGE.test(/<([A-Za-z][\w:-]*)/.exec(file.text)?.[1] ?? '')) continue;
       const isTemplate = file.lang !== 'html' || /\{\{|\{%|<%/.test(file.text);
@@ -107,6 +108,7 @@ export default {
     findPrivacyPage(project, report);
     findMissingPages(project, report, links);
     findOpenSignIns(project, report);
+    findStranded(project, report);
     findMissingPictures(project, report);
   },
 };

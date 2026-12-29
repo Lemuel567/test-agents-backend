@@ -60,6 +60,10 @@ test('copies of libraries give themselves away in their first comment', () => {
   const library = '/*!\n * Tiny Picker v2.1.0\n * https://picker.example.org/start\n * Released under the MIT license\n */\nvar x;\n';
   assert.equal(notHandWritten('packages/picker/src/picker.js', library, true), null, 'the own library of somebody who publishes it');
   assert.equal(notHandWritten('public/js/picker.js', library, true), 'copy of a library');
+  // The folder of a library often carries its version, and its files say nothing about it.
+  const plain = 'export function open() { return 1; }\n';
+  for (const path of ['src/main/resources/static/admin/plugins/wangeditor-5.1.23/index.js', 'public/libs/picker-v2.4/js/app.js', 'assets/js/slider_1.8.1/main.css']) assert.equal(notHandWritten(path, plain), 'copy of a library', path);
+  for (const path of ['shop-1.2/public/js/app.js', 'public/v1.2/app.js', 'static/js/step-2/app.js', 'src/plugins/mail-2.0/index.js']) assert.equal(notHandWritten(path, plain), null, path);
 });
 
 test('copies of libraries without a comment give themselves away by asking how the page loads its scripts', () => {

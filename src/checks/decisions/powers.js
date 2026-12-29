@@ -1,57 +1,11 @@
-// Who someone is and what they may do: roles, owners and new passwords that come from the browser.
+// Who someone is: owners and new passwords that come from the browser.
 import { FREE_AMOUNT } from '../names.js';
 import { checkWhose } from './visitors.js';
 import { spacedPath } from '../project/logins.js';
 import { brief } from '../text/reading.js';
-import { comparisons } from './codes.js';
 import { functionsIn } from './functions.js';
 import { isSearch, sentIn, settingsIn } from './sent.js';
 import { asksAdmin, isLoggedIn } from './words.js';
-
-// --- Roles ---
-const ROLE = 'role|roles|role_?id|user_?role|is_?admin|admin|is_?staff|is_?super_?user|is_?super_?admin|user_?type|account_?type|permissions?|privileges?|access_?level|authorities|user_?level';
-const MAKES_ACCOUNT = /sign_?up|register|registration|create_?(?:user|account|member|customer|student)|add_?user|new_?user|\busers?\b|account|profile|member/i;
-const KNOWS_ADMIN = /['"`]?\b(?:ROLE_)?(?:super_?)?admin(?:istrator)?\b['"`]?|is_?admin|isAdmin|is_superuser|is_staff/i;
-const NOT_A_PERSON = /\b(?:message|chat|job|project|team|organi[sz]ation|channel|room|group|workspace|invit|movie|film|cast|actor|casting|position|vacanc|assistant|prompt|completion|conversation|llm|openai|aria|button|element)/i;
-
-export function checkRoles(fn, { project, report }) {
-  if (!/role|admin|staff|super_?user|user_?type|account_?type|permission|privilege|access_?level|authorit|user_?level/i.test(fn.text) || !KNOWS_ADMIN.test(project.codeText)) return;
-  if (fn.forAdmins || !fn.routes.length || !MAKES_ACCOUNT.test(fn.says) || NOT_A_PERSON.test(fn.says) || asksAdmin(fn.text)) return;
-  const sent = sentIn(fn);
-  for (const s of settingsIn(fn, ROLE)) {
-    if (!sent.isSent(s.value) || /^(?:\[|\{)/.test(s.value) || isLimited(fn, s, project)) continue;
-    const isOpen = fn.isOpen || /sign_?up|register|registration/i.test(fn.says);
-    return void report({ rule: 'role-from-browser', file: fn.file.path, line: fn.lineAt(s.index), certainty: isOpen ? 'likely' : 'potential', note: `${s.name} = ${brief(s.value)}` });
-  }
-  if (fn.lang === 'ruby') {
-    const m = /\.permit\(([^()]*(?:\([^()]*\)[^()]*)*)\)/.exec(fn.text);
-    const role = m && new RegExp(`:(${ROLE})\\b`, 'i').exec(m[1]);
-    if (role) report({ rule: 'role-from-browser', file: fn.file.path, line: fn.lineAt(m.index), certainty: fn.isOpen ? 'likely' : 'potential', note: `permit(…, :${role[1]})` });
-  }
-}
-
-const ADMIN_WORD = /admin|super|owner|manager|staff|root|moderator/i;
-
-// The names that a value has: role and wanted, for user.role = wanted
-const namesOf = ({ name, value }) => `(?:${/([A-Za-z_]\w*)\W*$/.exec(value.split(/\|\||\?\?|\bor\b/)[0])?.[1] ?? name}|${name})`;
-
-// The function looks the value up in a list: if (!['packed', 'shipped'].includes(req.body.status)) …
-export const isInList = (fn, setting) => new RegExp(`(?:includes|indexOf|in_array|contains|has|include\\?|Contains)\\s*\\(\\s*[$@]?(?:[\\w$]+(?:\\.|->))*${namesOf(setting)}\\b|\\b${namesOf(setting)}\\b\\s+(?:not\\s+)?in\\b|\\b(?:allowed|valid|ALLOWED|VALID)_?(?:roles|status|statuses|states|values|transitions)|ALLOWED|assignable`, 'i').test(fn.text);
-
-// Only some roles are let through: a list without the administrator, or a comparison that refuses.
-function isLimited(fn, setting, project) {
-  const { name } = setting;
-  const n = namesOf(setting);
-  if (isInList(fn, setting)) return true;
-  for (const c of comparisons(fn)) {
-    if (!new RegExp(`\\b${n}$`, 'i').test(`${c.left}`.slice(-300).replace(/["'\])]+$/, '')) && !new RegExp(`\\b${n}$`, 'i').test(`${c.right}`.slice(-300).replace(/["'\])]+$/, ''))) continue;
-    if (/\breturn\b|\bthrow\b|\braise\b|\babort|40[03]|=\s*["'](?:user|customer|member|buyer|student)["']/i.test(fn.text.slice(c.index, c.index + 220))) return true;
-  }
-  for (const m of fn.text.matchAll(new RegExp(`\\b${n}["'\\])]*\\s*(?:===?|!==?)\\s*(["'\`][^"'\`]*["'\`])`, 'gi'))) if (/\breturn\b|\bthrow\b|\braise\b|\babort|40[03]/i.test(fn.text.slice(m.index, m.index + 220))) return true;
-  // A list somewhere in the app: role: z.enum(['buyer', 'seller']), 'role' => 'in:buyer,seller'
-  for (const m of project.codeText.matchAll(new RegExp(`\\b${name}["'\`]?\\s*(?::|=>|=|\\))\\s*(\\{[^{}]{0,300}\\benum\\s*:[^{}]{0,300}\\}|[^;\\n]{0,160}?(?:enum|valid|isIn|oneOf|in:|Rule::in|choices|Literal\\[|Enum\\()[^;\\n]{0,200})`, 'gi'))) if (/["'\`,:]\w/.test(m[1]) && !ADMIN_WORD.test(m[1])) return true;
-  return false;
-}
 
 // --- Acting as someone else ---
 const OWNER = 'user|user_?id|owner|owner_?id|author|author_?id|created_?by|customer|customer_?id|sender|sender_?id|sent_?by|account_?id|posted_?by|uid|buyer|buyer_?id|student_?id|patient_?id';

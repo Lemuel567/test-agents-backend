@@ -1,4 +1,5 @@
 // Flaws in code that runs in the visitor's browser.
+import { createAccounts } from './browser-logins.js';
 import { HARMLESS_NAME } from '../secret-shapes.js';
 import { createHtml } from './html.js';
 import { calleeName, getProp, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap } from './ast.js';
@@ -13,6 +14,7 @@ const DATABASE = /^(mysql2?(\/promise)?|pg|mongoose|mongodb|sequelize|knex|sqlit
 export function browserRules({ src, taint, hit, side, file, text, project }) {
   const { taintOf, isFixed, isChecked, pieces, findVariable, importOf } = taint;
   const html = createHtml(taint);
+  const accounts = createAccounts({ src, taint, project, file });
 
   // Text that ends up as HTML: a visitor's value is worst, any other changing value still needs a look.
   function checkHtml(value, node, where) {
@@ -83,7 +85,7 @@ export function browserRules({ src, taint, hit, side, file, text, project }) {
       if (/^(setItem|setItemAsync)$/.test(name ?? '') && on && isStorage(on)) {
         const key = pieces(node.arguments[0]).map((p) => p.text ?? '').join('') || (pathOf(node.arguments[0])?.at(-1) ?? '');
         const value = node.arguments[1] ? src.getText(node.arguments[1]) : '';
-        const isPassword = PASSWORD_NAME.test(key) || (/\bpassword\b/i.test(value) && !/password[A-Z_]*(reset|changed|visible)/i.test(value));
+        const isPassword = PASSWORD_NAME.test(key) || (/\bpassword\b/i.test(value) && !/password[A-Z_]*(reset|changed|visible)/i.test(value)) || accounts.holdsPassword(node.arguments[1]);
         checkStorage(isPassword ? shorten(key, 30) : key, node, pathOf(on)?.at(-1) === 'AsyncStorage', isPassword);
       }
       if (name === 'set' && importOf(on ?? node.callee)?.module === 'js-cookie') {

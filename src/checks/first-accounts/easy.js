@@ -19,7 +19,18 @@ function isEasy(password, names) {
   if (COMMON.has(p) || NUMBERS.includes(p) || /^\d{1,8}$|^([a-wyz\d])\1{2,}$/.test(p)) return true;
   const word = wordIn(p);
   // admin123, Password1!, and john/john123
-  return p.length - word.length <= 6 && (COMMON.has(word) || (word.length > 2 && names.some((n) => ownWord(n) === word)));
+  const isKnown = (w) => COMMON.has(w) || (w.length > 2 && names.some((n) => ownWord(n) === w || wordsIn(n).includes(w)));
+  return p.length - word.length <= 6 && word.split(/[\W_]+/).every((part) => isMadeOf(part, isKnown));
+}
+
+const wordsIn = (name) => name.toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 3);
+
+// adminpassword and shopadmin: two or three easy words in a row
+function isMadeOf(word, isKnown, left = 3) {
+  if (isKnown(word)) return true;
+  if (left < 2) return false;
+  for (let i = 3; i <= word.length - 3; i++) if (isKnown(word.slice(0, i)) && isMadeOf(word.slice(i), isKnown, left - 1)) return true;
+  return false;
 }
 
 // A quick hash of such a password protects nothing: it only has to be compared with the hashes of all easy ones.

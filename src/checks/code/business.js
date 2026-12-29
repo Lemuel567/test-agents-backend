@@ -1,5 +1,5 @@
 // The rules of the app itself in Java, Kotlin, C#, Go and Ruby: who sets the price, which amounts are allowed, and what the login page gives away.
-import { FREE_AMOUNT, IN_ONE_STEP, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, REVEALS, STOCK } from '../names.js';
+import { FREE_AMOUNT, inOneStep, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, readFirst, REVEALS, STOCK } from '../names.js';
 import { brief } from '../text/reading.js';
 import { constantOf } from './paths.js';
 import { lastName } from './passwords.js';
@@ -14,6 +14,9 @@ const LOGIN_FORM = /(?:Log-?[iI]n|Sign[iI]n|Forg[eo]t|Reset)\w*(?:Request|Req|Fo
 const LOOKED_UP = /product|item|plan|catalog|price_?list|package|menu|service|ticket|room|flight|course|book/i;
 const BARE = /^(?:get|set|is)(?=[A-Z])/;
 const fieldName = (name) => name.replace(BARE, '').replace(/^_/, '');
+
+// @Version and [Timestamp]: the database refuses to save over a newer entry.
+const isVersioned = (project) => project.ask('versioned entries', (code) => /@Version\b|@Lock\(|\[(?:Timestamp|ConcurrencyCheck)\]|\.IsRowVersion\(|\.IsConcurrencyToken\(|\block_version\b|\bIsolation(?:Level)?\.S(?:ERIALIZABLE|erializable)\b/.test(code));
 
 export function checkBusiness(app, fn, hit) {
   if (fn.isRest || !fn.head) return;
@@ -108,9 +111,9 @@ export function checkBusiness(app, fn, hit) {
       told.add('amount');
       hit('negative-amount', line(target), fn.route ? 'likely' : 'potential', `Nothing checks that ${found.from} is above zero`);
     }
-    if (!told.has('race') && !holds(fn, IN_ONE_STEP) && !IN_ONE_STEP.test(notesText()) && holds(fn, /\.(?:save\w*|Save\w*|update\w*|Update\w*|merge|persist)\b/)) {
+    if (!told.has('race') && !inOneStep(`${codeOf(fn)} ${notesText()}`) && !isVersioned(project) && holds(fn, /\.(?:save\w*|Save\w*|update\w*|Update\w*|merge|persist)\b/)) {
       told.add('race');
-      hit('race-on-balance', line(target), 'likely', `${brief(textOf(info, target).replace(/\(.*$/s, '()'), 40)} is read first and saved later`);
+      hit('race-on-balance', line(target), 'likely', readFirst(brief(textOf(info, target).replace(/\(.*$/s, '()'), 40), `${codeOf(fn)} ${notesText()}`));
     }
   }
 

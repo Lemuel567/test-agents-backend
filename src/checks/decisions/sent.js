@@ -34,9 +34,10 @@ function createSent(fn) {
   const { text, lang } = fn;
   const direct = DIRECT[lang] ?? SCRIPT;
   const values = new Map(); // Name → the pieces of code it was given
-  const add = (name, value) => {
-    if (!values.has(name)) values.set(name, []);
-    if (values.get(name).length < 6) values.get(name).push(value);
+  const places = new Map(); // Name → where it was given them
+  const add = (name, value, index) => {
+    if (!values.has(name)) values.set(name, []), places.set(name, []);
+    if (values.get(name).length < 6) values.get(name).push(value), places.get(name).push({ value, index });
   };
   // const { email, role: wanted = 'user' } = req.body
   if (IS_SCRIPT.test(lang)) {
@@ -44,12 +45,12 @@ function createSent(fn) {
       const value = valueAt(text, m.index + m[0].length);
       for (const part of splitArguments(m[1])) {
         const p = /^(\w+)\s*(?::\s*(\w+))?/.exec(part);
-        if (p) add(p[2] ?? p[1], value);
+        if (p) add(p[2] ?? p[1], value, m.index);
       }
     }
   }
   // The type of a variable stands on the same line. In Python, a colon at the end of a line begins a new part.
-  for (const m of text.matchAll(/(?<![\w$.>)\]])[$@]?(\w+)(?:[ \t]*,[ \t]*\w+)?[ \t]*(?::[ \t]*[A-Za-z][\w<>[\]., |?]{0,80}?)?\s*(?::=|=(?![=>~]))\s*/g)) add(m[1], valueAt(text, m.index + m[0].length));
+  for (const m of text.matchAll(/(?<![\w$.>)\]])[$@]?(\w+)(?:[ \t]*,[ \t]*\w+)?[ \t]*(?::[ \t]*[A-Za-z][\w<>[\]., |?]{0,80}?)?\s*(?::=|=(?![=>~]))\s*/g)) add(m[1], valueAt(text, m.index + m[0].length), m.index);
 
   // What the framework fills in from the request: a request object, or single values.
   const given = new Map(); // Name → 'whole', 'value' or 'any' of them
@@ -121,13 +122,18 @@ function createSent(fn) {
     }
     return null;
   }
-  return { look, isSent: (code) => Boolean(look(code)), valuesOf: (name) => values.get(name) ?? [], given };
+  return { look, isSent: (code) => Boolean(look(code)), valuesOf: (name) => values.get(name) ?? [], placesOf: (name) => places.get(name) ?? [], given };
 }
 
-// The two answers of  condition ? a : b  and  a if condition else b
 function branches(code) {
-  const python = code.length < 1000 ? /^(.+?)\s+if\s+.+?\s+else\s+(.+)$/s.exec(code) : null;
-  if (python) return [python[1], python[2]];
+  const choice = choiceIn(code);
+  return choice && [choice.yes, choice.no];
+}
+
+/** The parts of  condition ? yes : no  and  yes if condition else no, or null */
+export function choiceIn(code) {
+  const python = code.length < 1000 ? /^(.+?)\s+if\s+(.+?)\s+else\s+(.+)$/s.exec(code) : null;
+  if (python) return { condition: python[2], yes: python[1], no: python[3] };
   let depth = 0;
   let from = -1;
   for (let i = 0; i < code.length; i++) {
@@ -138,7 +144,7 @@ function branches(code) {
     else if (')]}'.includes(c)) depth--;
     else if (depth) continue;
     else if (c === '?' && !/[?.:[]/.test(code[i + 1] ?? '') && code[i - 1] !== '?' && from < 0) from = i + 1;
-    else if (c === ':' && from >= 0) return [code.slice(from, i), code.slice(i + 1)];
+    else if (c === ':' && from >= 0) return { condition: code.slice(0, from - 1), yes: code.slice(from, i), no: code.slice(i + 1) };
   }
   return null;
 }

@@ -1,24 +1,23 @@
 // Money in Python and PHP: who decides what an order costs, which amounts are allowed, and whether two requests at once can spend the same money.
 // The other languages have this in code/business.js and js/logic.js.
-import { FREE_AMOUNT, IN_ONE_STEP, PAYMENT } from '../names.js';
+import { FREE_AMOUNT, inOneStep, PAYMENT, readFirst } from '../names.js';
 import { brief, closing, splitArguments } from '../text/reading.js';
 import { around, sentIn, settingsIn, valueAt } from './sent.js';
 import { asksAdmin } from './words.js';
 
 const PRICES = '(?:grand|sub|order|cart|final)?_?total(?:_?(?:price|amount|cost))?|(?:\\w{1,20}_)?price|amount|cost|unit_?amount';
-const HOLDS_MONEY = '(?:\\w{1,20}_)?balance|wallet|credits?|points|coins|funds|(?:count_?in_?|\\w{1,20}_)?stock|inventory|seats(?:_\\w{1,20})?|(?:available|remaining)_?(?:seats|tickets|quantity)|tickets_?(?:left|available|remaining)';
+const HOLDS_MONEY = '(?:\\w{1,20}_)?balance|wallet|credits?|points|coins|funds|(?:count_?in_?|\\w{1,20}_)?stock|inventory|seats(?:_\\w{1,20})?|(?:available|remaining)_?(?:seats|tickets|quantity)|tickets_?(?:left|available|remaining)|(?:total_?|no_?of_?)?votes?(?:_?(?:count|total))?';
 const ORDERS = /order|booking|purchase|reservation|invoice|payment|transaction|sale|checkout/i;
 const HAS_PRICES = /product|item|plan|catalog|price_?list|package|menu|service|ticket|room|flight|course|book/i;
 const SAVES = /(?:->|\.)(?:save|update|commit|execute|flush|persist|push|update_one|query)\s*\(|\bmysqli_query\s*\(|\bpg_query\s*\(/;
-// The database does it in one step, or keeps others waiting.
-const SAFE_STEP = /\bF\(\s*['"]|for_update|lockForUpdate|sharedLock|\batomic\b|beginTransaction|begin_transaction|\bbegin\(|(?:->|::|\.)(?:increment|decrement)\s*\(|\$inc\b|\bLOCK\b/;
+const SAFE_STEP = /(?:->|::)(?:increment|decrement)\s*\(/;
 const BUSY = Symbol('busy');
 const NUMBER = /^[-+]?\d[\d_.]*$/;
 // Functions that give back the same number in another form.
 const SAME_NUMBER = /^(?:int|float|round|Decimal|decimal\.Decimal|abs|str|bool|intval|floatval|doubleval|number_format|ceil|floor|math\.\w+|bcmul|bcadd|bcsub|max|min|trim|filter_var|sum|array_sum|to_cents|Money)$/;
 
 export function checkMoney(fn, { project, report }) {
-  if (!/^(?:python|php)$/.test(fn.lang) || !fn.routes.length || !/price|total|amount|cost|balance|wallet|credit|points|coins|funds|stock|inventory|seats|tickets/i.test(fn.bare + fn.text)) return;
+  if (!/^(?:python|php)$/.test(fn.lang) || !fn.routes.length || !/price|total|amount|cost|balance|wallet|credit|points|coins|funds|stock|inventory|seats|tickets|votes?/i.test(fn.bare + fn.text)) return;
   const amounts = readAmounts(fn);
   const hit = (rule, index, certainty, note) => report({ rule, file: fn.file.path, line: fn.lineAt(index), certainty, note });
   if (!fn.forAdmins && !asksAdmin(fn.text)) checkPrice(fn, amounts, project, hit);
@@ -83,7 +82,7 @@ function checkBalance(fn, amounts, project, hit) {
     break;
   }
   const read = changes.find((c) => c.reads);
-  if (read && !IN_ONE_STEP.test(fn.text) && !SAFE_STEP.test(fn.text) && SAVES.test(fn.text)) hit('race-on-balance', read.index, 'likely', `The ${read.name} is read first and saved later`);
+  if (read && !inOneStep(fn.text) && !SAFE_STEP.test(fn.text) && SAVES.test(fn.text)) hit('race-on-balance', read.index, 'likely', readFirst(`The ${read.name}`, fn.text));
 }
 
 // The values behind a query: execute([$amount, $id]), execute(sql, (amount, id))

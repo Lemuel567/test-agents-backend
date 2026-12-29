@@ -583,9 +583,10 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
     const runs = (p) => () => range(p.from, p.to);
     if (word === 'begin') {
       see();
-      const found = giving;
+      if (partsOf(from, to, /^(rescue|ensure)$/).length > 1) return !range(from, to); // See attempt()
+      const found = taken();
       const goesOn = range(from, to);
-      if (goesOn && giving) give(taken() && found, () => lastIn(block, info)); // Without "rescue": see attempt()
+      if (goesOn) give(found, () => lastIn(block, info));
       return !goesOn;
     }
     if (word === 'case') {
@@ -606,6 +607,7 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
     }
     see();
     learn(valuesIn(s, head));
+    taken(); // Nobody knows what the call makes of the values in its block.
     maybe([block]);
     return false;
   }
@@ -615,7 +617,7 @@ export function walk(fn, known, { visit, learn, decide, narrow, settle, unsettle
     const at = items.findIndex((w, n) => n > 0 && isWord(w, /^(if|unless)$/) && items[n - 1].v !== '.');
     if (at < 0) return plain(s, items, see);
     const cond = valuesIn(s, items.slice(at + 1));
-    return choose([{ cond, isNot: items[at].v === 'unless', run: () => !plain(s, items.slice(0, at), see) }]);
+    return choose([{ cond, isNot: items[at].v === 'unless', run: () => !plain(s, items.slice(0, at), see), ends: () => endsOf(s, items.slice(0, at)) }]);
   }
 
   if (fn.list) range(0, statements.length);

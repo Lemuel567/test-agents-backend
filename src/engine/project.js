@@ -115,11 +115,14 @@ export class Project {
     const given = new Set([...texts, ...assets].map((f) => f.path));
     const makers = [...given].filter((p) => /(^|\/)package\.json$/.test(p) && !IN_LIBRARIES.test(p)).map((p) => p.slice(0, -'package.json'.length));
     const hasTools = (p) => makers.some((dir) => p.startsWith(dir));
+    // public/js/plugins/slider/package.json: the whole folder came from somebody else.
+    const strangers = [...given].filter((p) => /(^|\/)(?:package\.json|bower\.json|LICEN[CS]E(?:\.\w+)?)$/i.test(p) && IN_LIBRARIES.test(p)).map((p) => p.slice(0, p.lastIndexOf('/') + 1));
+    const isStranger = (p) => /\.(?:m?js|cjs|css)$/i.test(p) && strangers.some((dir) => p.startsWith(dir));
     const hasTwin = (p) => /\.(?:js|css)$/i.test(p) && given.has(p.replace(/\.(\w+)$/, '.min.$1')) && !hasTools(p);
     for (const { path, text, url = null, isBuilt = false, isPacked = false, isLive = false, isMade = false } of texts) {
       const file = new SourceFile(path, text, { isMade: isMade || isBuilt || isPacked });
       if (url) Object.assign(file, { url, isBuilt, isPacked, isLive, isTest: false, isExample: false });
-      const reason = isPacked ? 'compressed file' : isBuilt || isLive ? null : copiedFiles.get(path) ?? notHandWritten(path, file.text, hasTools(path)) ?? (hasTwin(path) ? 'copy of a library' : null);
+      const reason = isPacked ? 'compressed file' : isBuilt || isLive ? null : copiedFiles.get(path) ?? notHandWritten(path, file.text, hasTools(path)) ?? (hasTwin(path) || isStranger(path) ? 'copy of a library' : null);
       this.all.push(file);
       if (reason === TRANSLATIONS) file.text = ''; // Thousands of them would fill the memory of a small server.
       if (reason) this.skippedFiles.push({ path, reason });

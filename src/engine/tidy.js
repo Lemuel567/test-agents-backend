@@ -8,7 +8,7 @@ const IN_TESTS = new Set(['leaked-key', 'leaked-webhook', 'private-key-file', 'd
 const COVERS = {
   'sql-injection': ['sql-string-building'], 'command-injection': ['command-string-building'], 'code-from-input': ['code-from-text'],
   'xss-from-input': ['html-from-variable'], 'leaked-key': ['hardcoded-secret', 'default-secret'], 'leaked-webhook': ['hardcoded-secret'], 'test-key': ['hardcoded-secret'],
-  'browser-api-key': ['hardcoded-secret'], 'database-password-in-url': ['hardcoded-secret'], 'hardcoded-login': ['hardcoded-secret', 'plain-text-password'], 'easy-first-account': ['hardcoded-secret'], 'cors-any-site-login': ['cors-any-site'],
+  'login-in-browser': ['plain-text-password'], 'browser-api-key': ['hardcoded-secret'], 'database-password-in-url': ['hardcoded-secret'], 'hardcoded-login': ['hardcoded-secret', 'plain-text-password'], 'easy-first-account': ['hardcoded-secret'], 'password-on-page': ['hardcoded-secret', 'easy-first-account', 'hardcoded-login'], 'cors-any-site-login': ['cors-any-site'],
   'fast-password-hash': ['weak-hash'], 'docker-secret': ['hardcoded-secret'], 'secret-in-public-setting': ['hardcoded-secret'], 'default-secret': ['hardcoded-secret'],
   'control-no-name': ['fake-link'], 'dead-link': ['fake-link'], 'broken-import': ['wrong-case-import'], 'jwt-not-verified': ['jwt-no-expiry'],
 };

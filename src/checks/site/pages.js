@@ -72,9 +72,9 @@ export default {
       if (isEmpty) empty++;
       const parsed = parsePage(html);
       if (!parsed.isFull) continue;
-      const hit = (rule, where, certainty, text) => {
+      const hit = (rule, where, certainty, text, secrets) => {
         const el = typeof where === 'object' ? where : null;
-        onPhones.report({ rule, url: page.url, line: el?.line ?? 1, certainty, note: text, element: el && !/^(html|head|body)$/.test(el.tag) ? snippet(el) : undefined });
+        onPhones.report({ rule, url: page.url, line: el?.line ?? 1, certainty, note: text, secrets, element: el?.tag && !/^(html|head|body)$/.test(el.tag) ? snippet(el) : undefined });
       };
       // Previews in chat apps are made from the page as it was sent, before any script runs.
       const sent = parsePage(page.html).elements;

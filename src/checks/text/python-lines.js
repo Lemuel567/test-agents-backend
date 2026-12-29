@@ -1,4 +1,5 @@
 // Flaws in Python that show in one line: passwords kept as plain text, what an answer gives away, and calls that make everybody wait.
+import { choiceInPython } from './choices.js';
 import { fixedLogins } from './fixed-login.js';
 import { brief, callsIn, inOrder } from './reading.js';
 
@@ -9,6 +10,11 @@ export function checkLine(l, { hit, code: around, fn, isWeb, project, route }) {
   const { code, line } = l;
   for (const { value, certainty } of fixedLogins(code)) hit('hardcoded-login', line, certainty, undefined, [value]);
   if (!fn) return;
+
+  const choice = / in\s+[rub]?["']\w/.test(code) ? choiceInPython(code, around) : null;
+  if (choice) hit('broken-logic', line, 'likely', choice);
+  const nothing = /^\s*(\w+)\s*=\s*(?:self\.)?request\.session\.(?:create|save|flush|cycle_key)\(/.exec(code);
+  if (nothing) hit('broken-logic', line, 'confirmed', `This call gives nothing back, so "${nothing[1]}" is None. Read request.session.session_key after it`);
 
   // Passwords compared or searched as plain text.
   if (!(fn.usesHash ??= /hash|bcrypt|argon|crypt|verify|digest/i.test(around))) {

@@ -46,6 +46,7 @@ const CASES = [
   ['Ruby', 'an "if" that is a value', `name = if n > 3\n  q.strip\nelse\n  "all"\nend\n${RUBY}`, `name = if n > 3\n  "some"\nelse\n  "all"\nend\n${RUBY}`],
   ['Ruby', 'a "case"', `case n\nwhen 1\n  name = q\nelse\n  name = "all"\nend\n${RUBY}`, `name = q\ncase n\nwhen 1\n  name = "some"\nelse\n  name = "all"\nend\n${RUBY}`],
   ['Ruby', 'a condition behind the value', `name = q\nname = "all" if n > 3\n${RUBY}`, `name = q\nname = "all" unless %w[some all].include?(name)\n${RUBY}`],
+  ['Ruby', 'a "begin" that is a value', `name = begin\n  n = 1 if n > 3\n  q.strip\nend\n${RUBY}`, `name = begin\n  n = q if n > 3\n  "some"\nend\n${RUBY}`],
   ['Ruby', 'an error that is caught', `begin\n  name = q.strip\nrescue StandardError\n  name = "all"\nend\n${RUBY}`, `begin\n  name = "some"\nrescue StandardError\n  name = "all"\nend\n${RUBY}`],
 ];
 

@@ -1,5 +1,6 @@
 // Things that make code harder to look after: copies, leftovers, huge files and unfinished merges.
 import { textsIn, withoutComments } from '../text/reading.js';
+import { findChatLeftovers } from '../unfinished/leftovers.js';
 
 const MANY = new Intl.NumberFormat('en-US');
 const WINDOW = 12; // Lines that must match before a copy counts.
@@ -9,7 +10,7 @@ const HASH_COMMENT = /^(python|ruby|shell|yaml|config|docker|env|terraform)$/;
 export default {
   id: 'upkeep',
   surface: 'How tidy the code is',
-  fields: ['quality', 'reliability'],
+  fields: ['quality', 'reliability', 'completeness'],
   notApplicable: 'No program code was found.',
   applies: (project) => project.files.some((f) => f.isCode || f.lang === 'css' || f.lang === 'html'),
 
@@ -18,6 +19,7 @@ export default {
       if (file.lang === 'docs' || file.lang === 'lock') continue;
       const conflict = /^<{7} [^\n]*\n[\s\S]*?^={7}\r?\n[\s\S]*?^>{7} /m.exec(file.text);
       if (conflict) report({ rule: 'merge-conflict', file: file.path, line: file.lineAt(conflict.index), certainty: 'confirmed' });
+      if (file.isCode || /^(?:css|html|template)$/.test(file.lang)) findChatLeftovers(file, report);
       if (!file.isCode && file.lang !== 'css') continue;
       const code = file.lines.filter((l) => l.trim()).length;
       if (code > 1000 && !file.isTest && !isData(file)) report({ rule: 'huge-file', file: file.path, line: 1, certainty: 'confirmed', note: `${MANY.format(code)} lines` });

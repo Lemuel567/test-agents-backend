@@ -19,6 +19,27 @@ export function checkSettings({ project, report }) {
 // --- Supabase: the database answers every browser, and row level security decides who sees what ---
 const PRIVATE_COLUMN = /\b(?:e_?mail|phone\w*|mobile|address|street|birth\w*|dob|passwo?r?d\w*|token\w*|secret\w*|salary|iban|card\w*|ssn|passport\w*|ip_?address|stripe_\w+|balance|medical\w*|diagnos\w*|full_?name|last_?name)\b/i;
 const table = (name) => name.replace(/["'`\s]/g, '').toLowerCase().replace(/^public\./, '');
+// Columns that decide what somebody may do, and columns that are worth money
+const ROLE_COLUMN = /^(?:user_|account_|app_)?(?:roles?|is_?(?:admin|staff|super_?user|moderator|manager)|admin|access_level|permissions?|user_type|account_type)$/i;
+const WORTH_COLUMN = /^(?:credits?(?:_\w+)?|balance|wallet(?:_balance)?|coins|plan|tier|subscription(?:_\w+)?|is_?(?:premium|pro|paid|subscribed|verified)|premium)$/i;
+const SOMEBODY = /["\s(,](?:user|owner|author|student|customer|profile|member|sender|created_by)(?:_?id)?"?\s+uuid\b[^,]{0,120}\breferences\s+(?:auth\.users|(?:public\.)?(?:profiles|users|students|members|customers)\b)/i;
+const columnsOf = (t) => [...t.columns.slice(t.columns.indexOf('(')).matchAll(/(?:^|[(,\n])\s*"?([a-z_]\w*)"?\s+(?:text|varchar|character|char|citext|bool\w*|int\w*|bigint|smallint|numeric|decimal|real|double|jsonb?|public\.\w+|[a-z]\w*_(?:role|type|plan|tier|enum)|"?\w*(?:role|type|plan|tier)"?)\b/gi)].map((m) => m[1]);
+
+// People may change their own row, but nothing says which columns of it: they can make themselves an administrator.
+function checkOwnRow({ name, t, files, isUsed, startsRow, report }) {
+  const all = files.map((f) => f.text).join('\n');
+  const isLockedFor = (what) => new RegExp(String.raw`\brevoke\s+[^;]{0,80}?\b(?:all|${what})\b[^;]{0,120}\bon\s+(?:table\s+)?"?(?:public"?\.)?"?${name}\b`, 'i').test(all);
+  for (const p of [...t.policies.values()].toSorted((a, b) => /\binsert\b/i.test(a.rule) - /\binsert\b/i.test(b.rule))) {
+    const kind = /\bfor\s+(all|select|insert|update|delete)\b/i.exec(p.rule)?.[1].toLowerCase() ?? 'all';
+    if (/^(?:select|delete)$/.test(kind) || !/\bauth\.uid\(\)/i.test(p.rule) || /as\s+restrictive/i.test(p.rule) || (kind === 'insert' && startsRow) || isLockedFor(kind === 'insert' ? 'insert' : 'update')) continue;
+    for (const [rule, pattern] of [['role-from-browser', ROLE_COLUMN], ['mass-assignment', WORTH_COLUMN]]) {
+      const column = columnsOf(t).find((c) => pattern.test(c) && !new RegExp(String.raw`\b${c}\b`, 'i').test(p.rule) && !new RegExp(String.raw`\bnew\."?${c}\b`, 'i').test(all));
+      if (!column || /\bis_?(?:admin|staff)\w*\(|\brole\b|\badmin/i.test(p.rule)) continue;
+      return report({ rule, file: p.file, line: p.line, certainty: isUsed ? 'likely' : 'potential', note: `The rule "${brief(p.name, 60)}" lets people ${kind === 'insert' ? 'fill in' : 'change'} every column of their own row in ${name}, also "${column}"` });
+    }
+  }
+  return undefined;
+}
 
 function checkSupabase(project, report) {
   const files = project.files.filter((f) => usable(f) && f.lang === 'sql' && f.text.length < 1_000_000).toSorted((a, b) => a.path.localeCompare(b.path));
@@ -29,7 +50,7 @@ function checkSupabase(project, report) {
   for (const file of files) {
     const text = replaceComments(file.text, /--[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
     if (/enable\s+row\s+level\s+security/i.test(text) && /\bexecute\s+format\b|\bexecute\s+'alter table/i.test(text)) locksAll = true;
-    for (const m of text.matchAll(/\b(?:(create)\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?([\w."]+)\s*\(|(drop)\s+table\s+(?:if\s+exists\s+)?([\w."]+)|alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?([\w."]+)\s+(enable|disable|force)\s+row\s+level\s+security|create\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)([^;]*)|drop\s+policy\s+(?:if\s+exists\s+)?("[^"]+"|\w+)\s+on\s+([\w."]+))/gi)) {
+    for (const m of text.matchAll(/\b(?:(create)\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?([\w."]+)\s*\(|(drop)\s+table\s+(?:if\s+exists\s+)?([\w."]+)|alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?([\w."]+)\s+(enable|disable|force)\s+row\s+level\s+security|create\s+policy\s+("[^"]+"|\w+)\s+on\s+([\w."]+)([^;]*)|drop\s+policy\s+(?:if\s+exists\s+)?("[^"]+"|\w+)\s+on\s+([\w."]+)|alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?([\w."]+)\s+(add\s+[^;]{1,2000}))/gi)) {
       if (m[1]) {
         const end = closing(text, m.index + m[0].length - 1);
         if (/^"?(?!public)\w+"?\./i.test(m[2])) continue; // Other schemas are not open to browsers.
@@ -37,18 +58,22 @@ function checkSupabase(project, report) {
       } else if (m[3]) tables.delete(table(m[4]));
       else if (m[5]) { const t = tables.get(table(m[5])); if (t) t.isLocked = !/disable/i.test(m[6]); } else if (m[7]) tables.get(table(m[8]))?.policies.set(m[7], { rule: m[9], file: file.path, line: file.lineAt(m.index), name: m[7].replace(/"/g, '') });
       else if (m[10]) tables.get(table(m[11]))?.policies.delete(m[10]);
+      else if (m[12]) { const t = tables.get(table(m[12])); if (t) t.columns += m[13].replace(/\badd\s+(?:column\s+)?(?:if\s+not\s+exists\s+)?/gi, ',\n'); }
     }
   }
   const isUsed = /createBrowserClient|createClient\(|ANON_KEY|PUBLISHABLE_KEY|Supabase\.initialize|create_client/.test(project.codeText);
+  const startsRow = files.some((f) => /\bafter\s+insert\s+on\s+"?auth"?\."?users\b/i.test(f.text));
   for (const [name, t] of tables) {
     if (!t.isLocked) {
       if (!locksAll) report({ rule: 'table-open-to-all', file: t.file, line: t.line, certainty: isUsed || files.some((f) => /enable\s+row\s+level/i.test(f.text)) ? 'likely' : 'potential', note: `row level security is not switched on for ${name}` });
       continue;
     }
+    checkOwnRow({ name, t, files, isUsed, startsRow, report });
     for (const p of t.policies.values()) {
       if (!/\b(?:using|with\s+check)\s*\(\s*(?:\(\s*)?true\s*\)/i.test(p.rule) || /\bto\s+(?:"?service_role"?|"?postgres"?|"?supabase_\w+"?)/i.test(p.rule) || /as\s+restrictive/i.test(p.rule)) continue;
       const kind = /\bfor\s+(all|select|insert|update|delete)\b/i.exec(p.rule)?.[1].toLowerCase() ?? 'all';
       const usesTrue = /\busing\s*\(\s*(?:\(\s*)?true\s*\)/i.test(p.rule);
+      if (kind === 'insert' && SOMEBODY.test(t.columns)) report({ rule: 'table-open-to-all', file: p.file, line: p.line, certainty: 'likely', note: `the rule "${brief(p.name, 60)}" lets people add rows to ${name} in the name of somebody else` });
       if (kind === 'insert' || (kind === 'update' && !usesTrue)) continue; // A form that everyone may fill in.
       const who = /\bto\s+[^;]{0,300}?\bauthenticated\b/i.test(p.rule) && !/\banon\b/i.test(p.rule) ? 'everyone with an account' : 'everyone';
       if (kind === 'select') {

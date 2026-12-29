@@ -1,4 +1,5 @@
 // What a login needs besides a password: a limit on guesses, a rule for new passwords, and forms that carry a one-time code. In every language.
+import { sideOf } from '../js/side.js';
 import { withoutComments } from '../text/reading.js';
 
 // Paths that belong to logging in, or that are open on purpose. Tested on spacedPath(…).
@@ -55,14 +56,26 @@ export function loginOf(routes) {
   return pages.find(byPath) ?? pages[0] ?? routes.find(byPath);
 }
 
+// Logins that come with Django and its packages. They do not count how often somebody tries.
+const READY_LOGIN = /\bLoginView(?:\.as_view)?\(|["']django\.contrib\.auth\.urls["']|(?<!import[^\n]{0,80})\b(?:obtain_auth_token\b|(?:TokenObtainPairView|ObtainAuthToken)\.as_view\()|["'](?:dj_)?rest_auth\.urls["']|["']djoser\.urls\.\w+["']/;
+function readyLogin(project) {
+  for (const f of project.files) {
+    const m = f.lang === 'python' && !f.isTest && !f.isExample ? READY_LOGIN.exec(f.text) : null;
+    if (m && !/^\s*(?:#|from\b|import\b|class\b)/.test(f.lines[f.lineAt(m.index) - 1])) return { file: f.path, line: f.lineAt(m.index), note: 'The ready-made login of Django does not count wrong tries' };
+  }
+  return null;
+}
+
 function checkGuesses(project, routes, report) {
   const login = loginOf(routes);
+  const ready = login || isLimited(project) ? null : readyLogin(project);
+  if (ready) report({ rule: 'login-no-rate-limit', ...ready, certainty: 'likely' });
   if (login && !isLimited(project)) report({ rule: 'login-no-rate-limit', file: login.file, line: login.line, certainty: 'likely', note: `${login.method} ${login.path}` });
 }
 
 // Sign-ups that store a password without any rule for it, anywhere in the code.
 const PASSWORD_RULE = [
-  /pass(word|wd|phrase|code)?\w*['"]?[^;]{0,160}?(\bmin\w*\s*[(:=]|\.length\b|\blength\(|isLength|isStrong|\.matches\(|\.test\(|\bpattern\b|regex|zxcvbn|[mM]inLength)|PASS\w*(REGEX|_RE|PATTERN)|@supabase|firebase|better-auth|clerk|auth0/i,
+  /pass(word|wd|phrase|code)?\w*['"]?[^;]{0,160}?(\bmin\w*\s*[(:=]|\.length\b|\blength\(|isLength|isStrong|\.matches\(|\.test\(|\bpattern\b|regex|zxcvbn|[mM]inLength)|PASS\w*(REGEX|_RE|PATTERN)/i,
   /@(?:Size|Length|Pattern|\w*Password\w*)\b[^;]{0,160}\bpass/i, // Java and Kotlin
   /MinimumLength|MinLength\(|RequiredLength|AddIdentity|AddDefaultIdentity|IdentityUser|PasswordOptions|RegularExpression\([^;]{0,200}Pass/, // C#
   /[pP]assw\w*\s+\*?string\s+`[^`]*\b(?:min|gte?)=|\blen\(\s*(?:\[\]rune\()?[\w.]*[pP]ass\w*/, // Go
@@ -70,6 +83,13 @@ const PASSWORD_RULE = [
   /Password::|['"]password['"]\s*=>\s*[^\n]*(?:min:|regex:|Password)|strlen\(\s*\$\w*pass/i, // PHP
   /validate_password|min_length|UserCreationForm|SetPasswordForm|allauth|fastapi_users|Length\(\s*min|len\(\s*[\w.]*pass/i, // Python
 ];
+
+// These services have a rule of their own.
+const RULE_OF_SERVICE = /@supabase|firebase|better-auth|clerk|auth0/i;
+
+// A rule in the page is only a help for people who type. Whoever sends the request in another way does not meet it.
+const hasPasswordRule = (project) => RULE_OF_SERVICE.test(project.codeText)
+  || project.files.some((f) => f.isCode && !f.isTest && PASSWORD_RULE.some((p) => p.test(f.text)) && !(/^(?:javascript|typescript|vue|svelte)$/.test(f.lang) && sideOf(f, project) === 'browser'));
 
 // signUp(@Body() data: CreateUserDto): when the form has a type of its own, it says whether there is a password at all.
 function asksForPassword(project, signUp) {
@@ -84,7 +104,7 @@ function asksForPassword(project, signUp) {
 
 function checkPasswordRule(project, routes, report) {
   const signUp = routes.find((r) => r.method === 'POST' && SIGN_UP_NAME.test(spacedPath(r.path))) ?? routes.find((r) => r.method === 'POST' && (SIGN_UP.test(r.path) || (isSignUp(r) && !r.guards.length)));
-  if (!signUp || !project.hashesPasswords || PASSWORD_RULE.some((p) => p.test(project.codeText)) || !asksForPassword(project, signUp)) return;
+  if (!signUp || !project.hashesPasswords || hasPasswordRule(project) || !asksForPassword(project, signUp)) return;
   report({ rule: 'no-password-rule', file: signUp.file, line: signUp.line, certainty: 'likely', note: `${signUp.method} ${signUp.path}` });
 }
 
@@ -108,6 +128,8 @@ function checkExpressForms(project, routes, report) {
 const FORMS = [
   ['java', /\bgetParameter\(|@RequestParam\b|@ModelAttribute\b/, /\bgetSession\([^()]{0,80}\)[\s\S]{0,400}?\.setAttribute\(\s*"\w*(?:user|login|auth|name|account|member)/i, /csrf|xsrf|SameSite|springframework\.security|RestCsrf|csrfPrevention/i],
   ['csharp', /\[HttpPost\b[^\][]{0,200}\][^{;]{0,600}?\b(?:Action|View|Redirect\w{0,30})Result\b/, /AddCookie\(|SignInManager|FormsAuthentication|AddIdentity|AddDefaultIdentity|HttpContext\.Session\.Set|\bSession\["/, /Anti-?[fF]orgery|SameSiteMode\.Strict/],
+  // Flask. Django adds a code by itself, and the logins of Starlette carry SameSite.
+  ['python', /\brequest\.(?:form|values)\b/, /\bfrom[ \t]+flask\b[\s\S]*?(?:\bsession\[[^\]\n]{1,40}\][ \t]*=|\blogin_user\()/, /csrf|xsrf|flask_wtf|FlaskForm|same_?site|seasurf/i],
   ['go', /\.(?:PostFormValue|FormValue|ParseForm|PostForm)\(/, /gorilla\/sessions|gin-contrib\/sessions|securecookie|alexedwards\/scs|http\.SetCookie\(/, /csrf|nosurf|SameSite|CrossOriginProtection/i],
 ];
 
@@ -116,7 +138,7 @@ function checkOtherForms(project, routes, report) {
   for (const [lang, form, login, protection] of FORMS) {
     const files = project.files.filter((f) => f.lang === lang && !f.isTest && !f.isExample);
     if (!files.length || !files.some((f) => login.test(f.text)) || !hasForms(project)) continue;
-    if (project.files.some((f) => protection.test(f.text))) continue;
+    if (project.files.some((f) => f.lang !== 'docs' && protection.test(f.text))) continue;
     for (const f of files) {
       const m = form.exec(f.text);
       if (m) return void report({ rule: 'csrf-off', file: f.path, line: f.lineAt(m.index), certainty: 'likely', note: NO_CODE });

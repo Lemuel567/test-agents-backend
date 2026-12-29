@@ -8,6 +8,7 @@ import { cloudAddresses } from './cloud-functions.js';
 import { createDoes } from './does.js';
 import { phpPages } from './php-pages.js';
 import { checkLogins, COOKIE_LOGIN, HARMLESS, hasLogin, isSignUp, loads, loginOf, OPEN_TO_READ, PUBLIC_PATH, PUBLIC_PERSON, SECRET_IN_PATH, SIGN_UP, spacedPath } from './logins.js';
+import { findLostCart } from './lost-carts.js';
 import { aboutUnread } from './unread-servers.js';
 
 const PRIVATE_PATH = /(^|\/)(admin|users?|customers?|clients?|accounts?|orders?|invoices?|payments?|transactions?|transfers?|wallets?|balances?|messages?|chats?|conversations?|notifications?|profiles?|me|patients?|students?|employees?|staff|salar(y|ies)|payroll|reports?|audit|logs?|settings|documents?|uploads|bookings?|appointments?|subscriptions?|addresses|cards?|loans?|grades?|results|votes?|tickets?|notes?|todos?|tasks?|contacts?|prescriptions?|diagnos[ie]s|medical[\w-]*|expenses?|incomes?|budgets?|attendances?|submissions?|complaints?|payslips?|refunds?|receipts?)(\/|$)/i;
@@ -108,6 +109,7 @@ export default {
       if (/^(POST|ALL)$/.test(r.method) && WEBHOOK_PATH.test(r.path) && r.handler.known !== false && !r.handler.signed && !r.guards.length) report({ rule: 'webhook-not-verified', file: r.file, line: r.line, certainty: r.handler.writes ? 'likely' : 'potential', note: `${r.method} ${r.path}` });
     }
     checkLogins(project, routes, report);
+    findLostCart(project, report);
     checkHeaders(project, report);
 
     const reached = new Set(routes.filter((r) => r.reached).map((r) => `${r.method} ${r.path}`));

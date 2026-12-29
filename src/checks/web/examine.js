@@ -1,6 +1,7 @@
 // Looks at one HTML page or template. Used for files in the app and for pages of a live site.
 import { parse, parseFragment } from 'parse5';
 import { replaceParts } from '../text/reading.js';
+import { noteOn, passwordsOnPage } from '../first-accounts/on-pages.js';
 import { untoldFields } from './autofill.js';
 
 const CLICKS = /^(onclick|@click(\..*)?|v-on:click(\..*)?|\(click\)|on:click(\|.*)?|ng-click|x-on:click(\..*)?)$/;
@@ -132,6 +133,7 @@ export function examinePage(page, hit, { isLive = false, isTemplate = false, isS
   }
 
   findUntoldFields(page, path, hit);
+  for (const { el, value, name, where } of passwordsOnPage(page)) hit('password-on-page', el, 'likely', noteOn(name, where), [value]);
 
   if (!page.isFull || !page.hasHead) return;
   examineHead(page, hit, { isLive, isSpa, hasIconFile, isInApp });

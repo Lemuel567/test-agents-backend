@@ -4,12 +4,12 @@ import { closing, replaceComments, splitArguments, withoutComments } from '../te
 
 const plain = (name) => (name ?? '').replace(/^[\s"'`[:]+|["'`\]\s]+$/g, '').split('.').at(-1).replace(/^["'`[]+/, '');
 const key = (name) => plain(name).toLowerCase().replace(/_/g, '');
-const singular = (name) => key(name).replace(/ies$/, 'y').replace(/(ss|us)$/, '$1').replace(/([^su])s$/, '$1');
+export const singular = (name) => key(name).replace(/ies$/, 'y').replace(/(ss|us)$/, '$1').replace(/([^su])s$/, '$1');
 const ACCOUNTS = /^(?:app|auth|site|shop|my|tbl)?(?:user|account|customer|member|admin|student|teacher|employee|client|patient|seller|buyer|login|person)(?:account|login|model|data|info|entity)?$/;
 const ROUNDS = /^(?:float\d*|double(?:\s*precision)?|real)\b/i;
 
-// Every table that some file describes: { name, columns: Map(key → { name, type, unique, index, link, line }), file, line, auto }.
-// auto: the database makes an index for every link by itself.
+// Every table that some file describes: { name, columns: Map(key → { name, type, unique, index, link, line }), file, line, auto, code }.
+// auto: the database makes an index for every link by itself. code: the text that describes the columns.
 export function tablesOf(project) {
   const tables = [];
   const extras = []; // Indexes that are set somewhere else: { table, columns, unique }
@@ -55,7 +55,7 @@ function readSql(file, add, extra) {
     const end = closing(text, open);
     if (end < 0) continue;
     const columns = new Map();
-    const table = { name: plain(m[1]), columns, line: file.lineAt(m.index), auto: isMysql };
+    const table = { name: plain(m[1]), columns, line: file.lineAt(m.index), auto: isMysql, code: text.slice(open, end + 1) };
     let at = open + 1;
     const later = [];
     for (const part of splitArguments(text.slice(open + 1, end))) {
@@ -86,7 +86,7 @@ function readPrisma(file, add) {
   const auto = /provider\s*=\s*"(mysql|mongodb)"/.test(file.text);
   for (const m of file.text.matchAll(/^model\s+(\w+)\s*\{([\s\S]*?)^\}/gm)) {
     const columns = new Map();
-    const table = { name: m[1], columns, line: file.lineAt(m.index), auto };
+    const table = { name: m[1], columns, line: file.lineAt(m.index), auto, code: m[2] };
     const start = m.index + m[0].indexOf('{') + 1;
     for (const c of m[2].matchAll(/^[ \t]*(\w+)[ \t]+(\w+)([?\]\[]*)([^\n]*)$/gm)) if (!c[3].includes('[')) columns.set(key(c[1]), { name: c[1], type: c[2], unique: /@(unique|id)\b/.test(c[4]), index: /@(unique|id)\b/.test(c[4]), line: file.lineAt(start + c.index + c[0].search(/\S/)) });
     for (const c of m[2].matchAll(/@relation\([^)]*fields:\s*\[\s*(\w+)/g)) { const own = columns.get(key(c[1])); if (own) own.link = true; }
@@ -113,7 +113,7 @@ function readScript(file, add, extra) {
       const isUnique = /\bunique\s*:(?!\s*false)|\.unique\(|\bprimaryKey\b/.test(c[2]);
       columns.set(key(c[1]), { name: c[1], type: /\b(FLOAT|DOUBLE|REAL)\b/.exec(c[2])?.[1] ?? /\b(real|doublePrecision|double|float)\(/.exec(c[2])?.[1]?.replace('P', ' p') ?? '', unique: isUnique, index: isUnique || /\bindex\s*:(?!\s*false)/.test(c[2]), link: /\breferences\b/.test(c[2]), ref: /\bref\s*:/.test(c[2]), line: file.lineAt(index) });
     }
-    if (columns.size) add({ name, columns, line: file.lineAt(open), auto: false, ...more });
+    if (columns.size) add({ name, columns, line: file.lineAt(open), auto: false, code: text.slice(open, end + 1), ...more });
     return end;
   };
   // const userSchema = new Schema({ … }), and mongoose.model('User', userSchema)
@@ -144,7 +144,7 @@ function readScript(file, add, extra) {
       const isUnique = /unique\s*:\s*true|@PrimaryGeneratedColumn|@PrimaryColumn|@Index\([^)]{0,300}unique/.test(c[1]);
       columns.set(key(c[2]), { name: c[2], type: /["'](float\d?|double(?: precision)?|real)["']/i.exec(c[1])?.[1] ?? '', unique: isUnique, index: isUnique || /@Index\(/.test(c[1]), line: file.lineAt(open + 1 + c.index) });
     }
-    if (columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: false });
+    if (columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: false, code: text.slice(open, end + 1) });
     for (const x of m[1].matchAll(/@(Unique|Index)\(\s*(?:["']\w+["']\s*,\s*)?\[([^\]]*)\]([^)]*)\)/g)) extra({ table: m[2], columns: x[2].split(',').map(plain), unique: x[1] === 'Unique' || /unique\s*:\s*true/.test(x[3]) });
   }
 }
@@ -164,7 +164,7 @@ function readPython(file, add, extra) {
       const type = /FloatField$/.test(c[2]) ? 'float' : /^\s*(?:["']\w+["']\s*,\s*)?(?:\w+\.)*(Float|REAL|DOUBLE\w*|Double)\b/.exec(c[3])?.[1] ?? '';
       columns.set(key(c[1]), { name: c[1], type, unique: isUnique, index: isUnique || /\bindex\s*=\s*True|db_index\s*=\s*True/.test(c[3]) || /models\./.test(c[2]), link: /ForeignKey\(/.test(c[3]), line: file.lineAt(from + c.index + c[0].search(/\S/)) });
     }
-    if (columns.size) add({ name: m[1], columns, line: file.lineAt(m.index), auto: /mysql/i.test(file.text) });
+    if (columns.size) add({ name: m[1], columns, line: file.lineAt(m.index), auto: /mysql/i.test(file.text), code: body });
     for (const x of body.matchAll(/\b(UniqueConstraint|Index)\(([^)]*)\)/g)) { const cols = [...x[2].matchAll(/["'](\w+)["']/g)].map((c) => c[1]); extra({ table: m[1], columns: x[1] === 'Index' ? cols.slice(1) : cols.filter((c) => columns.has(key(c))), unique: x[1] === 'UniqueConstraint' || /unique\s*=\s*True/.test(x[2]) }); }
   });
 }
@@ -188,7 +188,7 @@ function readLaravel(file, add, extra) {
       columns.set(key(c[2]), { name: c[2], type: /^(float|double)$/.test(c[1]) ? c[1] : '', unique: isUnique, index: isUnique || /->index\(|->constrained\(/.test(c[3]) || /^foreignIdFor/.test(c[1]), line: file.lineAt(open + 1 + c.index) });
     }
     for (const c of body.matchAll(/\$table->(unique|index)\(\s*\[([^\]]*)\]/g)) extra({ table: m[2], columns: c[2].split(',').map(plain), unique: c[1] === 'unique' });
-    if (m[1] === 'create' && columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: true });
+    if (m[1] === 'create' && columns.size) add({ name: m[2], columns, line: file.lineAt(m.index), auto: true, code: body });
     else for (const c of columns.values()) if (ROUNDS.test(c.type)) add({ name: m[2], columns: new Map([[key(c.name), c]]), line: c.line, auto: true, isPart: true });
   }
 }
@@ -292,7 +292,7 @@ function emptiesIn(file) {
 }
 
 const known = new WeakMap();
-const tablesIn = (project) => known.get(project) ?? known.set(project, tablesOf(project)).get(project);
+export const tablesIn = (project) => known.get(project) ?? known.set(project, tablesOf(project)).get(project);
 
 export default {
   id: 'tables',

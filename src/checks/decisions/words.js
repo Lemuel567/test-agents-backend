@@ -28,7 +28,10 @@ export const ABOUT_NEW_PASSWORD = /forg[eo]t|reset|recover/i;
 export const ONLY_AT_HOME = /NODE_ENV|\bis_?(?:dev|development|local|test|debug|prod|production)\b|\bDEBUG\b|\bdevelopment\b|APP_ENV|app\.debug|IsDevelopment|Rails\.env|ENVIRONMENT\b|\bdev_?mode\b|\bdemo\b/i;
 
 // Someone with an account asked for this: req.user, session["user"], current_user, auth()->user(), principal
-export const LOGGED_IN = /\b(?:req|request|ctx|context|c|res)\.(?:user|auth|session|account|state\.user|locals\.user|currentUser)\b|\bcurrent_?user\b|\bg\.user\b|\bsession\b|\$_SESSION\b|\bAuth::|\bauth\(\)|->user\(\)|\bprincipal\b|SecurityContextHolder|\bAuthentication\b|@AuthenticationPrincipal|\bUser\.(?:Identity|Find|Get|Claims|IsInRole)|_userManager\.Get|\b(?:c|ctx)\.(?:Get|MustGet|Locals|Value)\(|r\.Context\(\)|getServerSession|getSession\(|getUser\(\)|\bauth\(\)|jwt_identity|userId\s*=\s*(?:await\s+)?auth/i;
+export const LOGGED_IN = /\b(?:req|request|ctx|context|c|res)\.(?:user|auth|session|account|state\.user|locals\.user|currentUser|(?:current_?|auth_?)?(?:user|member|customer|account|admin)_?id|uid|auth_?user|decoded\w*|token_?data)\b|\bcurrent_?user\b|\bg\.user\b|\bsession\b|\$_SESSION\b|\bAuth::|\bauth\(\)|->user\(\)|\bprincipal\b|SecurityContextHolder|\bAuthentication\b|@AuthenticationPrincipal|_userManager\.Get|\b(?:c|ctx)\.(?:Get|MustGet|Locals|Value)\(|r\.Context\(\)|getServerSession|getSession\(|getUser\(\)|\bauth\(\)|jwt_identity|userId\s*=\s*(?:await\s+)?auth/i;
+
+// User.FindFirst(ClaimTypes.NameIdentifier) in C#. In JavaScript, User.findOne() only looks somebody up.
+const CLAIMS = /\bUser\??\.(?:Identity|Find(?:First|All|Value|Id)|Get[A-Z]|Claims|IsInRole|Has[A-Z])/;
 
 const ADMIN = /\b(?:req|request|ctx|context|c|session|auth|token|decoded|payload|claims|principal|self)\b[\w.$?>()[\]'"-]{0,50}?(?:\brole|\.is_?admin|\.is_?staff|\.is_?superuser)|\bcurrent_?user\w*[\w.$?>()[\]'"-]{0,40}?(?:role|admin|staff|superuser)|\$_SESSION\[[^\]]*(?:role|admin|level|type)|IsInRole|has_?(?:any_?)?role|has_?perm|hasAuthority|PreAuthorize|\bauthorize!?[ (]|\bpolicy\(|Gate::|->can\(|\bcan\(|\.can\?|admin_?required|require_?admin|ensure_?admin|only_?admin|\bis_?admin\(|roles_?(?:required|allowed)|RolesAllowed|IsAdminUser|\[Authorize\([^)]*(?:Roles|Policy)|permission_?required/i;
 
@@ -37,4 +40,4 @@ const FROM_REQUEST = /\b(?:req|request|ctx\.request|c\.req|ctx)\??\.(?:body|head
 
 // The function itself asks whether the person who is logged in is an administrator.
 export const asksAdmin = (text) => ADMIN.test(text.replace(FROM_REQUEST, ' '));
-export const isLoggedIn = (text) => LOGGED_IN.test(text.replace(/\bsession\.(?:add|commit|execute|flush|query|refresh|delete|merge|scalar\w*|get\b(?=\(\s*[A-Z]))\b|\bdb\.session\b/g, ' '));
+export const isLoggedIn = (text) => CLAIMS.test(text) || LOGGED_IN.test(text.replace(/\bsession\.(?:add|commit|execute|flush|query|refresh|delete|merge|scalar\w*|get\b(?=\(\s*[A-Z]))\b|\bdb\.session\b/g, ' '));

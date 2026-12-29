@@ -1,10 +1,13 @@
 // Flaws in the rules of the app itself: who sets the price, what amounts are allowed, and how logging in works.
-import { FREE_AMOUNT, IN_ONE_STEP, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, REVEALS, STOCK } from '../names.js';
+import { FREE_AMOUNT, inOneStep, LOGIN_PART, MONEY, NAME_PARAM, ORDER, PAYMENT, PRICE, readFirst, REVEALS, STOCK } from '../names.js';
 import { calleeName, codeOf, enclosingFunction, functionName, isFunction, keyName, pathOf, propName, receiverOf, shorten, staticString, unwrap, walk } from './ast.js';
 
 const ARITHMETIC = /^(Number|parseInt|parseFloat|round|floor|ceil|toFixed|String|toString|abs|BigInt)$/;
 const KNOWN_TO_OTHERS = /^(e?mail|email_?address|user_?name|login|name|phone|(user_?)?id|_id|now|time|date)$/i;
 const NAME_SENT = /\b(?:body|query|params)\.\s*(?:e-?mail\w*|user_?name|user|login|identifier|phone\w*)\b|\{[^{}]*\b(?:e-?mail|user_?name|login|identifier|phone)\b[^{}]*\}\s*=[^;\n]*(?:\bbody\b|\.json\(\)|\bquery\b)/i;
+// const { key, password } = req.body, and then User.findOne({ email: key })
+const LOOKED_UP = /\b(?:e-?mail\w*|user_?name|login|identifier|phone\w*)\s*:\s*([a-z_$][\w$]*)\b(?!\s*[.(])/gi;
+const sentAsName = (code) => [...code.matchAll(LOOKED_UP)].some(([, name]) => new RegExp(`\\{[^{}]*\\b${name.replaceAll('$', '\\$')}\\b[^{}]*\\}\\s*=[^;\\n]*(?:\\bbody\\b|\\.json\\(\\)|\\bquery\\b)`).test(code));
 const HASH = /^(md5|sha1|sha256|sha512|MD5|SHA1|SHA256|SHA512)$/;
 const CODE_NAME = /token|code\b|_code|Code$|otp|\bkey\b|link|signature/i;
 
@@ -110,8 +113,8 @@ export function logicRules({ src, taint, hit, file, project, text }) {
 
   function checkRace(node, field) {
     const area = around(node);
-    if (IN_ONE_STEP.test(area) || !/\.save\(|\.update\w*\(/.test(area)) return;
-    hit('race-on-balance', node, 'likely', `${shorten(field, 40)} is read first and saved later`);
+    if (inOneStep(area) || !/\.save\(|\.update\w*\(/.test(area)) return;
+    hit('race-on-balance', node, 'likely', readFirst(shorten(field, 40), area));
   }
 
   // --- Logging in ---
@@ -136,7 +139,7 @@ export function logicRules({ src, taint, hit, file, project, text }) {
     let answers = isThrown;
     for (let fn = enclosingFunction(node); fn; fn = enclosingFunction(fn)) {
       const params = fn.params.map((p) => textOf(p)).join(', ');
-      takesName ||= NAME_PARAM.test(params) || NAME_SENT.test(textOf(fn));
+      takesName ||= NAME_PARAM.test(params) || NAME_SENT.test(textOf(fn)) || sentAsName(textOf(fn));
       answers ||= /\b(res|response|reply|ctx|c|done|cb|callback|next)\b/.test(params);
     }
     return takesName && answers;
@@ -221,6 +224,10 @@ export function logicRules({ src, taint, hit, file, project, text }) {
       if (!changes) return;
       if (MONEY.test(name)) checkAmount(node, changes);
       if (isLoaded(node.left.object)) checkRace(node, textOf(node.left));
+    },
+    'UpdateExpression'(node) {
+      const name = pathOf(node.argument)?.at(-1) ?? '';
+      if (node.argument.type === 'MemberExpression' && (MONEY.test(name) || STOCK.test(name)) && isLoaded(node.argument.object)) checkRace(node, textOf(node.argument));
     },
     'VariableDeclarator'(node) {
       if (node.id.type === 'Identifier' && node.init) checkCode(node, node.id.name, node.init);

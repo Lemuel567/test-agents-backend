@@ -1,6 +1,7 @@
 // Habits that make PHP apps slow or unreliable, login tokens that nobody checks, and what logs and answers give away.
 import { sameSides } from '../code/logic.js';
 import { valueAt } from '../decisions/sent.js';
+import { choiceInPhp } from './choices.js';
 import { brief, callsIn } from './reading.js';
 
 // Runs once or by hand, where one query more does no harm.
@@ -57,6 +58,11 @@ export function checkPhpHabits(info, project, hit) {
     }
 
     for (const m of sameSides(code, 'php')) hit('broken-logic', line, 'confirmed', m.note);
+    const choice = /str|pos/.test(code) ? choiceInPhp(code, whole) : null;
+    if (choice) hit('broken-logic', line, 'likely', choice);
+    // $table->timestamp('published_at')->default(now())
+    const field = isOnce && /\$table->\w+\(\s*["'](\w+)["'][^;]*->default\(\s*(?:now\(\)|\\?(?:Carbon\\)?Carbon::now\(\)|date\(|time\(\)|Str::(?:uuid|random)\()/.exec(code)?.[1];
+    if (field) hit('value-set-at-start', line, 'confirmed', `"${field}" always starts with the moment when the table was made. Use useCurrent()`);
     if (/\bcurl_init\s*\(/.test(code)) waits ??= line;
     for (const c of callsIn(code, LOGS)) logs(c, line);
     for (const c of callsIn(code, /(?:^|\\)JWT::encode$/)) {

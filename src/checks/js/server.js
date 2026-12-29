@@ -456,6 +456,7 @@ export function serverRules({ src, taint, hit, file, project, text }) {
         if (isFunction(n) || best?.level === 3) return false;
         if (n.type === 'ConditionalExpression' && /NODE_ENV|isDev|isProd|debug|development/i.test(src.getText(n.test))) return false;
         if (n.type === 'LogicalExpression' && /NODE_ENV|isDev|debug|development/i.test(src.getText(n.left))) return false;
+        if (n.type === 'BinaryExpression' && /^(?:instanceof|in|[!=]==?)$/.test(n.operator)) return false; // Only asks what kind of error it is.
         if (n.type !== 'Identifier' || !ERROR_NAME.test(n.name) || (n.parent.type === 'Property' && n.parent.key === n && n.parent.value !== n) || (n.parent.type === 'MemberExpression' && n.parent.property === n && !n.parent.computed)) return true;
         const def = findVariable(n)?.defs[0];
         if (def?.type !== 'CatchClause' && def?.type !== 'Parameter') return true;
@@ -470,25 +471,48 @@ export function serverRules({ src, taint, hit, file, project, text }) {
     if (best) hit('error-details-leak', call, ['', 'potential', 'likely', 'confirmed'][best.level], best.note);
   }
 
+  function removesPassword(call) {
+    const fn = enclosingFunction(call);
+    return Boolean(fn) && /\.password\s*=\s*(undefined|null|['"])|delete\s+\w+(?:\._doc)?\.password|\.toObject\(|omit\(|\{[^{}]*\bpassword\b[^{}]*\.\.\.\w+[^{}]*\}\s*=/.test(src.getText(fn));
+  }
+
+  // const user = new User({ email, password: hash }), or what its save() gives back: the name of the model, or null
+  function newPerson(node, depth = 0) {
+    const n = unwrap(node);
+    if (n?.type === 'CallExpression' && calleeName(n) === 'save' && depth < 2) {
+      const on = receiverOf(n);
+      return newPerson(on?.type === 'Identifier' ? findVariable(on)?.defs[0]?.node?.init : on, depth + 1);
+    }
+    if (n?.type !== 'NewExpression' || n.callee.type !== 'Identifier' || !PEOPLE.test(n.callee.name)) return null;
+    const given = unwrap(n.arguments[0]);
+    if (given?.type === 'Identifier' || (given && taintOf(given))) return n.callee.name; // new User(req.body)
+    const hasPassword = given?.type === 'ObjectExpression' && given.properties.some((p) => (p.type === 'Property' ? /^(?:hashed_?)?(?:password|passwd|pwd|pass)(?:_?hash)?$/i.test(keyName(p) ?? '') : Boolean(taintOf(p.argument))));
+    return hasPassword ? n.callee.name : null;
+  }
+
   function checkWholeUser(call, name) {
     if (!/^(json|send)$/.test(name) || !isResponse(receiverOf(call)) || project.hidesPasswords) return;
     const arg = unwrap(call.arguments[0]);
-    const values = arg?.type === 'ObjectExpression' ? arg.properties.filter((p) => p.type === 'Property').map((p) => unwrap(p.value)) : [arg];
-    for (const v of values) {
+    const values = arg?.type === 'ObjectExpression' ? arg.properties.map((p) => unwrap(p.value ?? p.argument)) : [arg];
+    for (let v of values) {
+      // user._doc, user.toObject()
+      if (v?.type === 'CallExpression' && /^(?:toObject|toJSON|get)$/.test(calleeName(v) ?? '') && !v.arguments.length) v = receiverOf(v);
+      if (v?.type === 'MemberExpression' && /^(?:_doc|dataValues)$/.test(propName(v) ?? '')) v = unwrap(v.object);
       if (v?.type !== 'Identifier') continue;
       const def = findVariable(v)?.defs[0];
       let init = unwrap(def?.node?.init);
       if (init?.type === 'AwaitExpression') init = unwrap(init.argument);
       // User.findAll().then((users) => res.json(users))
       if (def?.type === 'Parameter' && calleeName(def.node.parent) === 'then') init = receiverOf(def.node.parent);
+      const person = newPerson(init);
+      if (person && !removesPassword(call)) return void hit('whole-user-sent', call, 'likely', `${v.name} is the whole new ${person}, with every field`);
       if (init?.type !== 'CallExpression') continue;
       const code = src.getText(init);
       const model = /^(?:this\.)?(?:prisma|db|models?)\.(\w+)\.(?:find|create|update)|^(\w+)\.(?:find|create|update)/.exec(code);
       const table = model?.[1] ?? model?.[2];
       if (!table || !PEOPLE.test(table) || /\.select\(|select:|attributes:|projection|exclude/.test(code)) continue;
       if (/\.find(?:One|ById)?\(\s*(?:\{[^{}]*\}|[\w.]+)\s*,\s*(?:(['"])(?!\s*\+)(?![^'"]*pass)[^'"]+\1|\[|\{[^{}]*:\s*[01]\b)/i.test(code)) continue; // User.find({}, 'name email')
-      const fn = enclosingFunction(call);
-      if (fn && /\.password\s*=\s*(undefined|null|['"])|delete\s+\w+\.password|\.toObject\(|omit\(/.test(src.getText(fn))) continue;
+      if (removesPassword(call)) continue;
       hit('whole-user-sent', call, 'likely', `${v.name} comes straight from ${table}, with every field`);
       return;
     }

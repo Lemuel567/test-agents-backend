@@ -16,8 +16,8 @@ const CHECKS = [js, filters, patterns, encryption, ai, secrets, pages, upkeep];
 const KEYS = ['leaked-key', 'leaked-webhook', 'test-key', 'browser-api-key', 'private-key-file', 'database-password-in-url'];
 // A build tool changes how a script is written, but not what it does. These flaws look the same afterwards.
 const IN_BUILT = new Set([
-  ...KEYS, 'hardcoded-secret', 'hardcoded-login', 'ai-key-in-app', 'password-in-browser-storage', 'token-in-browser-storage', 'html-from-variable', 'xss-from-input', 'code-from-text', 'code-from-input', 'open-redirect', 'message-any-origin', 'predictable-token',
-  'dead-form', 'fake-success', 'dead-button', 'dead-link', 'broken-link', 'no-lost-page', 'looks-clickable', 'field-not-sent', 'template-page', 'placeholder-text', 'placeholder-image', 'open-sign-in', 'network-start-page', 'misspelled-word',
+  ...KEYS, 'hardcoded-secret', 'hardcoded-login', 'password-on-page', 'login-in-browser', 'ai-key-in-app', 'password-in-browser-storage', 'token-in-browser-storage', 'html-from-variable', 'xss-from-input', 'code-from-text', 'code-from-input', 'open-redirect', 'message-any-origin', 'predictable-token',
+  'dead-form', 'fake-success', 'dead-button', 'dead-link', 'broken-link', 'no-lost-page', 'looks-clickable', 'field-not-sent', 'template-page', 'placeholder-text', 'placeholder-image', 'open-sign-in', 'data-in-one-browser', 'network-start-page', 'misspelled-word',
   'image-no-alt', 'input-no-label', 'no-autofill', 'control-no-name', 'click-no-keyboard', 'fake-link', 'focus-hidden', 'tab-order', 'media-access', 'frame-no-title', 'aria-misuse',
   'hardcoded-localhost', 'unsafe-json-parse', 'fetch-no-status-check', 'promise-no-catch', 'missing-key', 'index-key',
   'password-in-address', 'password-over-http', 'personal-data-in-logs', 'trackers', 'no-privacy-page',

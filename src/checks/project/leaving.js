@@ -27,17 +27,22 @@ const SAYS = /\b(?:delete|close|remove|erase|cancel)\s+(?:(?:my|your|the|this|an
 const APPLE = { title: "Apple's rule about accounts, 5.1.1(v)", url: 'https://developer.apple.com/app-store/review/guidelines/#data-collection-and-storage' };
 const GOOGLE = { title: "Google Play's rule about deleting accounts", url: 'https://support.google.com/googleplay/android-developer/answer/13327111' };
 
-// The place where people sign up, when nothing in the app deletes an account: { file, line, note } or null.
-export function stuckAccounts(project) {
+// The place where people sign up: { file, line, note } or null.
+export function signUpPlace(project) {
   // Signing up for an event makes no account.
   const withoutAccount = new Set((project.phpPages ?? []).filter((p) => !p.makesAccount).map((p) => p.file));
   const isSignUp = (e) => !withoutAccount.has(e.file) && (SIGN_UP_ADDRESS.test(e.path) || (/users?|accounts?|members?|customers?/i.test(e.path) && SIGN_UP_NAME.test(project.byPath.get(e.file)?.lines[e.line - 1] ?? '')));
   const address = project.endpoints?.find((e) => !/^GET$/i.test(e.method) && isSignUp(e) && !isAside(project, e.file));
-  const code = project.files.filter((f) => !f.isTest && !f.isExample);
-  const place = address ? { file: address.file, line: address.line, note: `People make an account here: ${address.method} ${address.path}` } : inCode(code);
+  return address ? { file: address.file, line: address.line, note: `People make an account here: ${address.method} ${address.path}` } : inCode(usual(project));
+}
+const usual = (project) => project.files.filter((f) => !f.isTest && !f.isExample);
+
+// The same place, when nothing in the app deletes an account
+export function stuckAccounts(project) {
+  const place = signUpPlace(project);
   if (!place) return null;
   for (const e of project.endpoints ?? []) if (/DELETE/i.test(e.method) && /(?:^|\/)(?:users?|accounts?|profiles?|me|members?|customers?)(?:\/[:{<[*][^/]*)?\/?$/i.test(e.path)) return null;
-  for (const f of code) if ((f.isCode && LEAVES.test(f.text)) || SAYS.test(f.text)) return null;
+  for (const f of usual(project)) if ((f.isCode && LEAVES.test(f.text)) || SAYS.test(f.text)) return null;
   return place;
 }
 

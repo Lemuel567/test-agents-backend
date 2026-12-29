@@ -221,6 +221,13 @@ export default {
     fix: 'Take the account out of the file. Let the app ask for a new password when it is set up, or read it from an environment variable. Where the account already exists, change its password now.',
     example: "const password = process.env.FIRST_ADMIN_PASSWORD\nif (!password || password.length < 12) throw new Error('FIRST_ADMIN_PASSWORD needs at least 12 characters')",
   },
+  'password-on-page': {
+    field, severity: 'high', cwe: 'CWE-798', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N'),
+    title: 'The page gives away the password of an account',
+    why: 'Everybody who opens the page gets this password, on the screen or in the code behind it. Whoever types it in can see and do everything that this account may.',
+    fix: 'Take the password out of the page. Then change it, because it is known now. If visitors should try the app, make a separate account for them that only shows made-up data and cannot change anything.',
+    example: "const [email, setEmail] = useState('')\nconst [password, setPassword] = useState('')",
+  },
   'leaked-key': {
     field, severity: 'critical', cwe: 'CWE-798', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N'),
     title: 'A real access key is in the code',
@@ -370,6 +377,13 @@ export default {
     why: 'Error details reveal file paths, database structure and versions, which help someone plan an attack.',
     fix: 'Write the details to your server log and show visitors a short, friendly message.',
     example: "console.error(err); res.status(500).json({ error: 'Something went wrong' })",
+  },
+  'login-in-browser': {
+    field, severity: 'high', cwe: 'CWE-602', cvss: V('AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:H/A:N'),
+    title: 'The login is decided in the browser',
+    why: "The visitor's own browser compares the password. Everything it needs for that can be read and changed there, so anyone can open the browser tools and get in as somebody else, or as an administrator.",
+    fix: 'Send the name and the password to a server and let it compare them with a password hash. The server then has to check every later request too, because it cannot trust what the browser says.',
+    example: "const answer = await fetch('/api/login', {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify({ email, password }),\n})\nif (!answer.ok) showError('The email address or the password is wrong.')",
   },
   'password-in-browser-storage': {
     field, severity: 'high', cwe: 'CWE-312', cvss: V('AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:L/A:N'),

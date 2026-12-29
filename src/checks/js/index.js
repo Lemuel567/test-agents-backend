@@ -8,6 +8,8 @@ import { closing } from '../text/reading.js';
 import { answersGraphql, numberArguments } from '../project/graphql.js';
 import { NOT_SHOWN } from '../web/examine.js';
 import { browserRules } from './browser.js';
+import { browserLoginRules } from './browser-logins.js';
+import { givenAwayRules } from './given-away.js';
 import { bugRules, labelRules, reactRules } from './bugs.js';
 import { commonRules } from './common.js';
 import { copyRules } from './copies.js';
@@ -21,6 +23,7 @@ import { patternRules } from './patterns.js';
 import { randomRules, tellAcrossFiles } from './random.js';
 import { serverRules } from './server.js';
 import { sideOf, usesReact } from './side.js';
+import { slipRules } from './slips.js';
 import { createTaint } from './taint.js';
 import { scriptsIn } from './scripts.js';
 import { unfinishedRules } from '../unfinished/react.js';
@@ -78,10 +81,10 @@ const plugin = {
           'TSModuleDeclaration'(node) { current.declaredRanges.push([node.loc.start.line, node.loc.end.line]); },
         }];
         if (!file.isTest) {
-          parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env));
+          parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env), slipRules(env));
           parts.push(handoverRules(env), routeRules(env));
           if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env));
-          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env));
+          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env));
         }
         return mergeVisitors(parts);
       },
@@ -215,6 +218,12 @@ function textOf({ line, column, endLine = line, endColumn = Infinity }, lines) {
   return part.join('\n').slice(column - 1, after > 0 ? -after : undefined);
 }
 
+// '__API_HOST__' || other: the build puts a value there. false || other is the same as other.
+function isHarmlessConstant(m, lines) {
+  const text = textOf(m, lines);
+  return /(['"`])_{2}\w+_{2}\1$/.test(text) || (/^(?:false|null|undefined|''|""|0)$/.test(text) && /^\s*\|\|/.test(lines[m.endLine - 1]?.slice(m.endColumn - 1) ?? ''));
+}
+
 // (list || [])?.map(…) always has something before ?. and so has data?.items after if (!data?.items) return
 function isNeverMissing(m, lines) {
   const text = textOf(m, lines);
@@ -336,12 +345,16 @@ export default {
           if (m.ruleId === 'no-unused-expressions' && /^[!+~-]\s*(?:async\s+)?(?:function\b|\()[\s\S]*\)\s*;?$/.test(textOf(m, lines))) continue; // !function ($) { … }(jQuery)
           // Several steps on one line, such as: i--, ready && start();
           if (m.ruleId === 'no-unused-expressions' && m.line === m.endLine && /,/.test(lines[m.line - 1]) && /\+\+|--|[^=!<>]=(?![=>])|\w\(/.test(lines[m.line - 1].slice(m.column - 1, m.endColumn))) continue;
+          if (m.ruleId === 'no-unused-expressions' && m.line !== m.endLine && /^[\w$.[\]'"]+\s*[-+*/|&]?=(?![=>])/.test(textOf(m, lines))) continue; // a.name = b.name, followed by more of them
+          if (m.ruleId === 'no-unused-expressions' && /\.(?:(?:offset|client|scroll)(?:Width|Height|Top|Left)|getBoundingClientRect\(\))\s*;?$/.test(textOf(m, lines))) continue; // Asking for a size makes the browser draw at once.
+          const written = /^no-constant-/.test(m.ruleId) && /^(?:true|false)\b(?=$|\s*&&)/.exec(textOf(m, lines))?.[0]; // {false && <Banner />}
+          if (m.ruleId === 'no-constant-binary-expression' && isHarmlessConstant(m, lines)) continue;
           // <div tabIndex={0} onClick={…} onKeyDown={…}> does work with the keyboard.
           if (/element-interactions$/.test(m.ruleId) && worksWithKeys(textOf(m, lines))) continue;
           if (/aria-hidden-on-focusable$/.test(m.ruleId) && NOT_SHOWN.test(/\bclassName=["'{`]+([^"'`}]*)/.exec(textOf(m, lines))?.[1] ?? '')) continue;
           if (/-has-content$/.test(m.ruleId) && lines.slice(m.line - 1, m.line + 25).join('\n').split('>')[0].includes('{...')) continue;
           if (m.ruleId === 'no-unused-vars' && (current.declared.has(`${m.line}:${name}`) || current.declaredRanges.some(([a, b]) => m.line >= a && m.line <= b) || /\.d\.ts$/.test(file.path))) continue;
-          const item = { rule: entry[0], file: file.path, line: m.line, certainty: entry[2] ?? (/neither a React function/.test(m.message) ? 'likely' : 'confirmed'), note: noteFor(m.ruleId, m.message) ?? undefined };
+          const item = { rule: entry[0], file: file.path, line: m.line, certainty: written ? 'potential' : entry[2] ?? (/neither a React function/.test(m.message) ? 'likely' : 'confirmed'), note: written ? `"${written}" is written out here, so this always goes the same way` : noteFor(m.ruleId, m.message) ?? undefined };
           if (m.ruleId === 'no-import-assign' && new RegExp(`\\bas\\s+[^\\]},=]*\\b${name.replace(/\W/g, '')}\\b`).test(textOf(m, lines))) continue; // [, first as TextNode] = parts;
           if (m.ruleId === 'no-undef') {
             if (autoImports || KNOWN_GLOBALS.has(name) || current.implied.has(name) || added.has(name)) continue;

@@ -10,6 +10,8 @@ import { fixedLogins } from './fixed-login.js';
 import { assignmentIn, isQuoted, leadOf, readPhp } from './php-code.js';
 import { checkPhpHabits } from './php-habits.js';
 import { createPhpApp, endOfPart, followPhp, passOn, USES } from './php-input.js';
+import { findMissingFiles } from './php-loads.js';
+import { checkSessionCookie, createStarts } from './php-start.js';
 import { passesWholeForms, wholeFormInto } from './php-models.js';
 import { checkRandomCodes } from './php-random.js';
 import { brief, callsIn, closing, named, SQL, SQL_CASE, sureOfPage, VALUE_SPOT } from './reading.js';
@@ -56,6 +58,10 @@ export default {
     }
     for (const hits of results.values()) hits.forEach(report);
     guard.run(infos[0]?.file.path, () => checkRandomCodes(infos, app, report));
+    guard.run(infos[0]?.file.path, () => checkSessionCookie(infos, project, report));
+    guard.run(infos[0]?.file.path, () => findMissingFiles(infos, project, report));
+    const checkStart = createStarts(app, project);
+    for (const info of infos) guard.run(info.file.path, () => checkStart(info, (rule, line, certainty, about) => report({ rule, file: info.file.path, line, certainty, note: about })));
     checkForms(infos.map((info) => info.file), report);
     guard.tell(note);
   },
@@ -119,6 +125,20 @@ function isStoredText(list, i, name, at) {
   const columns = query ? /^\s*select\s+(?:distinct\s+)?([\s\S]{1,2000}?)\s+from\b/i.exec(query)[1] : '*';
   if (columns.includes('*')) return at > 0 && !/count\s*\(/i.test(columns); // The first column is nearly always the number of the row.
   return TEXT_FIELD.test(columns.split(',')[at] ?? '') && !/\b(?:count|sum|max|min|avg)\s*\(/i.test(columns.split(',')[at]);
+}
+
+// Looking for ".." in what was sent, or at the folder that a path ends up in. The page's own paths, such as include('../config.php'), say nothing.
+const KEEPS_INSIDE = /\brealpath\s*\(|\bstr_starts_with\s*\(|\b(?:strn?i?(?:case)?(?:pos|cmp|str)|str_contains|substr_count|preg_\w+|str_i?replace|in_array|explode|mb_strpos)\s*\([^;]{0,200}\.\./;
+
+// Whether the function or page around statement i keeps paths inside one folder, itself or through a function that it calls.
+function keepsInside(info, app, fn) {
+  const text = (from) => (from.keptText ??= info.list.filter((s, k) => (from === info ? ![...info.functions.values()].some((f) => k >= f.start && k <= f.end) : k >= from.start && k <= from.end)).map((s) => s.code).join('\n'));
+  const own = text(fn ?? info);
+  if (KEEPS_INSIDE.test(own)) return true;
+  return callsIn(own, /./).some((c) => {
+    const other = app.find(c.name, fn, info);
+    return other && other !== fn && KEEPS_INSIDE.test(other.info.list.slice(other.start, other.end + 1).map((s) => s.code).join('\n'));
+  });
 }
 
 function checkFile(info, app, project, changed) {
@@ -189,9 +209,9 @@ function checkFile(info, app, project, changed) {
     for (const c of callsIn(bare, /^\\?unserialize$/)) if (!/allowed_classes/.test(code) && !/\bfunction\s+&?\s*$/.test(bare.slice(0, c.index)) && !(IS_MIGRATION.test(file.path) && !taintOf(c.inside, 'code'))) hit('unsafe-deserialization', line, taintOf(c.inside, 'code') ? 'likely' : 'potential', 'unserialize() can run code hidden in the data. Use json_decode()');
     for (const c of callsIn(bare, /^(file_get_contents|fopen|readfile|file|unlink|file_put_contents|show_source|highlight_file|copy|rename|curl_init|get_headers|simplexml_load_file)$/)) {
       const from = taintOf(c.args[0] ?? '', 'file');
-      if (!from || /realpath|str_starts_with|\.\.\//.test(whole)) continue;
+      if (!from) continue;
       if (/^(curl_init|get_headers)$/.test(c.name)) hit('ssrf', line, 'likely', `${from} decides which address is opened`);
-      else if (!/^\$_FILES/.test(from)) {
+      else if (!/^\$_FILES/.test(from) && !keepsInside(info, app, tools.fn)) {
         hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
         // These also open web addresses: file_get_contents($_POST['url'])
         if (/^(?:file_get_contents|fopen|readfile|file|copy|simplexml_load_file)$/.test(c.name) && /^\s*\(?\s*(?:trim\(\s*)?\$/.test(c.args[0]) && NAMED_ADDRESS.test(`${from} ${c.args[0]}`)) hit('ssrf', line, 'likely', `${from} decides which address is opened`);
@@ -201,7 +221,7 @@ function checkFile(info, app, project, changed) {
     for (const c of callsIn(bare, /^(?:download|force_download)$|(?:^|\\)BinaryFileResponse$|^\$this->(?:file|response->download)$/)) {
       if (c.name === 'download' && !/(?:response|response\(\))\s*->\s*download\s*\(/.test(code)) continue;
       const from = taintOf(c.args[0] ?? '', 'file');
-      if (from && !/realpath|str_starts_with|\.\.\//.test(whole)) hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
+      if (from && !keepsInside(info, app, tools.fn)) hit('path-traversal', line, 'likely', `${from} decides which file is opened`);
     }
     for (const c of callsIn(bare, /^mail$/)) {
       const from = c.args[3] && tools.inputsOf(c.args[3], 'mail').find((input) => !(/mail/i.test(input.from) && /FILTER_(?:VALIDATE|SANITIZE)_EMAIL/.test(whole)));

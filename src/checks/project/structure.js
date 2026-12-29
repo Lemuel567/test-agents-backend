@@ -1,5 +1,6 @@
 // How the files fit together: missing files, circles, files nobody loads, and packages that are used but not listed.
 import { isBuiltin } from '../../engine/resolve.js';
+import { findForgottenFiles } from './kept-files.js';
 import { pythonLinks } from './python-links.js';
 
 const ENTRY_NAME = /^(index|main|app|server|start|worker|sw|service-?worker|cli|bin|setup|bootstrap|entry[\w-]*|middleware|instrumentation|proxy|knexfile|ormconfig|gulpfile|gruntfile|jakefile|plopfile|hygen|commitlint\w*|ecosystem[\w.-]*|_app|_document|_layout|background|content|popup|options|preload|electron|expo-env|next-env|env|global|globals|types?|setupTests|reportWebVitals|manifest|robots|sitemap|polyfills?|seed\w*|migrat\w*)$/i;
@@ -86,6 +87,7 @@ export default {
     }
     findCircles(edges, report);
     findHeavyFiles(project, edges, report);
+    findForgottenFiles(project, report);
   },
 };
 

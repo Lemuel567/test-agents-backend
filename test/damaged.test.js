@@ -25,6 +25,12 @@ test('Ruby that hands on all arguments with a star', async () => {
   assert.ok(rules.has('command-injection') || rules.has('command-string-building'));
 });
 
+test('Ruby with a condition behind a statement, inside a block that gives a value', async () => {
+  const { rules, printed } = await runAll({ 'lib/client.rb': 'def get(params)\n  headers = params.map do |name, value|\n    value = "none" if value.nil?\n    [name, value]\n  end\n  size = begin\n    count = 1 unless headers.any?\n    headers.size\n  end\n  system("ls #{params[:dir]}")\nend\n' });
+  assert.deepEqual(printed, []);
+  assert.ok(rules.has('command-injection') || rules.has('command-string-building'));
+});
+
 test('when one rule cannot handle a file, the others still read it', async () => {
   const code = "export enum Language {\n  'zh-Hans' = 'Chinese',\n  en = 'English',\n}\nexport const run = (name: string) => eval(name);\n";
   const { rules, notes, printed } = await runAll({ 'src/language.ts': code });

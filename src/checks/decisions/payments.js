@@ -1,14 +1,15 @@
 // What counts as paid, and things that may be used only once.
 import { brief } from '../text/reading.js';
 import { sentIn, settingsIn } from './sent.js';
-import { isInList } from './powers.js';
+import { isInList } from './roles.js';
 import { asksAdmin } from './words.js';
 
 const PAID = 'is_?paid|paid|paid_?at|payment_?status|payment_?completed|is_?premium|premium|is_?pro|is_?subscribed|subscription_?status';
 const STATUS = 'status|order_?status|booking_?status|state|payment_?state';
 const ABOUT_ORDERS = /order|payment|\bpay|_pay|booking|purchase|invoice|checkout|reservation|subscri|upgrade|premium|donation|ticket|enrol|deposit|top_?up/i;
 const ORDER_TABLE = /\b(?:order|payment|booking|purchase|invoice|reservation|subscription|donation)s?(?:Model|_model|Repository|Service)?\s*(?:\.|->|::)/i;
-const PAID_WORD = /^["'`]?(?:\w*[._:])?(?:paid|payed|payment_?(?:received|completed|successful))["'`]?$/i;
+// 'paid', OrderStatus.PAID, Order.STATUS_PAID, but not NOT_PAID
+const PAID_WORD = /^["'`]?(?!.*(?:not|to_?be|part(?:ly|ially)?|half|never|awaiting)_?paid)(?:[\w.:]*[._:])?(?:paid|payed|payment_?(?:received|completed|successful))["'`]?$/i;
 const DONE_WORD = /^["'`]?(?:\w*[._:])?(?:completed?|success(?:ful)?|succeeded|confirmed|active|processing)["'`]?$/i;
 const YES = /^(?:true|True|1|["'](?:1|yes|true)["']|new\s+Date|Date\.now|moment|dayjs|datetime|timezone\.now|time\.time|date\(|now\(|DateTime|LocalDate|Instant|Time\.(?:now|current)|time\.Now|NOW\(|CURRENT_TIMESTAMP)/;
 
@@ -41,14 +42,14 @@ export function checkPaid(fn, { report }) {
 const withoutPlainFields = (bare) => bare.replace(/\b(?:payment|transaction|paypal|stripe)_?(?:method|result|id|intent_?id|status|details?|info|type|date|reference|ref|email|amount|token|payer_?id)s?\b/gi, ' ');
 
 // --- Coupons, codes and invitations that work once ---
-const USED = 'used|is_?used|redeemed|is_?redeemed|claimed|is_?claimed|used_?at|redeemed_?at';
+const USED = 'used|is_?used|redeemed|is_?redeemed|claimed|is_?claimed|used_?at|redeemed_?at|(?:has|is)_?voted|voted|has_?(?:claimed|played|spun|received)';
 const ONE_STEP = /transaction|\$transaction|startSession|FOR UPDATE|for_update|\block\w*\(|lockForUpdate|with_lock|redlock|mutex|atomic|serializable|synchronized|@Transactional|findOneAnd(?:Update|Delete)|findByIdAndDelete|modifiedCount|rowCount|affectedRows|affected_rows|RowsAffected|matchedCount|\.count\s*(?:===?|!==?|>|<)|updated\s*(?:===?|==)|changes\b/i;
-const ONE_USE = /coupon|voucher|promo|discount|gift|redeem|claim|invit|code|token|ticket|reward|bonus|referral|offer/i;
+const ONE_USE = /coupon|voucher|promo|discount|gift|redeem|claim|invit|code|token|ticket|reward|bonus|referral|offer|vote|ballot|poll|spin|play/i;
 
 export function checkUsedOnce(fn, { report }) {
-  if (!/used|redeemed|claimed/i.test(fn.bare) || !ONE_USE.test(`${fn.says} ${fn.bare}`) || ONE_STEP.test(fn.bare)) return;
+  if (!/used|redeemed|claimed|voted|has_?(?:played|spun|received)/i.test(fn.bare) || !ONE_USE.test(`${fn.says} ${fn.bare}`) || ONE_STEP.test(fn.bare)) return;
   const isAsync = /\bawait\b|\.then\s*\(/.test(fn.bare) || !/^(?:javascript|typescript)$/.test(fn.lang);
-  if (!isAsync || !/coupon|voucher|promo|gift|redeem|claim|reward|bonus|referral|ticket|invit/i.test(`${fn.says} ${fn.bare}`)) return;
+  if (!isAsync || !/coupon|voucher|promo|gift|redeem|claim|reward|bonus|referral|ticket|invit|vote|ballot|poll|spin|play/i.test(`${fn.says} ${fn.bare}`)) return;
   const asked = new RegExp(`(?:\\bif\\b|\\bunless\\b|&&|\\|\\||\\bor\\b|\\band\\b|\\breturn\\b)[^;{\\n]{0,100}?(?:\\.|->|\\[["'])(?:is_?|get_?)?(?:${USED})\\b`, 'i').exec(fn.text);
   if (!asked) return;
   const saved = settingsIn(fn, USED).find((s) => s.index > asked.index && YES.test(s.value));

@@ -89,7 +89,7 @@ const CASES = {
     ['C#', 'return Ok();', 'return Ok();', '  [HttpPost("/send")]\n  public IActionResult Send(decimal amount) {\n    PARAMS\n    var account = _accounts.Mine();\n    account.Balance -= amount;\n    _context.SaveChanges();\n    return Ok();\n  }', ['', 'if (amount <= 0) return BadRequest();']],
   ],
   'race-on-balance': [
-    ['Java', 'return "ok";', 'return "ok";', '  @PostMapping("/send")\n  PARAMS\n  public Object send(@RequestParam @Positive BigDecimal amount) {\n    Account account = accounts.findMine();\n    account.setBalance(account.getBalance().subtract(amount));\n    accounts.save(account);\n    return "ok";\n  }', ['', '@Transactional']],
+    ['Java', 'return "ok";', 'return "ok";', '  @PostMapping("/send")\n  PARAMS\n  public Object send(@RequestParam @Positive BigDecimal amount) {\n    Account account = accounts.findMine();\n    account.setBalance(account.getBalance().subtract(amount));\n    accounts.save(account);\n    return "ok";\n  }', ['@Transactional', '@Transactional(isolation = Isolation.SERIALIZABLE)']],
   ],
   'session-not-renewed': [
     ['Java', 'return "ok";', 'return "ok";', '  @PostMapping("/login")\n  public Object login(@RequestParam String email, @RequestParam String password, HttpServletRequest request) {\n    User user = users.check(email, password);\n    PARAMS\n    request.getSession().setAttribute("userId", user.getId());\n    return "ok";\n  }', ['', 'request.changeSessionId();']],

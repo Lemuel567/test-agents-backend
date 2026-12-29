@@ -54,7 +54,7 @@ const FOUND = [
   ['C#: a list with names and passwords', { 'Start.cs': 'var users = new Dictionary<string, string> { { "admin", "admin123" } };\n' }, admin(1)],
   ['Go: a list with names and passwords', { 'main.go': 'users := map[string]string{"admin": "admin123"}\n' }, admin(1)],
   ['JavaScript: a list with names and passwords', { 'app.js': "const users = { admin: 'admin123' };\n" }, admin(1)],
-  ['Django: a superuser', { 'start.py': "User.objects.create_superuser('admin', 'admin@example.com', 'adminpass')\nUser.objects.create_superuser('root', 'root@example.com', 'admin')\n" }, admin(2, 'root')],
+  ['Django: a superuser', { 'start.py': "User.objects.create_superuser('admin', 'admin@example.com', 'adminpass')\nUser.objects.create_superuser('root', 'root@example.com', 'admin')\n" }, [...admin(1), ...admin(2, 'root')]],
   ['Django: a superuser with named arguments', { 'start.py': "User.objects.create_superuser(username='boss', password='changeme')\n" }, other(1, 'boss')],
   ['Django: in a script', { 'start.sh': "echo \"User.objects.create_superuser('admin', 'a@example.com', 'admin')\" | python manage.py shell\n" }, same(1)],
   ['Spring: accounts in the memory', { 'Security.java': 'auth.inMemoryAuthentication()\n  .withUser("admin").password("{noop}admin").roles("ADMIN");\n' }, same(2)],

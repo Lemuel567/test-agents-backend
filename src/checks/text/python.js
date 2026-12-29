@@ -144,6 +144,7 @@ function checkFile(info, project, report) {
   for (const fn of functions) {
     const { own, code, route } = fn;
     for (const p of fn.params) if (/=\s*(\[\s*\]|\{\s*\}|list\(\)|dict\(\)|set\(\))\s*$/.test(p)) hit('mutable-default', fn.line, 'confirmed', `${brief(p)} in ${fn.name}()`);
+    for (const p of fn.params) if (new RegExp(String.raw`=\s*${MAKES_NEW}\s*$`).test(p)) hit('value-set-at-start', fn.line, 'confirmed', `${brief(p)} in ${fn.name}() is worked out once, and not for each call`);
     const values = fn.params.filter((p) => !/^(self|cls|\*)/.test(p));
     if (values.length > 7 && !route) hit('too-many-parameters', fn.line, 'confirmed', `${fn.name}() takes ${values.length} values`);
     const branches = own.filter((l) => /^\s*(if|elif|for|while|except|case)\b/.test(l.bare)).length + (own.map((l) => l.bare).join(' ').match(/\b(and|or)\b/g)?.length ?? 0) + 1;
@@ -156,10 +157,22 @@ function checkFile(info, project, report) {
     if (route || fn.params.slice(0, 2).some((p) => /^_?request\b/.test(p))) checkView(own, hit);
   }
 
+  // made = models.DateTimeField(default=timezone.now()): the same moment for every entry
+  for (const [i, l] of lines.entries()) {
+    const m = new RegExp(String.raw`\b(?:default|insert_default)\s*=\s*(${MAKES_NEW})`).exec(l.bare);
+    if (!m) continue;
+    const start = /^\s*(\w+)\s*(?::[^=]+)?=\s*(?:[\w.]+\.)?(?:\w*Field|Column|mapped_column|field|Attribute)\(/;
+    const name = start.exec(l.bare)?.[1] ?? lines.slice(Math.max(0, i - 8), i).findLast((x) => /\w+\s*(?::[^=]+)?=\s*[\w.]+\(/.test(x.bare))?.bare.match(start)?.[1];
+    if (name) hit('value-set-at-start', l.line, 'confirmed', `"${name}" gets the same value in every entry. Leave out the brackets: ${m[1].replace(/\(.*$/, '')}`);
+  }
+
   // Code outside functions
   const outside = lines.filter((l, i) => !functions.some((f) => i > f.start && i < f.end));
   for (const l of outside) checkLine(l, { hit, code: '', fn: null, isWeb, project });
 }
+
+// Values that are new each time somebody asks for them
+const MAKES_NEW = String.raw`(?:(?:datetime|dt)\.)?(?:datetime\.(?:now|utcnow|today)|date\.today|timezone\.(?:now|localtime|localdate)|time\.time|uuid\.uuid[14]|uuid[14]|secrets\.token_\w+|random\.\w+)\([^()]*\)`;
 
 // Functions that answer visitors: values kept for everybody, and records that may not be there.
 // user = db.session.query(User).filter(func.lower(User.name) == name).first()

@@ -101,7 +101,7 @@ const CLEANS_PYTHON = {
   shell: /(?:^|\.)(?:quote|quote_plus|urlencode|list2cmdline|escape_shell\w*)\(\)$/,
   file: /(?:^|\.)(?:basename|_*safe_(?:\w+_)?join|quote_plus|sanitize_filename|safe_filename|clean_filename)\(\)$|(?:^|\.)(?:Path|PurePath|PurePosixPath)\(\)\.(?:name|stem|suffix)$|^(?:io\.)?(?:BytesIO|StringIO)\(\)$/, // The last ones are files in memory.
   html: /(?:^|\.)(?:escape|quote|quote_plus|urlencode|clean|linkify|conditional_escape|force_escape|escapejs|strip_tags|format_html\w*|quoteattr|xhtml_escape|url_escape|sanitize\w*|dumps|html_safe|htmlspecialchars|cgi\.escape|render_template|render_to_string|render_block_to_string|as_(?:p|table|ul|div))\(\)$|(?:^|\.)errors$/, // form.errors is a page already.
-  url: /(?:^|\.)(?:quote|quote_plus|urlencode|iri_to_uri|path)(?:\(\))?$/,
+  url: /(?:^|\.)(?:quote|quote_plus|urlencode|iri_to_uri|url_for|url_path_for|reverse|reverse_lazy|path)(?:\(\))?$/, // url_for(name) only knows the app's own pages.
   link: /(?:^|\.)(?:quote|quote_plus|urlencode)\(\)$/,
   code: /(?:^|\.)(?:literal_eval)\(\)$/,
   search: /(?:^|\.)(?:escape_filter_chars|escape_dn_chars|escape_rdn|escape_bytes|quote_plus|quote|urlencode|\w*escape\w*(?:ldap|xpath|filter)\w*|(?:ldap|xpath|filter)\w*escape\w*)\(\)$/i,
@@ -123,7 +123,7 @@ const REDIRECT_CHECKED = /[iI]s_?(?:Local|Relative|Safe|Allowed|Valid|Internal|T
 // urlparse(next_page).netloc is a check. urlparse(self.path) only takes the server's own address apart.
 const LOOKS_AT_ADDRESS = 'url(?:parse|split)\\b(?!\\(\\s*(?:self\\.path|(?:self\\.)?request\\.(?:url|path|full_path|get_full_path|build_absolute_uri|uri))\\b)';
 // url_has_allowed_host_and_scheme(url), or the app's own is_safe_redirect(url)
-const REDIRECT_CHECKED_PYTHON = new RegExp(`url_for|${LOOKS_AT_ADDRESS}|startswith|\\b\\w*(?:allow|safe|valid|local|relative|trusted|same)\\w*_?(?:redirect|url|uri|next|host|link|path|origin|site|domain)\\w*\\(`, 'i');
+const REDIRECT_CHECKED_PYTHON = new RegExp(`${LOOKS_AT_ADDRESS}|startswith|\\b\\w*(?:allow|safe|valid|local|relative|trusted|same)\\w*_?(?:redirect|url|uri|next|host|link|path|origin|site|domain)\\w*\\(`, 'i');
 const ADDRESS_CHECKED = /[aA]llowed|ALLOWED|[wW]hitelist|WHITELIST|getHost\(\)|\.Host\b|\.host\b|isPrivate|IsPrivate|isLoopback|IsLoopback/;
 const ADDRESS_CHECKED_PYTHON = new RegExp(`${LOOKS_AT_ADDRESS}|allowed|whitelist|startswith|is_private|is_loopback|is_global|\\b\\w*(?:guard|ssrf|safe|block|filter|restrict)\\w*(?:adapter|client|session|transport|resolver|connector)\\w*\\(`, 'i');
 // use: "file", "url" (where visitors are sent) or "link" (an address that the server opens)

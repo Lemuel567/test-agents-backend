@@ -134,7 +134,7 @@ function inPhp(project) {
     let text = '';
     for (const s of list) {
       starts.push([text.length, s.line]);
-      text += `${s.code}\n`;
+      text += `${s.code.replace(/^=(?!=)\s*/, 'echo ')}\n`; // <?= $name ?>
     }
     const lineAt = (i) => {
       const [at, line] = starts.findLast(([from]) => from <= i) ?? [0, 1];
@@ -149,8 +149,9 @@ function inPhp(project) {
     for (const fn of functions) out.push(make(info.file, { name: fn.name, owner: fn.owner ?? '', params: fn.params, ...join(info.list.slice(fn.start, fn.end + 1)), routes: byPlace.get(`${info.file.path}:${info.list[fn.start].line}`) ?? [] }));
     const rest = info.list.filter((s, i) => !functions.some((fn) => i >= fn.start && i <= fn.end));
     const page = join(rest);
-    if (/\$_(?:POST|GET|REQUEST|COOKIE|SESSION)\b|php:\/\/input/.test(page.text) && !/\bRoute::/.test(page.text)) {
-      const known = pages.get(info.file.path)?.handler;
+    const known = pages.get(info.file.path)?.handler;
+    // A page that only shows a list takes nothing from its visitor.
+    if ((known || /\$_(?:POST|GET|REQUEST|COOKIE|SESSION)\b|php:\/\/input/.test(page.text)) && !/\bRoute::/.test(page.text)) {
       const auth = known?.known ? known.auth : /\$_SESSION\b/.test(page.text);
       out.push(make(info.file, { ...page, isPage: true, routes: [{ method: 'ALL', path: `/${info.file.path}`, guards: [], handler: { auth } }] }));
     }

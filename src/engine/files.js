@@ -212,6 +212,9 @@ const TRANSLATED = /(?:^|\/)(?:lang|languages?|locales?|translations?|i18n)\/(?:
 const ONLY_TEXTS = /^\s*<\?php\s+(?:declare\([\w=\s]*\);\s*)?return\s*(?:\[|array\s*\()[\w\s'=>,.()[\]-]*;?\s*(?:\?>\s*)?$/;
 const isTranslated = (path, text) => TRANSLATED.test(path) && ONLY_TEXTS.test(withoutComments(text, 'php').replace(/'(?:[^'\\]|\\[^])*'|"(?:[^"\\$]|\\[^]|\$(?![\w{]))*"/g, "''"));
 
+// public/plugins/wangeditor-5.1.23/index.js
+const VERSIONED_FOLDER = /(^|\/)(?:assets?|public|static|resources|webapp|webcontent|wwwroot|webroot|web)\/(?:[^/]+\/)*[a-z][\w.]*(?:-[a-z]\w*)*[-_@]v?\d+\.\d+(?:\.\d+)*\/(?:[^/]+\/)*[^/]+\.(?:m?js|cjs|css)$/i;
+
 export function notHandWritten(path, text, hasTools = false) {
   if (/[.-]min\.(js|css|mjs)$/i.test(path) || /\.(bundle|chunk)\.(js|css)$/i.test(path) || /\.map$/i.test(path)) return 'compressed file';
   if (/\.html?$/i.test(path) && text.length < 1000 && /<title>\s*403 Forbidden\s*<\/title>|Directory access is forbidden/i.test(text)) return 'only hides the list of files';
@@ -225,7 +228,7 @@ export function notHandWritten(path, text, hasTools = false) {
   if (/service-?worker\.[jt]s$/i.test(path) && /This optional code is used to register a service worker|In production, we register a service worker to serve assets/.test(head)) return 'made by Create React App';
   if (/(?:^|\/)(?:ace|(?:mode|theme|worker|ext|keybinding|snippets?)-[\w-]+)\.js$/.test(path) && /\bace\.(?:define|require)\(|\bdefine\(\s*["']ace\//.test(text)) return 'copy of a library'; // The Ace editor
   if (LIBRARY_NAME.test(path) && (text.length > 30000 || /@license|\(c\)|copyright|licensed under|^\s*\/\*!/i.test(head))) return 'copy of a library';
-  if (/\.(js|mjs|cjs|css)$/i.test(path) && (beginsAsLibrary(text) || saysItIsLibrary(path, text, hasTools))) return 'copy of a library';
+  if (/\.(js|mjs|cjs|css)$/i.test(path) && (beginsAsLibrary(text) || saysItIsLibrary(path, text, hasTools) || VERSIONED_FOLDER.test(path))) return 'copy of a library';
   if (/\.(js|mjs|cjs|css)$/i.test(path) && text.length > 4000) {
     let newlines = 0;
     for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) newlines++;

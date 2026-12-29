@@ -2,6 +2,7 @@
 import { isExamplePath, isSampleData, isTestPath } from '../../engine/files.js';
 import { replaceComments } from '../text/reading.js';
 import { reportStuckAccounts } from './leaving.js';
+import { reportLostPasswords } from './lost-passwords.js';
 
 const FIELD = String.raw`(?:ssn|social_?security(?:_?(?:number|no|num))?|(?:credit_?|debit_?|bank_?)?card_?(?:number|no|num)|ccn|cvv2?|cvc2?|card_?(?:cvv|cvc)|passport_?(?:number|no|num)|national_?id(?:_?(?:number|no|num))?|ghana_?card(?:_?(?:number|no|num))?|bank_?acc(?:ount)?(?:_?(?:number|no|num))?|(?:bank_?)?account_?(?:number|no|num)|routing_?(?:number|no|num)|iban|tax_?id(?:_?(?:number|no|num))?|driver_?s?_?licen[cs]e(?:_?(?:number|no|num))?|atm_?pin|card_?pin)`;
 const ENCRYPTS = /encrypt|cipher|pgcrypto|pgp_sym|fernet|\bkms\b|\bvault\b|tokeni[sz]e/i;
@@ -54,13 +55,14 @@ function findCopies(project) {
 export default {
   id: 'private-data',
   surface: 'Personal data in the database',
-  fields: ['privacy'],
+  fields: ['privacy', 'completeness'],
   notApplicable: 'No database code was found.',
   applies: (project) => project.files.some((f) => f.isCode || /^(schema|sql)$/.test(f.lang)) || findCopies(project).length > 0,
 
   async run({ project, report }) {
     for (const copy of findCopies(project)) report({ rule: 'database-copy-included', ...copy });
     reportStuckAccounts(project, report);
+    reportLostPasswords(project, report);
     for (const file of project.files) {
       if (file.isTest || (!file.isCode && !/^(schema|sql)$/.test(file.lang)) || /(^|\/)(seed(er)?s?|fixtures?)(\/|\.)/i.test(file.path)) continue;
       let text = null;

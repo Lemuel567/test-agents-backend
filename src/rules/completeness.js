@@ -21,6 +21,25 @@ export default {
     fix: 'Send the name and the password to a server, and let that one compare them. Open the pages only after its answer, and let the server also check every request that follows. Until then, say on the page that the sign-in is only a demo.',
     example: "const answer = await fetch('/api/sign-in', { method: 'POST', body: JSON.stringify({ email, password }) })\nif (!answer.ok) return setError('The email address or the password is wrong.')\nnavigate('/account')",
   },
+  'data-in-one-browser': {
+    field: 'completeness', severity: 'high',
+    title: 'What people enter never leaves their own browser',
+    why: 'It is only saved on the device where it was typed. Nobody else sees it, and an administrator does not see it either. When people clear their browser or use another device, it is gone.',
+    fix: 'Send it to a server that keeps it in a database. If you do not want to build one, a service such as Supabase or Firebase can do that part. Keep only settings and drafts in the browser.',
+    example: "await fetch('/api/bookings', {\n  method: 'POST',\n  headers: { 'Content-Type': 'application/json' },\n  body: JSON.stringify(booking),\n})",
+  },
+  'no-password-reset': {
+    field: 'completeness', severity: 'medium',
+    title: 'People who forget their password cannot get back in',
+    why: 'Sooner or later somebody forgets it. The app has no way to set a new one, so their account and everything in it is lost to them.',
+    fix: 'Add "Forgot your password?" to the sign-in page. Send a link by email that works once and for a short time, and let people choose a new password there. Say the same thing whether or not the address has an account.',
+  },
+  'chat-leftover': {
+    field: 'completeness', severity: 'medium',
+    title: 'Text from a chat landed in the code',
+    why: 'An answer of an AI helper was copied with everything around it. The marks can show up on the page or stop the file from working. A line such as "the rest stays the same" also means that a piece of code is really missing here.',
+    fix: 'Take the line out. If it stands for code that was left out, put that code back.',
+  },
   'dead-button': {
     field: 'completeness', severity: 'medium',
     title: 'Buttons do nothing',
