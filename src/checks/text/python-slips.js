@@ -174,7 +174,7 @@ function checkWaiting({ fn, info, app, hit }) {
     if (!call || call.name !== name || l.code.slice(call.end).trim()) continue;
     const sleeps = name === 'asyncio.sleep';
     const target = sleeps ? null : app.resolve(info, fn, name);
-    if (!sleeps && !(target?.fn.async && !target.fn.decorators.length && !/^[ \t]*yield\b|=[ \t]*yield\b/m.test(target.fn.code))) continue;
+    if (!sleeps && !(target?.fn.async && !target.isGuess && !target.fn.decorators.length && !/^[ \t]*yield\b|=[ \t]*yield\b/m.test(target.fn.code))) continue;
     hit('missing-await', l.line, /^(?:\w+|self\.\w+|asyncio\.sleep)$/.test(name) ? 'confirmed' : 'likely', sleeps ? 'Without await, it does not wait at all' : `${name}() is an async function. Without await, it never runs`, {
       title: 'An async function never runs', severity: 'high', why: 'In Python, calling an async function only prepares it. The work begins with await. Without it, nothing happens, and nobody sees an error.',
       fix: 'Put await in front of the call. To let it run on its own, hand it to asyncio.create_task().', example: 'await send("Hello")',

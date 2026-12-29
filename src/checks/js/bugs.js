@@ -46,6 +46,7 @@ export function bugRules({ src, taint, hit, side, file, asyncExports }) {
     // 'Hello ${name}' in normal quotes, where "name" is a value that exists here.
     'Literal'(node) {
       if (typeof node.value !== 'string' || node.value.includes('`') || !node.value.includes('${')) return;
+      if (/^replace(?:All)?$/.test(node.parent.type === 'CallExpression' ? calleeName(node.parent) ?? '' : '')) return; // It puts a place for a value into a text.
       const names = [...node.value.matchAll(/\$\{\s*([A-Za-z_$][\w$]*)/g)].map((m) => m[1]);
       for (let scope = src.getScope(node); scope; scope = scope.upper) {
         if (names.some((n) => scope.set.get(n)?.defs.length)) return void hit('literal-placeholder', node, 'confirmed');

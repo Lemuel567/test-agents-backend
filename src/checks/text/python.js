@@ -6,6 +6,7 @@ import { wordsIn } from '../code/name-lists.js';
 import { followPython } from '../code/python-flow.js';
 import { createPythonApp, readPython } from './python-app.js';
 import { checkLine } from './python-lines.js';
+import { checkMissing } from './python-missing.js';
 import { checkParts } from './python-parts.js';
 import { checkSlips } from './python-slips.js';
 import { mistakesIn } from './python-syntax.js';
@@ -32,7 +33,11 @@ export default {
       read.push(info);
     }
     const isNew = needsPython3(project, read);
-    for (const info of read) if (!info.file.isExample) for (const wrong of guard.run(info.file.path, () => mistakesIn(info, { isNew })) ?? []) report({ rule: 'syntax-error', file: info.file.path, line: wrong.line, certainty: 'confirmed', note: wrong.note });
+    const broken = new Set(); // Python does not even start them.
+    for (const info of read) if (!info.file.isExample) for (const wrong of guard.run(info.file.path, () => mistakesIn(info, { isNew })) ?? []) {
+      broken.add(info);
+      report({ rule: 'syntax-error', file: info.file.path, line: wrong.line, certainty: 'confirmed', note: wrong.note });
+    }
     const app = createPythonApp(project, files);
     project.pythonRoutes = pythonRoutes(app, project);
     project.pythonFiles = files;
@@ -42,6 +47,7 @@ export default {
       if (!info.file.isExample) guard.run(info.file.path, () => checkSlips(info, app, project, report));
     }
     checkParts(project, app, guard, report);
+    guard.run('Names', () => checkMissing({ project, app, files: [...files.values()].filter((i) => !i.file.isExample), report }, { isNew, isBroken: (i) => broken.has(i) }));
     if (!isWhole) note('The Python code was too large to follow every value in the time there was. Some flaws may be missing.');
     guard.tell(note);
   },

@@ -1,5 +1,6 @@
 // The names under which links find an address: url_for("notes") in Flask, {% url 'notes' %} in Django.
 import { named, text } from './python-about.js';
+import { isInText, lineIn } from './python-code.js';
 import { callsIn, splitArguments } from './reading.js';
 
 const DECORATES = /^@([\w.]+)\.(route|get|post|put|patch|delete|api_route)\(/;
@@ -96,13 +97,16 @@ export function djangoNames({ files, find }) {
     if (folder && info.file.name === 'urls.py') out.folders.set(folder, own);
     for (const l of info.lines) {
       if (/\.register\(/.test(l.code)) out.hasRouter = true;
-      for (const c of callsIn(l.code, /^(?:path|re_path|url)$/)) {
+      const calls = callsIn(l.code, /^(?:path|re_path|url)$/).filter((c) => !isInText(l, c.index));
+      for (const c of calls) {
+        const line = lineIn(l, c.index);
+        const around = calls.findLast((o) => o.index < c.index && o.end >= c.end) ?? null; // path("api/", include([path("notes/", …)]))
         const name = named(c.args, 'name') ?? (c.args.length === 4 ? c.args[3] : null);
         const view = c.args[1] ?? '';
         const included = callsIn(view, /(?:^|\.)include$/)[0];
         if (name !== null && text(name) === null) out.isOpen = true;
-        if (!included) own.paths.push({ info, line: l.line, name: text(name), pattern: text(c.args[0]), view, isRegex: c.name !== 'path', more: c.args[2] !== undefined && !/^name\s*=/.test(c.args[2]), args: c.args });
-        else own.includes.push(readInclude(info, included, l.line, text(c.args[0])));
+        if (!included) own.paths.push({ info, line, around, name: text(name), pattern: text(c.args[0]), view, isRegex: c.name !== 'path', more: c.args[2] !== undefined && !/^name\s*=/.test(c.args[2]), args: c.args });
+        else own.includes.push(readInclude(info, included, line, text(c.args[0])));
       }
     }
   }

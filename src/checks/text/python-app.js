@@ -214,7 +214,7 @@ export function createPythonApp(project, files) {
     // user_repo.find_by_mail(…), when only one function in the whole app has that name.
     const last = parts.at(-1);
     const only = parts.length > 1 && last.length > 5 && !COMMON_NAME.test(last) && !info.outside.has(parts[0]) ? byName.get(last) : null;
-    return only?.length === 1 ? only : only ? alike(only) : [];
+    return (only?.length === 1 ? only : only ? alike(only) : []).map((x) => ({ ...x, isGuess: true }));
   }
 
   return { files, find, inFile, classNamed, classesBehind, methodOf, resolve, resolveAll };

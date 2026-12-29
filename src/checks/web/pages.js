@@ -74,7 +74,7 @@ export default {
   applies: (project) => project.files.some((f) => PAGE_LANGS.test(f.lang) || f.lang === 'css' || /\.(jsx|tsx)$/.test(f.path)),
 
   async run({ project, report }) {
-    const pages = project.files.filter((f) => PAGE_LANGS.test(f.lang) && !f.isTest && !f.isLive); // Another check reads the live pages.
+    const pages = project.files.filter((f) => PAGE_LANGS.test(f.lang) && !f.isTest && !f.isLive).sort((a, b) => Boolean(a.isExample) - Boolean(b.isExample)); // Another check reads the live pages.
     const hasIconFile = [...project.paths].some((p) => /(^|\/)(favicon|icon|apple-icon|apple-touch-icon)[\w.-]*\.(ico|png|svg|tsx?|jsx?)$/i.test(p));
     const inApp = pagesInApps(project);
     const onPhones = phonePages(report);
@@ -82,9 +82,13 @@ export default {
     const answers = (target, method, file) => isAnswered(project, target, method, file, hasServer);
     const links = new Map(); // The links in templates, by file
     const withScripts = [];
+    const repeated = createRepeated();
     let hasTop = false;
     for (const file of pages) {
-      const hit = (rule, where, certainty, note, secrets, more) => onPhones.report({ rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note, secrets, ...more });
+      const hit = (rule, where, certainty, note, secrets, more) => {
+        const finding = { rule, file: file.path, line: typeof where === 'number' ? where : where.line, certainty, note, secrets, ...more };
+        if (!repeated.take(finding)) onPhones.report(finding);
+      };
       findRawHtml(file, project, report);
       if (IS_MAIL.test(file.path) || /\.(pug|jade|cshtml|razor|liquid)$/.test(file.path) || NO_PAGE.test(/<([A-Za-z][\w:-]*)/.exec(file.text)?.[1] ?? '')) continue;
       const isTemplate = file.lang !== 'html' || /\{\{|\{%|<%/.test(file.text);
@@ -107,6 +111,7 @@ export default {
       if (isSpa && !/<h1[\s>]|(component|as|variant)=["']h1["']|level=\{1\}|createElement\(\s*['"]h1/.test(project.codeText)) hit('no-main-heading', 1, 'likely', 'No h1 was found in the whole app');
       if (file.lang === 'html' && !isTemplate) findBrokenLinks(page, file, project, hit);
     }
+    repeated.finish(report);
     onPhones.finish();
     if (!hasTop && project.hasPackage('next')) checkNext(project, report);
     for (const file of project.files) if (!file.isTest) findHiddenFocus(file, report);
@@ -120,6 +125,26 @@ export default {
     comparePages(project, withScripts, report);
   },
 };
+
+// The top and the bottom of a site stand in every page. A gap in there is told once, with the number of pages.
+const ON_EVERY_PAGE = new Set(['broken-import', 'broken-link', 'dead-button', 'dead-form', 'dead-link', 'missing-image', 'placeholder-image', 'placeholder-text']);
+function createRepeated() {
+  const known = new Map(); // What was found → { file, findings, others }
+  return {
+    take(finding) {
+      if (!ON_EVERY_PAGE.has(finding.rule) || !finding.note) return false;
+      const key = [finding.rule, finding.certainty, finding.title ?? '', finding.note].join('|');
+      const same = known.get(key);
+      if (!same) known.set(key, { file: finding.file, findings: [finding], others: new Set() });
+      else if (same.file === finding.file) same.findings.push(finding);
+      else same.others.add(finding.file);
+      return true;
+    },
+    finish(report) {
+      for (const { findings, others } of known.values()) for (const [i, f] of findings.entries()) report(i || !others.size ? f : { ...f, note: `${f.note}. ${others.size === 1 ? 'One more page has' : `${others.size} more pages have`} the same gap` });
+    },
+  };
+}
 
 // google1234.html proves to a search engine who owns the site, and _blank.html is a frame for something else.
 const isMeantToBeEmpty = (file) => /(^|\/)(?:google[\da-f]{8,}|[\da-f]{16,}|pinterest-\w+|yandex_\w+|BingSiteAuth|_?blank|empty|index)\.html?$/i.test(file.path) && !/(^|\/)index\.html?$/i.test(file.path);

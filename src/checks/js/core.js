@@ -96,6 +96,16 @@ export function noteFor(ruleId, message) {
     case 'no-unmodified-loop-condition': return `"${quoted}" never changes inside the loop, so it may never end`;
     case 'no-self-assign': return 'A value is assigned to itself';
     case 'no-self-compare': return 'A value is compared with itself';
+    case 'no-constant-condition': return 'This question always has the same answer';
+    case 'no-constant-binary-expression': return /newly constructed|never be equal/.test(message) ? 'Two new objects or lists are never equal, even with the same content' : 'One side is always the same, so this always goes the same way';
+    case 'no-dupe-else-if': return 'The same question was already asked above, so this part never runs';
+    case 'no-unsafe-finally': return `"${/ThrowStatement/.test(message) ? 'throw' : /BreakStatement/.test(message) ? 'break' : /ContinueStatement/.test(message) ? 'continue' : 'return'}" inside "finally" swallows every error, also the unexpected ones`;
+    case 'no-unsafe-negation': return 'The ! only belongs to the first word. Write !(a in b)';
+    case 'valid-typeof': return 'typeof never gives this word';
+    case 'for-direction': return 'The counter runs in the wrong direction';
+    case 'no-func-assign': return `"${quoted}" is a function, and here it gets a new value`;
+    case 'no-setter-return': return 'What a setter returns is thrown away';
+    case 'no-compare-neg-zero': return '=== -0 is also true for 0. Use Object.is()';
     case 'no-loss-of-precision': return 'This number is too long to be stored exactly';
     case 'array-callback-return': return 'Some paths return nothing from this callback';
     case 'react-hooks/exhaustive-deps': return /missing (?:dependency|dependencies):/.test(message) ? `Missing: ${[...message.matchAll(/'([^']+)'/g)].map((m) => m[1]).slice(0, 4).join(', ')}` : null;

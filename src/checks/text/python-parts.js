@@ -89,7 +89,7 @@ function checkOrder({ files, app, django, report }) {
   for (const { paths } of django?.lists.values() ?? []) {
     const all = paths.filter((p) => !p.isRegex && p.pattern !== null && !/^\s*(?:if|else)\b/.test(p.view));
     all.forEach((p, i) => {
-      const before = all.slice(0, i).find((x) => x.view !== p.view && takesFirst(x.pattern, p.pattern, /^<(?:(\w+):)?(\w+)>$/));
+      const before = all.slice(0, i).find((x) => x.around === p.around && x.view !== p.view && takesFirst(x.pattern, p.pattern, /^<(?:(\w+):)?(\w+)>$/));
       if (before) hit('route-never-reached', p.info, p.line, 'confirmed', `"${brief(p.pattern, 50)}" always goes to ${brief(before.view, 40)}, because "${brief(before.pattern, 50)}" in line ${before.line} comes first`, orderOf(before.pattern === p.pattern));
     });
   }
@@ -146,7 +146,7 @@ function checkGiven({ project, files, app, django, report }) {
     if (!isFast && !isFlask(info)) continue;
     for (const fn of info.functions) {
       const at = addressesOf(fn);
-      if (!at.length || fn.owner || at.some((a) => a.path === null || a.more) || !fn.decorators.every((d) => /^@[\w.]+\.(?:route|get|post|put|patch|delete|api_route)\(/.test(d) || addsNothing(d, info, app))) continue;
+      if (!at.length || fn.owner || /^(?:ws|sock|socket|websocket)\b/.test(fn.params[0] ?? '') || at.some((a) => a.path === null || a.more) || !fn.decorators.every((d) => /^@[\w.]+\.(?:route|get|post|put|patch|delete|api_route)\(/.test(d) || addsNothing(d, info, app))) continue;
       if (isFast) {
         const given = [...at[0].path.matchAll(/\{(\w+)(?::\w+)?\}/g)].map((m) => m[1]);
         const { names } = takes(fn, 0);

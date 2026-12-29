@@ -69,7 +69,9 @@ export function pageSlipRules({ src, taint, hit, facts, project, file }) {
     if (name === 'ready' && on) return true;
     return /^(?:\$|jQuery)$/.test(name) && !on && call.arguments[0] === fn;
   }
-  const isOnLoad = (n) => n.type === 'AssignmentExpression' && /^(?:(?:window|document|document\.body|self)\.)?onload$/.test(src.getText(n.left));
+  function isOnLoad(n) { // window.onload = fn
+    return n.type === 'AssignmentExpression' && /^(?:(?:window|document|document\.body|self)\.)?onload$/.test(src.getText(n.left));
+  }
 
   // ---- Elements that the script looks for
   function lookup(node) {

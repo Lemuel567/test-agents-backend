@@ -255,6 +255,7 @@ function isHookOfClass(m, lines) {
 const drawsPages = (project) => project.hasPackage('react', 'preact') || project.files.some((f) => /\.[jt]sx$/.test(f.path));
 
 // What a template fills in later: PHP, ERB, Twig and Vue, Blade, Thymeleaf, and Go with its own signs
+const OWN_TAG = /<\/?[a-z]\w*:[a-z]\w*[\s/>]/i; // <fmt:message key="sorry"/>
 const PLACEHOLDER = /<\?|<%|\{\{|\{%|\{!!|\[\[[@$#*~]\{|\[\(\$\{|\[\{\[[^\n]{0,300}?\]\}\]/;
 const BLADE = /(?:^|[^\w.@])@(?:json|js|if|elseif|else|endif|unless|isset|empty|foreach|forelse|for|while|switch|case|auth|guest|can|cannot|env|production|php|lang|include\w*|yield|section|stack|push|once|vite|route)\b/;
 
@@ -326,7 +327,7 @@ export default {
         if (failure) {
           const flow = /@flow\b/.test(script.code.slice(0, 500));
           // A page that a program puts together is only complete once it runs. In PHP, \" and ' . $x . ' and '; echo ' give that away.
-          const templated = script.isPart ? (script.isText && file.isTest) || PLACEHOLDER.test(script.code) || (/\.blade\.php$/.test(file.path) && BLADE.test(script.code)) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]|["']\s*;\s*(?:echo|print)\b/.test(script.code)) : /<%|\{%|\{\{[^{}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
+          const templated = script.isPart ? (script.isText && (file.isTest || /\$\w/.test(script.code))) || PLACEHOLDER.test(script.code) || (file.lang === 'template' && OWN_TAG.test(script.code)) || (/\.blade\.php$/.test(file.path) && BLADE.test(script.code)) || (file.lang === 'php' && /\\["']|["']\s*\.\s*[$\w]|["']\s*;\s*(?:echo|print)\b/.test(script.code)) : /<%|\{%|\{\{[^{}]+\}\}/.test(script.code) && !/\.(tsx|jsx)$/.test(file.path);
           if (!flow && !templated) found.items.push({ rule: 'syntax-error', file: file.path, line: failure.line, certainty: 'confirmed', note: failure.message.replace(/^Parsing error:\s*/, '').split('\n')[0] });
           wiring.unread += `${script.code.trim()}\n`;
           fileFacts.wiring = wiring;

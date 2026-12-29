@@ -3,6 +3,7 @@ import { partsOf } from '../decisions/conditions.js';
 import { brief } from './reading.js';
 
 const FIXED = /^(?:[rbuf]{0,2}(["'])(?:(?!\1)[^\\]|\\.)+\1|(?!0+(?:\.0+)?$)\d+(?:\.\d+)?)$/i;
+const MESSAGE = /^[rbuf]{0,2}["'](?:[A-Z¡¿À-Ý]|[^]*\s)/; // Forms ask like this: value.length > 1 or "Two are required"
 const COMPARES = /[!=]=|[<>]|\b(?:in|is|not|instanceof)\b|^!/;
 const CHOOSES = /\?[^.?]|\bif\b[^]*\belse\b/;
 // Whether a part only gives yes or no. In  at >= 0 and names[at]  the last part gives a name.
@@ -28,7 +29,7 @@ export function decidesNothing(condition, isValue = false, depth = 0) {
     return inner ? decidesNothing(inner, false, depth + 1) : null;
   }
   if (by === 'or') {
-    const lone = parts.find((p, i) => i > 0 && FIXED.test(p));
+    const lone = parts.find((p, i) => i > 0 && FIXED.test(p) && !(isValue && MESSAGE.test(p)));
     if (lone && (!isValue || parts.every((p) => p === lone || FIXED.test(p) || isQuestion(p)))) return { note: `"${or} ${brief(lone, 30)}" is true every time, whatever stands in front of it` };
   }
   // x != "a" or x != "b": every value differs from one of them. x == "a" and x == "b": nothing can be both.

@@ -80,6 +80,7 @@ export function comparePages(project, pages, report) {
       const place = (line) => ({ file: s.path, line });
 
       // ---- Elements
+      const lost = new Map(); // What the script looks for in vain, by title
       if (isPlain && !isUnsure) for (const t of known.touches.filter((x) => isMine({ line: x.foundLine }))) {
         if (/^[#.]/.test(t.value) && t.by === 'id') continue; // Told in the script itself.
         const el = page.elements.find((e) => means(t, e));
@@ -94,10 +95,15 @@ export function comparePages(project, pages, report) {
         if (isMade(t) || inPiece(t)) continue;
         const others = loads(s.path).filter((o) => o !== p && o.page.elements.some((e) => means(t, e)));
         if (others.length && t.when === 'later') continue;
-        const name = file.path.split('/').at(-1);
         const almost = t.by === 'id' && page.elements.map((e) => e.attrs.id).find((id) => id && sameLetters(id, t.value));
+        const key = almost ? what : others.length ? 'elsewhere' : 'nowhere';
+        lost.set(key, [...(lost.get(key) ?? []), { t, what, others, almost }]);
+      }
+      for (const [{ t, what, others, almost }, ...rest] of lost.values()) {
+        const more = [...new Set(rest.map((x) => x.what))].filter((x) => x !== what);
+        const same = more.length ? `. The same goes for ${more.length === 1 ? more[0] : `${more.length} more, such as ${more[0]}`}` : '';
         tell({ rule: 'will-crash', ...place(t.line), certainty: p.hasOthers ? 'likely' : 'confirmed',
-          note: others.length ? `${name} loads this script too, but has no element with ${what}. There, everything behind this line never runs` : `No element of the page has ${what}${almost ? `. It has "${shortened(almost, 40)}", but small and capital letters, lines and spaces count, too` : ''}`,
+          note: (others.length ? `${file.path.split('/').at(-1)} loads this script too, but has no element with ${what}. There, everything behind this line never runs` : `No element of the page has ${what}${almost ? `. It has "${shortened(almost, 40)}", but small and capital letters, lines and spaces count, too` : ''}`) + same,
           title: 'A script looks for something that is not on the page', severity: others.length ? 'medium' : 'high',
           why: 'The search finds nothing, and the script stops with an error as soon as it uses the result. Everything behind that line never runs, so other buttons stop working, too.',
           fix: 'Use the same name in the page and in the script. When a script belongs to several pages, look first whether the element is there.',

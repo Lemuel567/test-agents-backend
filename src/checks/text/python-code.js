@@ -27,9 +27,13 @@ export function logicalLines(text) {
     if (depth <= DEEPEST) current.addLetters(letters, blank ? ' '.repeat(letters.length) : letters);
     return true;
   };
+  const nextLine = () => { // Inside brackets, the statement goes on.
+    add(' ');
+    if (current.breaks?.at(-1) !== current.size) (current.breaks ??= []).push(current.size); // Of very long lists, only the beginning is kept.
+  };
   const finish = () => {
     const { code = '', bare = '' } = current?.ready() ?? {};
-    if (code.trim()) out.push({ line: current.line, indent: code.length - code.trimStart().length, code, bare, ...(current.strings && { strings: current.strings }) });
+    if (code.trim()) out.push({ line: current.line, indent: code.length - code.trimStart().length, code, bare, ...(current.strings && { strings: current.strings }), ...(current.breaks && { breaks: current.breaks }) });
     current = null;
   };
   while (i < text.length) {
@@ -43,11 +47,11 @@ export function logicalLines(text) {
     if (c === '\\' && /\r?\n/.test(text.slice(i + 1, i + 3).match(/^\r?\n/)?.[0] ?? '')) {
       i += text[i + 1] === '\r' ? 3 : 2;
       line++;
-      add(' ');
+      nextLine();
       continue;
     }
     if (c === '\n') {
-      if (depth > 0) add(' ');
+      if (depth > 0) nextLine();
       else finish();
       line++;
       i++;
@@ -111,6 +115,16 @@ export function logicalLines(text) {
   finish();
   return { lines: out, unclosed, openText };
 }
+
+// The line in which the letter at `index` stands. A statement can take several lines.
+export function lineIn(l, index) {
+  let { line } = l;
+  for (const b of l.breaks ?? []) if (b <= index) line++;
+  for (const s of l.strings ?? []) if (s.start < index && s.end - s.start > 6) line += l.code.slice(s.start, Math.min(s.end, index)).split('\n').length - 1;
+  return line;
+}
+// Whether a place is only text: urlpatterns = [ … ] in the notes at the top of a file
+export const isInText = (l, index) => (l.strings ?? []).some((s) => !s.isF && index > s.start && index < s.end);
 
 const PLAIN = /[^#\\\n"'()[\]{}]+/y;
 const IN_QUOTES = { '"': /[^"\\\n{]+/y, "'": /[^'\\\n{]+/y };

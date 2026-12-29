@@ -52,7 +52,7 @@ function methodsOf(fn, isFlask) {
 function alwaysStops(text, info, fn, app) {
   const name = /^(?:await\s+)?([\w.]+)\(/.exec(text)?.[1];
   const target = name && app.resolve(info, fn, name);
-  return Boolean(target && target.fn !== fn && ends(statements(target.fn.own), { left: new Set(), stops: (t) => STOPS.test(t), onlyErrors: true }));
+  return Boolean(target && !target.isGuess && target.fn !== fn && ends(statements(target.fn.own), { left: new Set(), stops: (t) => STOPS.test(t), onlyErrors: true }));
 }
 
 // For the note: which way has no answer?
