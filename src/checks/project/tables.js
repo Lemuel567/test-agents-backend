@@ -3,7 +3,7 @@ import { MONEY_NAME } from '../names.js';
 import { closing, replaceComments, splitArguments, withoutComments } from '../text/reading.js';
 
 const plain = (name) => (name ?? '').replace(/^[\s"'`[:]+|["'`\]\s]+$/g, '').split('.').at(-1).replace(/^["'`[]+/, '');
-const key = (name) => plain(name).toLowerCase().replace(/_/g, '');
+export const key = (name) => plain(name).toLowerCase().replace(/_/g, '');
 export const singular = (name) => key(name).replace(/ies$/, 'y').replace(/(ss|us)$/, '$1').replace(/([^su])s$/, '$1');
 const ACCOUNTS = /^(?:app|auth|site|shop|my|tbl)?(?:user|account|customer|member|admin|student|teacher|employee|client|patient|seller|buyer|login|person)(?:account|login|model|data|info|entity)?$/;
 const ROUNDS = /^(?:float\d*|double(?:\s*precision)?|real)\b/i;
@@ -39,7 +39,12 @@ export function tablesOf(project) {
   return tables;
 }
 
-function mark(table, { columns, unique }) {
+function mark(table, { columns, unique, isBound }) {
+  if (isBound) {
+    const own = table.columns.get(key(columns[0]));
+    if (own) own.isBound = true;
+    return;
+  }
   if (unique && columns.length > 1) for (const c of columns) { const own = table.columns.get(key(c)); if (own) own.pair = columns; }
   const first = table.columns.get(key(columns[0]));
   if (!first) return;
@@ -84,12 +89,12 @@ function readSql(file, add, extra) {
       const rule = /^(?:constraint\s+\S+\s+)?(primary\s+key|unique|foreign\s+key|(?:unique\s+)?(?:key|index)|check|exclude|fulltext)\b/i.exec(part);
       if (rule) {
         const inside = /\(([^()]*(?:\(\d+\)[^()]*)*)\)/.exec(part);
-        if (/^foreign/i.test(rule[1])) later.push(() => { const c = columns.get(key(inside?.[1])); if (c) c.link = true; });
+        if (/^foreign/i.test(rule[1])) later.push(() => { const c = columns.get(key(inside?.[1])); if (c) c.link = c.isBound = true; });
         else if (inside && !/^check|^exclude/i.test(rule[1])) later.push(() => mark(table, { columns: cols(inside[1]), unique: /^(primary|unique)/i.test(rule[1]) }));
         continue;
       }
       const c = /^(["'`[]?[\w$]+["'`\]]?)\s+([\s\S]+)$/.exec(part);
-      if (c) columns.set(key(c[1]), { name: plain(c[1]), type: c[2], unique: /\bunique\b|\bprimary\s+key\b/i.test(c[2]), index: /\bunique\b|\bprimary\s+key\b/i.test(c[2]), link: /\breferences\b/i.test(c[2]), room: roomIn(c[2]), line: file.lineAt(index) });
+      if (c) columns.set(key(c[1]), { name: plain(c[1]), type: c[2], unique: /\bunique\b|\bprimary\s+key\b/i.test(c[2]), index: /\bunique\b|\bprimary\s+key\b/i.test(c[2]), link: /\breferences\b/i.test(c[2]), isBound: /\breferences\b/i.test(c[2]), room: roomIn(c[2]), line: file.lineAt(index) });
       else table.isUnclear = true;
     }
     for (const act of later) act();
@@ -97,6 +102,7 @@ function readSql(file, add, extra) {
   }
   for (const m of text.matchAll(/\bcreate\s+(unique\s+)?index\b[^;(]*?\bon\s+(?:only\s+)?([\w."'`[\]]+)[^;(]*\(((?:[^();]|\([^();]*\))*)\)/gi)) extra({ table: plain(m[2]), columns: cols(m[3].replace(/\blower\(\s*([^()]+)\)/i, '$1')), unique: Boolean(m[1]) });
   for (const m of text.matchAll(/\balter\s+table\s+(?:only\s+)?([\w."'`[\]]+)([^;]*)/gi)) {
+    for (const a of m[2].matchAll(/\badd\s+(?:constraint\s+\S+\s+)?foreign\s+key\b[^(,]*\(([^()]*)\)/gi)) extra({ table: plain(m[1]), columns: cols(a[1]), isBound: true });
     for (const a of m[2].matchAll(/\badd\s+(?:constraint\s+\S+\s+)?(primary\s+key|unique(?:\s+(?:key|index))?|key|index)\b[^(,]*\(([^()]*(?:\(\d+\)[^()]*)*)\)/gi)) extra({ table: plain(m[1]), columns: cols(a[2]), unique: /^(primary|unique)/i.test(a[1]) });
   }
 }

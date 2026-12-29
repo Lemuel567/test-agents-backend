@@ -84,7 +84,9 @@ test('private keys and open Firebase rules', async () => {
   assert.deepEqual(await list(secrets, { 'certs/server.key': pem }), ['private-key-file certs/server.key:1 confirmed']);
   assert.deepEqual(await list(secrets, { 'docs.js': "const header = '-----BEGIN PRIVATE KEY-----';\n" }), []);
   assert.deepEqual(await list(secrets, { 'firestore.rules': 'match /a/{b} {\n  allow read, write: if true;\n}\n' }), ['firebase-open-rules firestore.rules:2 confirmed']);
-  assert.deepEqual(await list(secrets, { 'firestore.rules': 'match /a/{b} {\n  allow read, write: if request.auth != null;\n}\n' }), []);
+  // Everybody can make an account, so being signed in is not enough to change what belongs to others.
+  assert.deepEqual(await list(secrets, { 'firestore.rules': 'match /a/{b} {\n  allow read, write: if request.auth != null;\n}\n' }), ['firebase-open-rules firestore.rules:2 confirmed']);
+  assert.deepEqual(await list(secrets, { 'firestore.rules': 'match /a/{b} {\n  allow read, write: if request.auth.uid == b;\n}\n' }), []);
 });
 
 test('Dockerfiles', async () => {

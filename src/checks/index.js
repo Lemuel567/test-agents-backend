@@ -11,6 +11,8 @@ import unread from './text/unread.js';
 import phone from './phone/index.js';
 import phpExact from './text/php-exact.js';
 import queries from './project/queries.js';
+import records from './project/orphans.js';
+import running from './project/first-start.js';
 import structure from './project/structure.js';
 import api from './project/api.js';
 import fitting from './project/fitting.js';
@@ -70,6 +72,8 @@ export const CODE_CHECKS = [
   { check: serverSettings, step: 'Reading the server and cloud settings', share: 1 },
   { check: tables, step: 'Reading the database tables', share: 1 },
   { check: queries, step: 'Comparing the queries with the tables', share: 1 },
+  { check: records, step: 'Looking at what is deleted together', share: 1 },
+  { check: running, step: 'Looking at what the app needs on another computer', share: 1 },
   { check: pages, step: 'Checking the pages and styles', share: 6 },
   { check: texts, step: 'Reading the messages of the app', share: 1 },
   { check: upkeep, step: 'Looking for copies and leftovers', share: 4 },

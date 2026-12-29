@@ -1,6 +1,7 @@
 // Parts of an app that must fit together, although they stand in different files: what a file hands out and what others ask for,
 // names in addresses, models that point to each other, settings, and servers that never read what the pages send.
 import { shorten } from '../js/ast.js';
+import { findNextSlips } from './next-pages.js';
 import { findMissingViews } from './views.js';
 
 const SCRIPT = /^(?:javascript|typescript)$/;
@@ -22,6 +23,7 @@ export default {
     findUnreadSettings(project, report);
     findUnreadBodies(project, report);
     findMissingViews(project, report);
+    findNextSlips(project, report);
   },
 };
 

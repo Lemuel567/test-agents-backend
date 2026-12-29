@@ -15,7 +15,9 @@ export function isSecretSetting(name) {
 // env('TYPESENSE_API_KEY', 'xyz') only fills in something for the key of another service. A filler for the app's own key would let everyone in.
 export function isDefaultSecret(name, value) {
   const isForAnother = /^(?!(?:APP|API|MY|OWN|SERVER|ADMIN|INTERNAL|SERVICE|BACKEND|MASTER|SITE|X)_)[A-Z\d]+(?:_[A-Z\d]+)*_API_?KEY$/.test(name);
-  return isSecretSetting(name) && !(isForAnother && !looksLikeSecret(value, name));
+  // 'your-secret' opens nothing at a storage service, and 'shop-test' is the database for the tests.
+  const isFiller = FROM_ANOTHER.test(name) || /(?:^|_)S3_|STORAGE/.test(name) ? /^(?:your|my)[-_ ]|^<|x{4,}|placeholder|example/i.test(value) : /(?:^|[-_])test(?:ing)?$/i.test(value) && !OWN_KEY.test(name);
+  return isSecretSetting(name) && !isFiller && !(isForAnother && !looksLikeSecret(value, name));
 }
 
 // Keys that an app signs or encrypts with itself. Those of other services come from them, so a short one is only a filler.

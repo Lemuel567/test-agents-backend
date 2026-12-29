@@ -72,6 +72,7 @@ function findSettings(project, report) {
       if (!m[3] && [`'`, '"'].some((q) => before.split(q).length % 2 === 0)) continue;
       const rest = text.slice(m.index + m[0].length, m.index + m[0].length + 120);
       if ((m[3] && SECOND_VALUE.test(rest)) || OTHER_VALUE.test(rest)) continue;
+      if (/_$/.test(name)) continue; // VITE_${name}
       if (!KNOWN_SETTINGS.test(name) && !used.has(name)) used.set(name, { file: file.path, line: file.lineAt(m.index) });
     }
   }

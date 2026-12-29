@@ -51,7 +51,7 @@ export const CORE = {
   'jsx-a11y/alt-text': ['image-no-alt'],
   'jsx-a11y/anchor-is-valid': ['fake-link', [{ aspects: ['noHref', 'invalidHref', 'preferButton'] }]],
   'jsx-a11y/anchor-has-content': ['control-no-name', [], 'likely'],
-  'jsx-a11y/heading-has-content': ['control-no-name', [], 'likely'],
+  'jsx-a11y/heading-has-content': ['empty-heading', [], 'likely'],
   'jsx-a11y/click-events-have-key-events': ['click-no-keyboard'],
   'jsx-a11y/no-static-element-interactions': ['click-no-keyboard', [{ handlers: ['onClick', 'onMouseDown', 'onMouseUp'] }]],
   'jsx-a11y/no-noninteractive-element-interactions': ['click-no-keyboard', [{ handlers: ['onClick'] }]],

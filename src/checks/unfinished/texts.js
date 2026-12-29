@@ -1,3 +1,4 @@
+import { findQuestions, hasQuestions } from '../quizzes.js';
 import { misspelledIn, speller } from './spelling.js';
 
 // Texts for people in code that makes no pages itself: messages of a server, strings of a phone app, and lists with translations into English
@@ -31,9 +32,12 @@ function findMisspelled(project, report) {
 
 export default {
   id: 'texts',
-  surface: 'Messages and lists of texts',
-  fields: ['completeness'],
+  surface: 'Messages, questions and lists of texts',
+  fields: ['completeness', 'reliability'],
   notApplicable: 'The texts of this app stand in its pages and scripts.',
-  applies: (project) => project.files.some(reads),
-  run: ({ project, report }) => findMisspelled(project, report),
+  applies: (project) => project.files.some(reads) || project.all.some(hasQuestions),
+  run({ project, report }) {
+    findMisspelled(project, report);
+    findQuestions(project, report);
+  },
 };

@@ -8,6 +8,10 @@ import { findMissingPictures } from '../unfinished/pictures.js';
 import { findStranded } from '../unfinished/one-browser.js';
 import { findOpenSignIns } from '../unfinished/sign-in.js';
 import { examineAttributes, findOwnDisk } from './attributes.js';
+import { examineContents, findSameTitles } from './contents.js';
+import { examineTemplate, findNeverShown, isPythonTemplate } from './frames.js';
+import { findMissingLibraries } from './libraries.js';
+import { examineLooks } from './looks.js';
 import { comparePages, scriptsOf } from './page-scripts.js';
 import { examinePage, parsePage, phonePages, textOf, withoutTemplateCode } from './examine.js';
 
@@ -104,7 +108,11 @@ export default {
       const isWoven = isTemplate || WOVEN.test(file.path) || WOVEN_IN.test(file.text);
       const wiring = wiringOf(file, project, { isTemplate: isWoven });
       const parts = examineParts(page, hit, { file, project, wiring, isTemplate: isWoven, hasServer, answers });
-      if (/^(?:html|template|php)$/.test(file.lang)) examineAttributes(page, hit, { isTemplate });
+      if (/^(?:html|template|php)$/.test(file.lang)) {
+        examineAttributes(page, hit, { isTemplate });
+        examineContents(page, hit, { isTemplate, isWoven: isWoven && WOVEN_IN.test(file.text), usesScripts: /<script\b/i.test(file.text) });
+      }
+      if (isPythonTemplate(file, project)) examineTemplate(file, project, hit);
       if (/^(?:html|template|php)$/.test(file.lang)) withScripts.push({ project, file, page, isTemplate: isWoven || file.lang !== 'html', isUnsure: wiring.isUnsure, hasOthers: wiring.others.length > 0, hasImportMap: /<script\b[^>]*\bimportmap\b/i.test(file.text), scripts: scriptsOf(file, project, (source) => findScript(source, file, project)) });
       examinePage(page, hit, { isTemplate, isSpa, hasIconFile, isInApp: inApp(file), path: file.path, isDeadLink: parts.isDeadLink });
       const empty = (file.lang === 'html' ? whyEmpty(file.text, page, { hasScripts: project.packages.length > 0 }) : null) ?? (isTemplate ? whyNothingAdded(file.text, { isFrame: takenOver(project).has(file.name) }) : null);
@@ -126,6 +134,10 @@ export default {
     findMissingPictures(project, report);
     findOwnDisk(project, report);
     comparePages(project, withScripts, report);
+    findNeverShown(project, report);
+    findMissingLibraries(project, withScripts, report);
+    findSameTitles(project, withScripts, report);
+    examineLooks(project, withScripts, report);
   },
 };
 

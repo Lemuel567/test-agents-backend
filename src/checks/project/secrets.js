@@ -1,8 +1,8 @@
 // Looks for passwords and keys in every text file, including settings files and finished bundles.
 import { KEY_PATTERNS } from '../../engine/mask.js';
 import { HARMLESS_NAME, isEasyKey, isSamplePassword, looksLikeSecret, SECRET_FIELD } from '../secret-shapes.js';
-import { replaceComments } from '../text/reading.js';
 import { reportFirstAccounts } from '../first-accounts/index.js';
+import { readFirebaseRules } from './firebase-rules.js';
 
 const DB_URL = /\b(postgres(?:ql)?|mysql2?|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|cockroachdb):\/\/([^\s:/@'"`<>{}$]+):([^\s@'"`]+)@([^\s/'"`?]+)/gi;
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.(eyJ[A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]{16,}/g;
@@ -49,7 +49,7 @@ export default {
       findKeys(file, project, report);
       if (file.lang === 'env') readEnv(file, project, report);
       else if (CONFIG_LANGS.has(file.lang) && !NOT_CONFIG.test(file.path) && !NO_SECRETS.test(file.path) && !file.isTest) readConfig(file, project, report);
-      if (/(^|\/)(firestore|storage|database)\.rules(\.json)?$/.test(file.path)) readFirebaseRules(file, report);
+      if (/(^|\/)(firestore|storage|database)\.rules(\.json)?$/.test(file.path)) readFirebaseRules(file, project, report);
     }
     reportFirstAccounts(project, report);
   },
@@ -154,13 +154,4 @@ function readConfig(file, project, report) {
     const connection = /\b(?:password|pwd)\s*=\s*([^;"']{4,})/i.exec(text);
     if (connection && /(server|data source|host)\s*=/i.test(text) && looksLikeSecret(connection[1], 'password')) report({ rule: 'database-password-in-url', file: file.path, line: i + 1, certainty: 'confirmed', note: 'Connection text with a password', secrets: [connection[1]] });
   });
-}
-
-function readFirebaseRules(file, report) {
-  const text = replaceComments(file.text, /\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, ' '));
-  for (const m of text.matchAll(/\ballow\s+([\w,\s]{1,200}?)(?::\s*if\s+true\s*)?;/g)) if (/read|write|create|update|delete/.test(m[1])) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `${m[1].trim().replace(/\s+/g, ' ')} is allowed for everyone` });
-  for (const m of text.matchAll(/request\.time\s*<\s*timestamp\.date\((\d{4}),\s*(\d+),\s*(\d+)\)/g)) {
-    if (new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))) > new Date()) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `Test mode: open to everyone until ${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` });
-  }
-  if (file.name.endsWith('.json')) for (const m of text.matchAll(/"\.(read|write)"\s*:\s*"?true"?/g)) report({ rule: 'firebase-open-rules', file: file.path, line: file.lineAt(m.index), certainty: 'confirmed', note: `Everyone can ${m[1]}` });
 }

@@ -11,6 +11,7 @@ import { browserRules } from './browser.js';
 import { browserLoginRules } from './browser-logins.js';
 import { givenAwayRules } from './given-away.js';
 import { bugRules, labelRules, reactRules } from './bugs.js';
+import { contentRules } from './contents.js';
 import { commonRules } from './common.js';
 import { copyRules } from './copies.js';
 import { CORE, NOT_FOR_TYPESCRIPT, noteFor } from './core.js';
@@ -30,15 +31,19 @@ import { serverSlipRules } from './server-slips.js';
 import { pageSlipRules } from './page-slips.js';
 import { serverRules } from './server.js';
 import { sideOf, usesReact } from './side.js';
+import { settingRules } from './settings.js';
 import { slipRules } from './slips.js';
+import { smallSlipRules } from './small-slips.js';
 import { conditionRules } from './conditions.js';
 import { createTaint } from './taint.js';
 import { tooSoonRules } from './too-soon.js';
+import { unansweredRules } from './unanswered.js';
 import { wholeListRules } from './whole-lists.js';
 import { scriptsIn } from './scripts.js';
 import { unfinishedRules } from '../unfinished/react.js';
 import { routeRules } from '../unfinished/routes.js';
 import { pictureRules } from '../unfinished/pictures.js';
+import { nextRules } from '../project/next-pages.js';
 import { signInRules } from '../unfinished/sign-in.js';
 import { noWiring, wiringRules } from '../unfinished/wiring.js';
 
@@ -92,10 +97,10 @@ const plugin = {
         }];
         if (!file.isTest) {
           parts.push(commonRules(env), randomRules(env), bugRules(env), integrityRules(env), copyRules(env), patternRules(env), slipRules(env), earlyRules(env), arrivalRules(env), serverSlipRules(env), conditionRules(env), tooSoonRules(env));
-          parts.push(handoverRules(env), routeRules(env), handedOutRules(env), wholeListRules(env));
+          parts.push(handoverRules(env), routeRules(env), handedOutRules(env), wholeListRules(env), smallSlipRules(env), nextRules(env));
           if (side !== 'browser') parts.push(serverRules(env), logicRules(env), habitRules(env), onceRules(env));
           if (usesReact(file, project)) parts.push(reactSlipRules(env));
-          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env), pageSlipRules(env));
+          if (side !== 'server') parts.push(browserRules(env), reactRules(env), labelRules(env), contentRules(env), settingRules(env), unansweredRules(env), wiringRules(env), unfinishedRules(env), signInRules(env), pictureRules(env), givenAwayRules(env), browserLoginRules(env), pageSlipRules(env));
         }
         return mergeVisitors(parts);
       },
