@@ -12,7 +12,7 @@ const NAMED = new RegExp(String.raw`(?<![\w-])${LABEL}${IS}["'“‘\`(]?(${NAME
 // admin@shop.com / admin123, or admin:admin123. In "Demo: admin@shop.com", the second part is a name.
 const PAIR = new RegExp(String.raw`(?<![\w@./:-])(${NAME})\s*(?:\/|\||:|–|,|\band\b)\s*(?:${WORD}\s*[:=]?\s*)?["'“‘\`]?(?![\w.+-]{1,40}@[\w-]{1,40}\.)([^\s"'”’\`<>/|,]{4,40})`, 'gi');
 const ABOUT_ACCOUNTS = /\b(?:demo|test|sample|default|dummy|trial|guest|try|use|admin)\b[^.!?]{0,60}\b(?:account|log-?in|credential|user|access|sign-?in|password|admin)|\b(?:credentials?|log-?in (?:details|info|with|as|using)|sign-?in (?:with|as|using))\b|\bdemo\b/i;
-const NO_PASSWORD = /^(?:[*•·x.…_-]+|.*(?:[{}[\]<>]|\.\.\.|https?:).*|(?:your|enter|my|the|new|old|some)[_-]?\w*|.*(?:_here|required|optional|forgot|minimum|characters?|example\.com).*)$/i;
+const NO_PASSWORD = /^(?:[*•·x.…_-]+|\$\w*(?:pass|pwd)\w*|.*(?:[{}[\]<>]|\.\.\.|https?:).*|(?:your|enter|my|the|new|old|some)[_-]?\w*|.*(?:_here|required|optional|forgot|minimum|characters?|example\.com).*)$/i;
 
 // label.password, form.login.password: where a translated text is found
 const IS_KEY = /^[a-z][a-zA-Z]*(?:[._][a-zA-Z]+)*[._](?:passw(?:or)?d|pwd|pass|label|title|text|placeholder|hint)$/;
@@ -51,11 +51,17 @@ export const isPowerful = (name) => POWER.test(name) || /admin/i.test(name);
 // What the report says about it. The password itself never appears there.
 export const noteOn = (name, where) => `${where}${isPowerful(name) ? ', for an account that may do more than others' : ''}`;
 
+// A page that teaches something shows pieces of programs: password: password, or WHERE password = '$password'. Nobody can sign in with these.
+const IS_PROGRAM = /[{};]|=>|\$\w|\b(?:SELECT|INSERT|UPDATE|WHERE|HTTP\/\d|curl|function|const|var|def|class|import|return)\b|&\w+=/;
+const isSample = (node) => /^(?:pre|code|samp)$/.test(node.nodeName) && IS_PROGRAM.test(allText(node));
+const allText = (node) => (node.nodeName === '#text' ? node.value : (node.childNodes ?? []).map(allText).join(''));
+
 // The text as people see it: a new line or a new cell does not run into the word before it.
 const INLINE = /^(?:b|i|em|strong|span|code|a|small|mark|kbd|u|font|sup|sub)$/;
 function seenText(node) {
   if (node.nodeName === '#text') return node.value;
   if (/^(?:script|style|template|noscript)$/.test(node.nodeName)) return '';
+  if (isSample(node)) return ' … ';
   const inside = (node.childNodes ?? []).map(seenText).join('');
   return INLINE.test(node.nodeName) ? inside : ` ${inside} `;
 }

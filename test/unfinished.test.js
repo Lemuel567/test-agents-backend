@@ -211,9 +211,14 @@ cases([
       { 'index.html': page('<p>We look for “Lorem ipsum”, links to nowhere and other leftovers.</p>') },
       { 'names.js': "export const kinds = ['placeholder', 'button1', 'button2'];\ndocument.title = kinds[0];\n" },
       { 'docs/lorem.md': 'Lorem ipsum dolor sit amet is used by designers.\n', 'index.html': page('<h1>Corner shop</h1>') },
+      // Usual headings and names of fields, and the buttons of an editor
+      { 'index.html': page('<h3>Description</h3><p>Bread with nuts.</p><h3>Description</h3><p>Bread with seeds.</p>') },
+      { 'src/Shop.jsx': part('<form onSubmit={save}><label>Description<textarea name="a" /></label><Field label="Description"><textarea name="b" /></Field><button>Save</button></form>', 'const save = (e) => { e.preventDefault(); send(new FormData(e.target)); };') },
+      { 'src/Shop.jsx': part('{buttons.map((b) => <button key={b.title} title={b.title} onClick={() => format(b.as)}>{b.icon}</button>)}', "const buttons = [{ title: 'Heading 1', icon: 'H1', as: 'h1' }, { title: 'Heading 2', icon: 'H2', as: 'h2' }];") },
     ],
     flawed: [
       { 'index.html': page('<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p>') },
+      { 'index.html': page('<h2>Heading 1</h2><p>Bread</p><h2>Heading 2</h2><p>Milk</p>') },
       { 'index.html': page('<p>Your text here</p>') },
       { 'index.html': page('<p>Call us: 123-456-7890 or write to info@example.com</p>') },
       { 'index.html': page('<p>shoes</p>'.repeat(12)) },

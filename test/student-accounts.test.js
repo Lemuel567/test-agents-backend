@@ -45,6 +45,10 @@ cases([
       { 'src/Login.test.jsx': line("import Login from './Login';", "test('logs in', () => { type('admin@example.com', { password: 'admin123' }); });"), 'src/Login.jsx': page(`  return ${form};`) },
       { 'login.html': '<form method="post"><label>Email <input name="email" placeholder="you@example.com"></label><label>Password <input type="password" name="password" placeholder="Password"></label><button>Log in</button></form>' },
       { 'help.html': '<p>Your password: choose something long, for example four words.</p><p>Email: support@example.com</p>' },
+      // A page that teaches something shows pieces of programs.
+      { 'lesson.html': '<h1>Signing in</h1><p>This demo looks for a user with the username and password:</p><pre>SELECT * FROM accounts WHERE username = \'$username\' AND password = \'$password\'</pre>' },
+      { 'lesson.html': '<h1>Signing in</h1><p>This demo saves the password of a user as it is:</p><pre>var user = {\n    userName: userName,\n    lastName: lastName,\n    password: password // from the form\n};</pre>' },
+      { 'api.html': '<h2>Try it: add a user</h2><pre>POST /users HTTP/1.1\nHost: localhost\n\nusername=john&password=hunting4trees&firstname=John</pre>' },
     ],
     flawed: [
       { 'src/Login.jsx': page("  const fill = (who) => { if (who === 'admin') { setEmail('admin@quiz.com'); setPassword('hunting4trees'); } };", `  return <div>${form}<button onClick={() => fill('admin')}>Demo admin</button></div>;`) },
@@ -54,6 +58,8 @@ cases([
       { 'src/Login.jsx': page("  const demo = [{ label: 'Admin', email: 'admin@quiz.com', password: 'hunting4trees' }];", `  return <div>${form}{demo.map((d) => <button key={d.email} onClick={() => { setEmail(d.email); setPassword(d.password); }}>{d.label}</button>)}</div>;`) },
       { 'login.php': line('<form method="post"><input name="email"><input type="password" name="password"><button>Log in</button></form>', '<p>Username: <b>admin</b><br>Password: <b>hunting4trees</b></p>') },
       { 'login.html': '<form method="post"><input name="email" value="admin@quiz.com"><input type="password" name="password" value="hunting4trees"><button>Log in</button></form>' },
+      { 'start.html': '<h2>How to try it</h2><p>The login details:</p><pre>username: admin\npassword: hunting4trees</pre>' },
+      { 'start.html': '<h2>How to try it</h2><p>Sign in with <code>admin@quiz.com</code> / <code>hunting4trees</code></p>' },
     ],
   },
   {

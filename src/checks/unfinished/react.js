@@ -267,7 +267,8 @@ export function unfinishedRules({ src, hit, taint, text, project, file }) {
     if (isShown || /\S\s+\S/.test(said) || /^[A-Z][a-z]+$/.test(said)) spell(node, said);
     const filler = isShown || /\S\s+\S/.test(said) ? fillerIn(said) : null;
     if (filler) hit('placeholder-text', node, isShown || filler.name === 'Lorem ipsum' ? 'confirmed' : 'likely', filler.name ? `${filler.name}: "${filler.found}"` : `"${filler.found}"`);
-    else if (genericIn(said) && (isShown || /^[A-Z]/.test(said.trim()))) generic.push({ node, said: said.trim() });
+    // An editor calls its buttons "Heading 1" and "Heading 2".
+    else if (genericIn(said) && (isShown || (/^[A-Z]/.test(said.trim()) && !/^heading \d$/i.test(said.trim())))) generic.push({ node, said: said.trim() });
   }
 
   const forms = [];

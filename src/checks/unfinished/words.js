@@ -22,7 +22,7 @@ const FILLER = [
 ];
 
 // These are only filler when they come more than once: a table may well have a column "Product name".
-const GENERIC = /^\s*(?:(?:company|brand|product|service|project|card|section|page|post|blog|article|item|feature|slide|tab|category|course|event|team member|client|customer) (?:name|title|description|heading|text)(?: \d+)?|(?:menu item|menu|feature|service|item|product|link|title|heading|subheading|column|slide|section|card|button|project|post|article|image|category|client|testimonial) ?(?:#|no\.? ?)?(?:\d+|one|two|three|four|x)|(?:heading|subheading|description|john doe|jane doe|first last|some text))\s*[.!:]?\s*$/i;
+const GENERIC = /^\s*(?:(?:company|brand|product|service|project|card|section|page|post|blog|article|item|feature|slide|tab|category|course|event|team member|client|customer) (?:name|title|description|heading|text)(?: \d+)?|(?:menu item|menu|feature|service|item|product|link|title|heading|subheading|column|slide|section|card|button|project|post|article|image|category|client|testimonial) ?(?:#|no\.? ?)?(?:\d+|one|two|three|four|x)|(?:heading|subheading|john doe|jane doe|first last|some text))\s*[.!:]?\s*$/i;
 export const genericIn = (text) => GENERIC.test(text);
 
 // "Enter a valid email, like name@example.com" helps people. It is no forgotten address.
