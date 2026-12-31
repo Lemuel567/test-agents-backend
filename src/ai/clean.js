@@ -84,6 +84,8 @@ export function clean(file, { secrets = [], people = new Map() } = {}) {
   if (file.lang === 'sql') rows = withoutTableRows(rows);
   if (/^(html|template|php|vue|svelte|astro)$/.test(file.lang)) rows = withoutStyles(rows);
   if (file.isCode) rows = withoutLongLists(rows);
+  // PHP sends such a line to the visitor. Without this note, nothing would show that it is there.
+  if (/^(?:[ \t]*\r?\n)+[ \t]*<\?php/.test(file.text)) rows.unshift({ line: 1, text: '(This file begins with an empty line, before <?php)' });
   for (const row of rows) {
     if (row.text.length > 40) for (const [find, put] of STYLING) row.text = row.text.replace(find, put);
     if (row.text.length > LONGEST_ROW) row.text = `${row.text.slice(0, LONGEST_ROW)}…`;

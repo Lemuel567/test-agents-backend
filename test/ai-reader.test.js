@@ -7,6 +7,7 @@ import { clean } from '../src/ai/clean.js';
 import { createQuestions } from '../src/ai/questions.js';
 import { fairShare, readWithAi } from '../src/ai/reader.js';
 import { AiProblem } from '../src/ai/service.js';
+import { isCovered, isOneTopic, topicOf } from '../src/ai/topics.js';
 import { buildReport } from '../src/engine/report.js';
 import { RULES } from '../src/rules/index.js';
 import { makeProject } from './helpers.js';
@@ -288,7 +289,7 @@ test('a problem with the model never costs the rest of the report', async () => 
   const found = [flaw(), flaw({ line: '  res.json(order);', title: 'The answer holds too much', severity: 'low' }), flaw({ line: 'app.listen(3000);', title: 'The port may be taken', certain: false })];
   const unchecked = await read(project, [{ flaws: found }, undefined, new AiProblem('used-up', 'The free limit is used up.')]);
   assert.deepEqual(unchecked.hits.map((h) => [h.title, h.certainty, h.note]), [['Everyone can read every order', 'potential', 'The AI model did not check this a second time']]);
-  assert.deepEqual((await read(project, [{ flaws: found }, undefined, yes(1, 2, 3)])).hits.map((h) => [h.certainty, h.note]), [['likely', undefined], ['likely', undefined], ['likely', undefined]]);
+  assert.deepEqual((await read(project, [{ flaws: found }, undefined, yes(1, 2, 3)])).hits.map((h) => [h.certainty, h.note]), [['likely', undefined], ['likely', undefined], ['potential', undefined]]);
   const broken = await read(project, [new AiProblem('broken', 'No good answer.'), { flaws: [flaw()] }, yes(1, 2)], { hits });
   assert.deepEqual([broken.hits.at(-1).certainty, broken.run.status, broken.run.why], ['likely', 'partial', 'The AI model some-model did not finish. No good answer.']);
   const slow = await read(project, [new AiProblem('slow', 'The AI model took too long.'), { flaws: [flaw()] }, yes(1, 2)], { hits });
@@ -316,6 +317,82 @@ test('a small model is asked to think briefly', async () => {
   assert.deepEqual(asked.map((q) => /\n\nThink briefly\. [^\n]+\n\nAnswer only with JSON/.test(q.text)), [true, true, true]);
   const { asked: large } = await read(project, [{ flaws: [flaw()] }, undefined, yes(1)]);
   assert.ok(!large.some((q) => /Think briefly/.test(q.text)));
+});
+
+test('what a small model finds is always to be checked by hand', async () => {
+  const project = makeProject({ 'server.js': SERVER });
+  const certainty = async (more) => (await read(project, [{ flaws: [flaw()] }, undefined, yes(1)], more)).hits.map((h) => h.certainty);
+  assert.deepEqual([await certainty({ isBrief: true }), await certainty({})], [['potential'], ['likely']]);
+});
+
+test('a topic holds what means the same flaw, and nothing else', () => {
+  const same = {
+    'csrf-off': ['Missing CSRF protection on login form', 'No CSRF token in the delete form', 'Forged requests can change the profile'],
+    'login-no-rate-limit': ['No login attempt lockout', 'Passwords can be guessed without a limit', 'No rate limiting on the login', 'Sign-in has no brute-force protection'],
+    'no-password-reset': ['No password reset mechanism', 'Password reset functionality missing', 'There is no way to get a new password', 'People who forgot their password cannot get back in'],
+    'no-account-deletion': ['No account deletion endpoint', 'People cannot delete their own account'],
+    'email-not-verified': ['Email addresses are never verified', 'No confirmation that an email belongs to the person'],
+    'weak-login-cookie': ['Session cookie lacks security flags', 'Session cookie not configured as Secure or HttpOnly'],
+    'debug-mode-on': ['Debug mode enabled in production'],
+    'time-limit-in-browser': ['No server-side time limit enforcement on exam submit', 'The exam timer runs only in the browser', 'Answers are accepted after the deadline'],
+    'no-password-rule': ['No password complexity enforcement beyond length', 'Weak passwords are accepted'],
+    'login-reveals-users': ['The login tells which names exist', 'User enumeration at the login'],
+    'hardcoded-secret': ['Hard‑coded secret key', 'Default admin password in the seed file'],
+    'sql-injection': ['SQL injection in the search', 'The query is built by joining strings'],
+    'xss-from-input': ['Unescaped comments are shown – XSS risk'],
+    'race-on-balance': ['Stock race condition', 'No stock check at checkout', 'Two people can book the last seat at the same time'],
+    'error-details-leak': ['Database errors are shown with internal details'],
+  };
+  for (const [rule, titles] of Object.entries(same)) for (const title of titles) assert.ok(topicOf(title)?.rules.includes(rule), `${rule}: ${title} → ${topicOf(title)?.rules[0]}`);
+  for (const title of [
+    'No rate limiting on exam submission', 'No email format validation', 'Everyone can read every order', 'A new exam can be started while another is unfinished', 'Password reset tokens never expire', 'Reset codes can be guessed without a limit',
+    'No check who deletes an account', 'Anyone can delete the accounts of others', 'Deleting an account leaves its posts behind', 'The old password is not asked for when it is changed', 'Order confirmation emails are never sent', 'The trace of an order is lost',
+    'The timer keeps running on the next page', 'Debug output fills the log', 'No message when the login fails', 'The cookie banner cannot be closed', 'Login time is shown in the wrong time zone', 'The error message stays after a new try',
+  ]) assert.equal(topicOf(title), null, `${title} → ${topicOf(title)?.rules[0]}`);
+  const at = (title, line, file = 'a.js') => ({ title, file, line });
+  const hits = [{ rule: 'login-no-rate-limit', file: 'login.js', line: 3 }, { rule: 'sql-injection', file: 'a.js', line: 20 }];
+  assert.deepEqual([isCovered('No login attempt lockout', at('', 90), hits), isCovered('SQL injection in the search', at('', 25), hits), isCovered('SQL injection in the search', at('', 90), hits), isCovered('SQL injection in the search', at('', 25, 'b.js'), hits)], [true, true, false, false]);
+  assert.deepEqual([isOneTopic('No CSRF token', 'Forged requests are possible'), isOneTopic('XSS in the name', 'XSS in the comment'), isOneTopic('Debug mode is on', 'No CSRF token'), isOneTopic('A', 'A')], [true, false, false, false]);
+});
+
+test('what SENTINEL found itself is not reported again by the model, whatever words and line it chooses', async () => {
+  const project = makeProject({ 'server.js': LOGIN, 'pages/login.html': '<form method="post" action="/login"><input name="name"></form>\n' });
+  const hits = [own({ rule: 'login-no-rate-limit', line: 15 })];
+  const lockout = flaw({ line: 'app.listen(3000);', kind: 'login', title: 'No login attempt lockout' });
+  const { asked } = await read(project, [{ flaws: [lockout, noReset] }, { flaws: [atLogin({ title: 'Brute-force of passwords is not prevented' })] }, yes(1, 2)], { hits });
+  assert.deepEqual([...asked[2].text.matchAll(/^Claim \d+: ([^.]+)/gm)].map((m) => m[1]), [RULES['login-no-rate-limit'].title, 'There is no way to get a new password']);
+  // Without that finding, it counts once.
+  const { hits: found } = await read(project, [{ flaws: [lockout, noReset] }, { flaws: [atLogin({ title: 'Brute-force of passwords is not prevented' })] }, yes(1, 2, 3)]);
+  assert.deepEqual(found.map((h) => h.title), ['No login attempt lockout', 'There is no way to get a new password']);
+});
+
+test('of several claims about one thing in the whole app, the worst one counts, and it keeps its name', async () => {
+  const project = makeProject({ 'server.js': LOGIN, 'pages/login.html': '<form method="post" action="/login"><input name="name"></form>\n', 'pages/join.html': '<form method="post" action="/join"><input name="name"></form>\n' });
+  const forged = (more) => flaw({ kind: 'input', severity: 'medium', ...more });
+  const pages = [forged({ file: 'pages/login.html', line: '<form method="post" action="/login"><input name="name"></form>', title: 'Missing CSRF protection on login form' }), forged({ file: 'pages/join.html', line: '<form method="post" action="/join"><input name="name"></form>', title: 'Missing CSRF protection on the sign-up' })];
+  const { hits } = await read(project, [{ flaws: [...pages, forged({ line: 'app.listen(3000);', title: 'No CSRF protection at all', severity: 'high' })] }, undefined, yes(1, 2, 3)]);
+  assert.deepEqual(hits.map((h) => [h.title, h.file, h.severity]), [['No CSRF protection at all', 'server.js', 'high']]);
+  const { findings: earlier } = buildReport({ project, site: null, hits, runs: [], notes: [], target: 'shop.zip', durationMs: 1 });
+  // When the second look refuses one of them, the others still count.
+  const but = (number) => ({ answers: yes(1, 2, 3).answers.map((a) => (a.number === number ? { ...a, verdict: 'false' } : a)) });
+  assert.deepEqual((await read(project, [{ flaws: pages }, undefined, but(1)])).hits.map((h) => h.title), ['Missing CSRF protection on the sign-up']);
+  const { hits: again } = await read(project, [{ flaws: pages }, undefined, yes(1, 2)], { earlier });
+  assert.deepEqual(again.map((h) => [h.title, h.file, h.group]), [['Missing CSRF protection on login form', 'server.js', hits[0].group]]);
+  // Now SENTINEL finds it by itself. Then the model's finding from the last time is not needed any more.
+  assert.deepEqual((await read(project, [undefined, undefined, yes(1)], { earlier, hits: [own({ rule: 'csrf-off', line: 2 })] })).hits.map((h) => h.rule), ['csrf-off']);
+});
+
+test('a claim about what SENTINEL has hidden is not about the app', () => {
+  const part = partOf({ 'server.js': SERVER });
+  const line = "app.listen(3000);";
+  const { claims, lost } = readFound({ flaws: [flaw({ line, kind: 'breaks', title: 'The header has a wrong name', why: 'The code sends a header named "•••• (hidden)", which nobody knows.' }), flaw({ line, kind: 'secret', title: 'The password of the database is in the code', why: 'It stands there as "•••• (hidden)".' })] }, part);
+  assert.deepEqual([claims.map((c) => c.kind), lost], [['secret'], 1]);
+});
+
+test('an empty line before <?php can be seen by the model', () => {
+  const rows = (text) => clean(fileOf('login.php', text)).map((r) => [r.line, r.text]);
+  assert.deepEqual(rows('\r\n<?php\r\nsession_start();\r\n'), [[1, '(This file begins with an empty line, before <?php)'], [2, '<?php'], [3, 'session_start();']]);
+  assert.deepEqual(rows('<?php\n\nsession_start();\n'), [[1, '<?php'], [3, 'session_start();']]);
 });
 
 test('when somebody stops the check, the reader stops as well', async () => {

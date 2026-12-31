@@ -168,7 +168,7 @@ Know this before you start:
 
 ### With a model on your own computer
 
-Then the code stays on your computer. It needs a strong one: at least 16 GB of memory, better a graphics card with that much. Without such a card, reading a small app takes between half an hour and two hours.
+Then the code stays on your computer. It needs a strong one: at least 16 GB of memory, better a graphics card with that much. Without such a card, reading a small app takes between half an hour and two hours. And a small model adds little to what the rules find, see [the numbers](#with-an-ai-model).
 
 1. Install [Ollama](https://ollama.com) and get a model: `ollama pull gpt-oss:20b`
 2. Open the settings of Ollama and set the context length to at least 32k. Otherwise the model only sees the beginning of an app.
@@ -192,7 +192,8 @@ Other programs and services work too, as long as they understand the common form
 An AI model can be wrong and can make things up. So:
 
 - Each flaw has to point to a line that is really in the app. Otherwise it is left out.
-- The model gets everything a second time and has to say what holds. What it agrees with is marked "Likely", what it is not sure about "Check by hand", and the rest is left out. Nothing that only an AI model found is called "Confirmed" or "Critical".
+- What the rules of SENTINEL have found already is left out, also when the model says it in other words.
+- The model gets everything a second time and has to say what holds. What it takes back is left out. What it still agrees with is marked "Likely" if the code that it saw is enough to tell, and "Check by hand" if not. From a model on your own computer, everything is marked "Check by hand". Nothing that only an AI model found is called "Confirmed" or "Critical".
 - Sometimes the second look is not possible, for example because the free limit is used up. Then only the flaws count about which the model was sure, and the report says at each of them that the second look is missing.
 - It also looks at the serious findings of the rules. Its opinion stands next to them and can make SENTINEL a little more or less sure. It never hides one.
 
@@ -250,6 +251,21 @@ And how often is a serious warning right? In 17 student apps that SENTINEL had n
 | 10 other student apps, after fixing what the first ones showed | 89 | 7 | 10 |
 
 So in a small app, almost 9 of 10 serious warnings are right. Two of the apps gave more than half of the warnings, because they repeat the same mistake in many places. The causes of the 22 wrong ones are fixed now. That is no new exam either.
+
+### With an AI model
+
+An AI model read four of these student apps as well. It was a small free one (gpt-oss-20b) on a computer without a graphics card. Each of its 25 findings was compared with the code:
+
+| What the model found | Findings |
+|---|---|
+| Real flaws that the rules had missed | 2 |
+| Flaws that the rules had found already | 10 |
+| Arguable | 4 |
+| Wrong | 9 |
+
+So a small model adds little. In these four apps, the rules had missed 9 flaws from the list, and the model found none of them. Since then, SENTINEL leaves out what its rules have found already, and marks everything from a model on your own computer "Check by hand".
+
+The models of Google are larger. They were not measured, because that needs a key from Google.
 
 ## What it does with an app
 

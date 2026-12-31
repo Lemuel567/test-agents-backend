@@ -16,11 +16,13 @@ const HIDDEN = {
     `mysql.createConnection({ host: 'db', user: 'app', password: '${W}' });`, `mongoose.connect('mongodb+srv://boss:${W}@cluster0.example.mongodb.net/shop');`, `new Sequelize('shop', 'app', '${W}', { dialect: 'mysql' });`,
     `if (req.body.pin === '${W}') res.json({ ok: true });`, `auth: { user: 'x@example.com', pass: '${W}' }`, `app.use(session({ secret: '${W} is my long secret', resave: false }));`, `const users = [{ name: 'ama', pw: '${W}' }];`,
     `const hash = bcrypt.hashSync('${W}', 10);`, `const PASSCODE = '${W}'; const adminPass = '${W}';`, `const token = jwt.sign({ id }, '${W}', { expiresIn: '1h' });`, `if (u === 'admin' && p === '${W}') open();`,
+    `save({ token: TOKEN, "password": "${W}" });`, `config.set("mail", "password", "${W}");`, `const row = ["ama", "password", "${W}", "student"];`, `if (safeEqual(password, "${W}")) open();`,
     `const LOGINS = { "admin": "${W}", "guest1": "${W}" };`, `await signInWithEmailAndPassword(auth, 'x@example.com', '${W}');`, `fetch('/api?user=app&password=${W}')`, `app.use(cookieParser('${W}'));`, `const db = connect(process.env.DB_PASS || "${W}");`,
   ],
   python: [
     `conn = psycopg2.connect("dbname=shop user=app password=${W} host=db")`, `app.config["SECRET_KEY"] = "${W}-secret-key"`, `URI = 'mysql+pymysql://app:${W}@localhost/shop'`, `server.login("shop@example.com", "${W}")`,
     `User.objects.create_superuser('admin', 'admin@example.com', '${W}')`, `User(username="admin", password=generate_password_hash("${W}"))`, `db = pymysql.connect("localhost", "app", "${W}", "shop")`, `key = os.getenv("DB_PASS", "${W}")`,
+    `self.assertNotEqual(ama.password, '${W}')`,
   ],
   java: [`DriverManager.getConnection("jdbc:mysql://localhost/shop", "app", "${W}");`, `static final String DB_PASSWORD = "${W}"; String pwd = "${W}";`, `new SecretKeySpec("${W}".getBytes(), "AES");`, `auth.withUser("ama").password("{noop}${W}")`],
   csharp: [`string s = "Server=.;Database=shop;User Id=sa;Password=${W};";`, `string s = "Data Source=db;Initial Catalog=shop;uid=sa;pwd=${W}";`, `await users.CreateAsync(user, "${W}");`, `var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes("${W}"));`],
@@ -28,7 +30,7 @@ const HIDDEN = {
   sql: [`CREATE USER 'app'@'%' IDENTIFIED BY '${W}';`, `CREATE ROLE app LOGIN PASSWORD '${W}';`],
   html: [`<input type="password" value="${W}">`, `<input value="${W}" name="p" type="password">`, `<script>const adminPassword = "${W}";</script>`],
   xml: [`<password>${W}</password>`, `<property name="hibernate.connection.password">${W}</property>`, `<add connectionString="Server=.;User Id=sa;Password=${W}" />`],
-  yaml: [`password: ${W}`, `      - MYSQL_PASSWORD=${W}`, `  PGPASSWORD: ${W}`],
+  yaml: [`password: ${W}`, `password:\n  ${W}\nport: 80`, `secret: |\n    ${W}`, `      - MYSQL_PASSWORD=${W}`, `  PGPASSWORD: ${W}`],
   shell: [`mysqldump -u root -p${W} shop > backup.sql`, `sshpass -p '${W}' ssh app@db`, `curl -u app:${W} https://example.com/`, `PGPASSWORD=${W} psql shop`],
   docs: [
     `Login: admin / ${W}`, `The admin password is ${W}.`, `**Password:** \`${W}\``, `- Teacher: teacher@example.com / ${W}`, `| Role | Email | Password |\n|---|---|---|\n| Admin | admin@example.com | ${W} |\n| Guest | guest@example.com | ${W} |`,
@@ -41,6 +43,25 @@ for (const [lang, lines] of Object.entries(HIDDEN)) {
     for (const line of lines) assert.ok(!maskFor(lang)(line).includes(W), `still readable: ${maskFor(lang)(line)}`);
   });
 }
+
+test('a plain word is hidden too, where it is a password', () => {
+  for (const line of [`if (strcmp($password, "student") === 0) open();`, `config.set("mail", "password", "sunshine");`, `const row = ["ama", "password", "sunshine", "x"];`, `const isIt = password === "student";`, `save({ secret: SECRET, "password": "phone" });`]) {
+    assert.match(maskFor('javascript')(line), /•••• \(hidden\)/, line);
+  }
+});
+
+test('names beside a password stay readable, so that an AI model does not take them for a mistake', () => {
+  const same = (lang, line) => assert.equal(maskFor(lang)(line), line);
+  for (const line of [
+    `headers: { "X-CSRFToken": window.CSRF_TOKEN,\n "X-Requested-With": "fetch" }`, `const messages = { "auth/wrong-password": "Wrong email or password",\n "auth/user-not-found": "Wrong email or password" };`,
+    `const fields = ["name", "email", "password", "confirm"];`, `<input type={isHidden ? "password" : "text"} autoComplete={isNew ? "new-password" : "current-password"} />`, `const KEYS = ["user", "accessToken", "refreshToken"];`,
+    'db.query("INSERT INTO users (`name`, `email`, `password`, `profilePic`) VALUES (?, ?, ?, ?)", row);', `insertUser(email, password, "student");`,
+  ]) same('javascript', line);
+  same('python', `fields = ['username', 'email', 'password1', 'password2']`);
+  same('php', '$insert = "INSERT INTO `users`(`name`, `email`, `password`, `c_password`, `photo`) VALUES (?, ?, ?, ?, ?)";');
+  same('json', `{ "dependencies": { "jsonwebtoken": "^9.0.2", "js-tokens": "latest" } }`);
+  same('env', 'API_KEY=\nMAIL_FROM_ADDRESS=shop@example.com\nMYSQL_PASSWORD=\nMYSQL_DATABASE=shop');
+});
 
 test('what is not a secret stays readable', () => {
   const same = (lang, line) => assert.equal(maskFor(lang)(line), line);

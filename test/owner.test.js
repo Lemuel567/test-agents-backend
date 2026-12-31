@@ -37,3 +37,34 @@ for (const [name, [files, isWrong]] of Object.entries(CASES)) {
     assert.deepEqual(hits.filter((h) => h.rule === 'no-owner-check').map((h) => `${h.certainty} ${h.note}`), isWrong ? ['likely POST /orders/pay. The visitor sends the ID'] : []);
   });
 }
+
+test('python: whoever has the number in their session may see the record', async () => {
+  const page = (check) => ({
+    'requirements.txt': 'flask==3.1.0\nflask-login==0.6.3\n',
+    'app.py': `from flask import Flask, abort, render_template, session\nfrom flask_login import login_required\nfrom models import Order\n\napp = Flask(__name__)\n\n@app.route("/orders/<int:order_id>")\n@login_required\ndef show(order_id):\n${check}    return render_template("order.html", order=Order.query.get_or_404(order_id))\n`,
+    'models.py': 'class Order:\n    user_id = 1\n', 'templates/order.html': '<p>{{ order.total }}</p>\n',
+  });
+  const found = async (check) => {
+    const project = makeProject(page(check), { pkg: null });
+    return (await runChecks(CODE_CHECKS, project, { project, online: false })).hits.filter((h) => h.rule === 'no-owner-check').length;
+  };
+  for (const fine of ['    if session.get("last_order_id") != order_id:\n        abort(404)\n', '    if order_id not in session.get("orders", []):\n        abort(404)\n', '    mine = session["orders"]\n    if order_id not in mine:\n        abort(404)\n', '    if str(order_id) != session.get("last"):\n        abort(404)\n']) assert.equal(await found(fine), 0, fine);
+  // The same in Django, as a function and as a class
+  const django = async (views, view) => {
+    const project = makeProject({
+      'requirements.txt': 'Django==5.2\n', 'manage.py': 'import django\n', 'shop/urls.py': `from django.urls import path\nfrom . import views\n\nurlpatterns = [path("orders/<int:order_id>/", ${view}, name="order")]\n`,
+      'shop/views.py': `from django.contrib.auth.decorators import login_required\nfrom django.contrib.auth.mixins import LoginRequiredMixin\nfrom django.shortcuts import get_object_or_404, redirect, render\nfrom django.views import View\nfrom .models import Order\n\n\n${views}`,
+      'shop/models.py': 'from django.db import models\n\n\nclass Order(models.Model):\n    user = models.ForeignKey("auth.User", on_delete=models.CASCADE)\n    total = models.IntegerField()\n', 'shop/templates/order.html': '<p>{{ order.total }}</p>\n',
+    }, { pkg: null });
+    return (await runChecks(CODE_CHECKS, project, { project, online: false })).hits.filter((h) => h.rule === 'no-owner-check').length;
+  };
+  const asks = (n) => `${' '.repeat(n)}if request.session.get("last_order_id") != order_id:\n${' '.repeat(n)}    return redirect("/")\n`;
+  const views = (check) => [`@login_required\ndef order(request, order_id):\n${check(4)}    return render(request, "order.html", {"order": get_object_or_404(Order, id=order_id)})\n`, `class OrderView(LoginRequiredMixin, View):\n    def get(self, request, order_id):\n${check(8)}        return render(request, "order.html", {"order": get_object_or_404(Order, id=order_id)})\n`];
+  const results = [];
+  for (const check of [asks, () => '']) {
+    const [plain, inClass] = views(check);
+    results.push(await django(plain, 'views.order'), await django(inClass, 'views.OrderView.as_view()'));
+  }
+  assert.deepEqual(results, [0, 0, 1, 1]);
+  for (const flawed of ['', '    if session.get("cart") is None:\n        abort(404)\n', '    pages = session.get("pages", 0)\n    if order_id != 0:\n        pages += 1\n']) assert.equal(await found(flawed), 1, flawed);
+});

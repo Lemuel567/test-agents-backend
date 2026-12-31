@@ -111,7 +111,9 @@ export function readFound(answer, part) {
     const chosen = f && typeof f === 'object' && Object.hasOwn(KINDS, f.kind) ? fileFor(f.file, part) : null;
     const row = chosen && rowOf(f.line, f.inside, chosen.rows, `${f.title} ${f.why} ${f.fix}`);
     const [title, why, fix] = row ? [plain(f.title, 110, known).replace(/[.:]+$/, ''), asSentence(plain(f.why, 600, known)), asSentence(plain(f.fix, 600, known))] : [];
-    if (!row || title.length < 5 || why.length < 10 || fix.length < 5) {
+    // A claim about "•••• (hidden)" is about what SENTINEL has put there. Only a password or a key that really is in the code may be named that way.
+    const isAboutHidden = /•{2}|\(hidden\b/.test(`${title} ${why} ${fix}`) && !/^(?:secret|login)$/.test(f.kind);
+    if (!row || title.length < 5 || why.length < 10 || fix.length < 5 || isAboutHidden) {
       lost++;
       continue;
     }

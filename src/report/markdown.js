@@ -3,7 +3,7 @@ import { AI_CHECK } from '../ai/answers.js';
 
 const SEVERITY = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
 const CERTAINTY = { confirmed: 'Confirmed (seen directly)', likely: 'Likely (strong evidence)', potential: 'Potential (please check by hand)' };
-const BY_AI = { confirmed: 'Found by an AI model', likely: 'Likely (found by an AI model, which agreed when it looked a second time)', potential: 'Potential (found by an AI model, which could not confirm it, so please check by hand)' };
+const BY_AI = { confirmed: 'Found by an AI model', likely: 'Likely (found by an AI model, which agreed when it looked a second time)', potential: 'Potential (found by an AI model, so please check by hand)' };
 const STATUS = { checked: 'Checked', partial: 'Partly checked', failed: 'Could not run', 'not-applicable': 'Does not apply' };
 const SHOWN = 10;
 

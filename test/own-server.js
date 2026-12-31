@@ -14,7 +14,9 @@ import { createQueue } from '../src/queue.js';
 
 export const PASSWORD = 'seven blue kettles';
 export const dir = await mkdtemp(path.join(os.tmpdir(), 'sentinel-test-'));
+const running = new Set(); // A test that fails never comes to its last line, and a server that still runs would keep all tests waiting.
 export async function tidyUp() {
+  for (const stop of running) await stop();
   await rm(dir, { recursive: true, force: true });
   if (databases.length) await inPostgres(async (client) => { for (const name of databases) await client.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`); });
 }
@@ -54,16 +56,15 @@ export async function startServer({ env = {}, workerFile, ...more } = {}) {
     const s = createApp({ config, db, queue, ai }).listen(0, '127.0.0.1', () => resolve(s));
   });
   const base = `http://127.0.0.1:${server.address().port}`;
-  return {
-    base, db, queue, config,
-    person: () => person(base),
-    async stop() {
-      await queue.close();
-      server.closeAllConnections();
-      await new Promise((r) => server.close(r));
-      await db.close();
-    },
+  const stop = async () => {
+    running.delete(stop);
+    await queue.close();
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+    await db.close();
   };
+  running.add(stop);
+  return { base, db, queue, config, person: () => person(base), stop };
 }
 
 // A browser of one person: keeps the cookie and sends the usual headers.

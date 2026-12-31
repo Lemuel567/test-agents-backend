@@ -19,6 +19,17 @@ export const named = (args, key) => args.find((a) => new RegExp(`^${key}\\s*=`).
 /** Whether a decorator, or the name of a check in a list, asks for a login. */
 export const isGuard = (code) => GUARD.test(code) && !hasOtherJob(/^@?([\w.]*)/.exec(code)?.[1] ?? '') && !/\boptional\s*=\s*True\b/.test(code);
 
+// if session.get("last_order") != order_id: abort(404). The session remembers which records this visitor may see.
+const KEPT = String.raw`(?:\w+\.)?session(?:\.get\([^()\n]{0,120}\)|\[[^\]\n]{0,80}\])`;
+const KEPT_AS = new RegExp(String.raw`\b(\w{1,60})\s*=\s*${KEPT}`, 'g');
+function isInSession(code, params) {
+  const asked = [...new Set(params.match(/\b\w*(?:id|pk|uuid|slug|number|code|token|ref|key)\b/gi) ?? [])];
+  if (!asked.length || !/\bsession\b/.test(code)) return false;
+  const kept = `(?:${[KEPT, ...[...code.matchAll(KEPT_AS)].slice(0, 20).map((m) => String.raw`\b${m[1]}\b`)].join('|')})`;
+  const id = String.raw`(?:(?:str|int)\(\s*)?\b(?:${asked.join('|')})\b\s*\)?`;
+  return new RegExp(String.raw`${kept}\s*(?:==|!=)\s*${id}|${id}\s*(?:==|!=|(?:not\s+)?in\b)\s*${kept}`).test(code);
+}
+
 // What a function does, as far as its text says.
 export function describe(code, params = '') {
   // A signed link, or a key that belongs to the record, says who may do this.
@@ -26,7 +37,7 @@ export function describe(code, params = '') {
   return {
     auth: signed || /\bcurrent_user\b|\bsession\s*(\[|\.get\(\s*["'])|\bg\.(user|current)|get_jwt|verify_token|get_current|request\.user|is_authenticated|Authorization|check_auth|HTTP_401|PermissionDenied|\b401\b/i.test(code) || /\bcurrent_user\b|CurrentUser/.test(params),
     role: /role|is_admin|is_staff|is_superuser|permission/i.test(code),
-    owner: signed || /current_user|user_id|owner|author|g\.user|request\.(?:env\.user|user|profile|account|member|tenant|team|workspace|customer|org(?:anization)?)\b|get_jwt_identity|session\[/.test(code) || SAVES_FOR_SELF.test(code),
+    owner: signed || /current_user|user_id|owner|author|g\.user|request\.(?:env\.user|user|profile|account|member|tenant|team|workspace|customer|org(?:anization)?)\b|get_jwt_identity|session\[/.test(code) || SAVES_FOR_SELF.test(code) || isInSession(code, params),
     byId: /\.(get|get_or_404|filter|filter_by|find_one|execute)\([^)]{0,300}?\b(\w*id|pk)\b|get_object_or_404\([^)]{0,300}?\b(\w*id|pk)\b/i.test(code),
     signsUp: signsUp(code), writes: WRITES.test(code), asksMethod: /\brequest\.method\b/.test(code),
     reads: /\.(query|all|filter\w*|execute|select|find\w*|get|get_\w+(?=\()|list_\w+(?=\()|fetch\w*|objects|scalars?)\b|_or_404\(|\b(service|repo\w*|crud|db|dao|manager)\b/i.test(code),

@@ -3,6 +3,7 @@ import { RULES } from '../rules/index.js';
 import { AI_CHECK, asHit, atMost, isNamed, isRepeat, isSameFlaw, markOf, milder, readFound, readJudged } from './answers.js';
 import { chooseFiles } from './choose.js';
 import { createQuestions } from './questions.js';
+import { isCovered, isOneTopic } from './topics.js';
 
 const FIELDS = ['security', 'privacy', 'reliability', 'completeness', 'performance', 'setup'];
 const MOST_KNOWN = 60;
@@ -22,7 +23,7 @@ export const fairShare = (left, questions) => Math.min(left, Math.max(4 * 60_000
 // project, site: what was handed in. hits: what the other checks found. earlier: the findings in the report before this one
 // skip: what crashed on this app before, as { id, why }
 // ask: takes { system, text, schema } and returns { answer, model }. end: when it has to be finished
-// isBrief: for a small model, which should not think for too long
+// isBrief: for a small model, which should not think for too long. It agrees with nearly everything it is asked, so what it finds is never more than "Check by hand".
 // Returns { hits, run, notes }: all hits, with the new ones, and what to say about this check in the report.
 export async function readWithAi({ project, site, hits, earlier = [], skip = [], ask, room, most, isBrief = false, end = Infinity, progress = async () => {}, signal }) {
   const outside = project ? null : site?.outside?.project ?? null;
@@ -37,6 +38,7 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
   }
 
   const inApp = (hit) => hit.file && Boolean(outside) === (hit.check === 'site-code') && app.fileAt(hit.file);
+  const inside = hits.filter(inApp);
   const found = []; // { claim, hit }
   const opinions = new Map(); // hit of SENTINEL → what the AI model says about it
   const problems = [];
@@ -76,7 +78,7 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
   for (const part of chosen.parts) {
     if (isOver) break;
     const here = new Map(part.map((p) => [p.file.path, p]));
-    const own = hits.filter((h) => inApp(h) && here.has(h.file));
+    const own = inside.filter((h) => here.has(h.file));
     const known = [...new Set(own.filter((h) => FIELDS.includes(RULES[h.rule].field)).sort((a, b) => LEVELS.indexOf(a.severity ?? RULES[a.rule].severity) - LEVELS.indexOf(b.severity ?? RULES[b.rule].severity)).map((h) => `${h.file}: ${nameOf(h)}`))].slice(0, MOST_KNOWN);
     const questions = createQuestions(part, {
       isWhole: chosen.parts.length === 1 && chosen.read === chosen.all, isOutside: Boolean(outside), isBrief, address: site?.url,
@@ -84,9 +86,11 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
     });
 
     const claims = [];
+    // Models report again what they were told about, in other words or at another place.
+    const isReported = (c) => own.some((h) => h.file === c.file.path && h.line === c.row.line && isNamed(c.title, nameOf(h))) || isCovered(c.title, { file: c.file.path, line: c.row.line }, inside);
     for (const search of questions.searches) {
       const answer = await put(search([...known, ...claims.map((c) => `${c.file.path}: ${c.title}`)]));
-      const isKnown = (c) => claims.some((d) => isSameFlaw(d, c) || isRepeat(d, c)) || own.some((h) => h.file === c.file.path && h.line === c.row.line && isNamed(c.title, nameOf(h)));
+      const isKnown = (c) => claims.some((d) => isSameFlaw(d, c) || isRepeat(d, c)) || isReported(c);
       if (answer) claims.push(...readFound(answer, part).claims.filter((c) => !isKnown(c)));
     }
     // What was found the last time is looked at again as long as its line is still there. So a flaw does not disappear by chance.
@@ -98,9 +102,9 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
         if (!row || !RULES[`by-ai-${kind}`]) continue;
         const last = { file: p.file, row, kind, nth: Number(nth ?? 1), title: f.title, why: f.why, fix: f.fix, severity: milder(f.severity, 'high'), certain: true };
         // Found again: then it keeps its name and its place, and gets the new words.
-        const again = claims.find((c) => !c.nth && isSameFlaw(c, last, 3));
-        if (again) Object.assign(again, { row, kind, nth: last.nth, severity: atMost(kind, again.severity) });
-        else claims.push(last);
+        const again = claims.find((c) => !c.nth && (isSameFlaw(c, last, 3) || isOneTopic(c.title, last.title)));
+        if (again) Object.assign(again, { file: p.file, row, kind, nth: last.nth, severity: atMost(kind, again.severity) });
+        else if (!isReported(last)) claims.push(last);
       }
     }
     await judge({ part, claims, own, known, questions });
@@ -125,14 +129,20 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
       if (isGone(number) || (said?.sameAs && !isGone(said.sameAs))) continue;
       // Without the second look, many claims are wrong. Then only the ones count about which the model was sure, and those from the last report.
       if (!said && !claim.nth && (!claim.certain || claim.severity === 'low')) continue;
-      const isAgreed = said?.verdict === 'true';
+      const isAgreed = said?.verdict === 'true' && claim.certain && !isBrief;
       const made = asHit({ ...claim, severity: said?.severity ? milder(claim.severity, said.severity) : claim.severity }, isAgreed ? 'likely' : 'potential');
       if (!said) made.note = 'The AI model did not check this a second time';
       if (outside) Object.assign(made, { isOutside: true, url: claim.file.url, ...(claim.file.isLive && { element: claim.row.text.trim().slice(0, 300) }) });
-      // A file that is in several parts can lead to the same flaw twice.
-      const twin = found.find((f) => isSameFlaw(f.claim, claim));
+      // A file that is in several parts can lead to the same flaw twice, and five forms without a protection need one change. Then the surest and worst claim counts.
+      const twin = found.find((f) => isSameFlaw(f.claim, claim) || isOneTopic(f.claim.title, claim.title));
       if (!twin) found.push({ claim, hit: made });
-      else if (isAgreed && twin.hit.certainty === 'potential') Object.assign(twin, { claim: { ...claim, nth: twin.claim.nth ?? claim.nth }, hit: made });
+      else if (isStronger(made, twin.hit)) {
+        const { title, why, fix, severity, certainty } = made;
+        const { note, ...place } = twin.hit;
+        // A flaw from the last report keeps its name and its place.
+        if (twin.claim.nth) twin.hit = { ...place, title, why, fix, severity, certainty, ...(made.note && { note: made.note }) };
+        else Object.assign(twin, { claim, hit: made });
+      }
     }
   }
 
@@ -151,6 +161,8 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
   if (problems.length) return { hits: [...looked, ...found.map((f) => f.hit)], run: { ...run, status: 'partial', why: `${by} did not finish. ${problems[0].message.replace(/^The AI model\b/, 'It')}` }, notes: [] };
   return { hits: [...looked, ...found.map((f) => f.hit)], run: { ...run, why: how }, notes: [] };
 }
+
+const isStronger = (a, b) => (SURE.indexOf(a.certainty) - SURE.indexOf(b.certainty) || LEVELS.indexOf(b.severity) - LEVELS.indexOf(a.severity)) > 0;
 
 // Two flaws of one kind on the same line need two names. A flaw that was there the last time keeps the one it had.
 function nameApart(found) {

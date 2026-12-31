@@ -62,7 +62,7 @@ test('with permission, an AI model reads the app, and the report says so', { tim
   assert.deepEqual([done.status, done.withAi], ['done', true]);
   const { report } = (await me.get(`/scans/${scan.id}/report`)).body;
   const found = report.findings.find((f) => f.check === 'ai-reader');
-  assert.deepEqual([found.title, found.certainty, found.severity, found.places[0].file, found.places[0].line], ['Everyone can read every order', 'likely', 'high', 'server.js', 5]);
+  assert.deepEqual([found.title, found.certainty, found.severity, found.places[0].file, found.places[0].line], ['Everyone can read every order', 'potential', 'high', 'server.js', 5]);
   assert.match(report.coverage.find((c) => c.id === 'ai-reader').why, /some-model read all 2 files/);
   assert.equal(service.asked.length, 3);
   assert.ok(service.asked.every((a) => a.key === `Bearer ${KEY}` && a.model === 'some-model'));
@@ -152,7 +152,7 @@ test('the command line and the text report say what an AI model found', { timeou
   const { stdout } = await check(mine, '--ai', '--out', path.join(folder, 'report.md'));
   assert.match(stdout, /Everyone can read every order[^\n]*\n?[^\n]*found by AI/);
   const text = await readFile(path.join(folder, 'report.md'), 'utf8');
-  assert.match(text, /Likely \(found by an AI model, which agreed when it looked a second time\)/);
+  assert.match(text, /Potential \(found by an AI model, so please check by hand\)/);
   assert.match(text, /With permission, an AI model read the code as well\./);
   assert.match(text, /An AI model looked at this too and agrees: Nothing checks it/);
 

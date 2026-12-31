@@ -61,7 +61,7 @@ function withCalls(app, info, functions, handler) {
       }
     }
     for (const { fn } of next) {
-      const more = describe(fn.code);
+      const more = describe(fn.code, fn.params.join(','));
       all.writes ||= CHANGES.test(fn.code);
       for (const key of ['reads', 'byId']) all[key] ||= more[key];
       if (!ASKS.test(fn.code)) continue;
@@ -199,7 +199,7 @@ function byDjango({ files, find, inFile, classNamed }, project, add) {
       const asked = /(?:require_http_methods|api_view)\(\s*[[(]([^\])]*)/.exec(text2)?.[1];
       const posts = /require_POST/.test(text2) || /method\s*==\s*["']POST["']|request\.POST/.test(fn.fn.code);
       const methods = asked ? [...asked.matchAll(/["'](\w+)["']/g)].map((m) => m[1].toUpperCase()) : posts ? (/require_POST/.test(text2) ? ['POST'] : ['GET', 'POST']) : ['GET'];
-      const handler = describe(fn.fn.code);
+      const handler = describe(fn.fn.code, fn.fn.params.join(','));
       if (!asked && !posts && handler.writes) methods.splice(0, 1, 'ALL'); // It changes data whichever way it is called.
       const own = fn.fn.decorators.filter((d) => /login_required|permission|passes_test|staff|auth(?!or(?!i[sz]))|token|jwt|admin|role/i.test(d));
       for (const path of paths) add(fn.info, fn.fn, { methods, path, guards: own.some((d) => OPEN.test(d)) ? [] : [...guards, ...own.map((d) => brief(d, 50))], handler, open: own.some((d) => OPEN.test(d)) });
@@ -231,7 +231,7 @@ function ofClass(all, start, { isSet, hasId, everyApi }) {
     ...(/method_decorator\(\s*login_required[\s\S]{0,60}def (dispatch|get|post)\b/.test(body) ? ['login_required'] : []),
   ];
   const readOnly = permission && /OrReadOnly/.test(permission);
-  const handler = describe(body);
+  const handler = describe(body, [...body.matchAll(/\bdef\s+\w+\s*\(([^()]*)\)/g)].map((m) => m[1]).join(','));
   handler.byId ||= hasId && bases.some((b) => /Detail|Retrieve|Update|Destroy|Delete|ModelViewSet/.test(b));
   handler.writes ||= bases.some((b) => /Create|Update|Destroy|Delete|^ModelViewSet$/.test(b));
   handler.role ||= bases.some((b) => /PermissionRequired|UserPassesTest|Staff|Superuser/.test(b)) || /IsAdmin|DjangoModelPermissions/.test(permission ?? '');
@@ -246,7 +246,7 @@ function ofClass(all, start, { isSet, hasId, everyApi }) {
 function byCloud({ inFile }, project, add) {
   for (const { to, name, method, path, guards } of cloudAddresses(project)) {
     const found = inFile(`${to}.py`, [name]) ?? inFile(`${to}/__init__.py`, [name]);
-    if (found) add(found.info, found.fn, { methods: [method], path, guards, handler: describe(found.fn.code) });
+    if (found) add(found.info, found.fn, { methods: [method], path, guards, handler: describe(found.fn.code, found.fn.params.join(',')) });
   }
 }
 
@@ -265,7 +265,7 @@ function byDescription({ find, inFile }, project, add) {
         const found = target && inFile(target.path, parts.slice(n));
         if (!found) continue;
         for (const m of block.path.matchAll(/\{(\w+)\}/g)) if (found.fn.params.some((p) => new RegExp(`^${m[1]}\\b`).test(p))) found.fn.entry.set(m[1], { from: m[1] });
-        add(found.info, found.fn, { methods: [block.method], path: block.path, guards: /^[ \t]*["']?security["']?\s*:(?!\s*\[\s*\])/m.test(block.text) ? ['security'] : [], handler: describe(found.fn.code) });
+        add(found.info, found.fn, { methods: [block.method], path: block.path, guards: /^[ \t]*["']?security["']?\s*:(?!\s*\[\s*\])/m.test(block.text) ? ['security'] : [], handler: describe(found.fn.code, found.fn.params.join(',')) });
         break;
       }
       block = null;
