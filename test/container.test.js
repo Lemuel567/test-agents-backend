@@ -84,7 +84,7 @@ async function useAndReplace(name, address, options, later = options) {
   assert.match(status, /^CapEff:\s+0+$/m);
   assert.match(status, /^NoNewPrivs:\s+1$/m);
   assert.equal(docker('exec', '--user', 'node', name, 'find', '/app', '-writable', '!', '-type', 'l', '-print', '-quit'), '');
-  assert.match(docker('logs', name), new RegExp(`running at https://${address}\\nIt listens at 0\.0\.0\.0, port \d+\.\nChecks: 1 at a time`));
+  assert.match(docker('logs', name), new RegExp(`running at https://${address}\\nIt listens at 0\\.0\\.0\\.0, port \\d+\\.\\nChecks: 1 at a time`));
 
   docker('stop', name);
   assert.equal(docker('inspect', '-f', '{{.State.ExitCode}}', name), '0');
