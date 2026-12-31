@@ -1,6 +1,7 @@
 import express from 'express';
 import { clientOf, createRateLimit, hashPassword, isOwner, isRightPassword, newId, passwordProblem, readEmail } from '../auth.js';
 import { HttpError } from '../http-error.js';
+import { mayUseAi } from './ai.js';
 
 export function authRoutes({ config, db, queue, sessions }) {
   const router = express.Router();
@@ -28,7 +29,9 @@ export function authRoutes({ config, db, queue, sessions }) {
   router.get('/me', async (req, res) => {
     const user = await sessions.userOf(req);
     const keptUntil = db.keptUntil > Date.now() ? db.keptUntil : null; // When everything is still there after that day, someone keeps it.
-    res.json({ user: user && brief(user), settings: { signUpOpen: config.signUpOpen, localSites: config.allowLocalSites, maxUpload: config.maxUpload, keptUntil } });
+    // Who can read apps here, so that people know where their code would go. Null when no AI model is set up.
+    const ai = config.ai && { name: config.ai.name, place: config.ai.place, isGoogle: config.ai.isGoogle, mayUse: mayUseAi(config, user) };
+    res.json({ user: user && brief(user), settings: { signUpOpen: config.signUpOpen, localSites: config.allowLocalSites, maxUpload: config.maxUpload, keptUntil, ai } });
   });
 
   router.post('/register', async (req, res) => {

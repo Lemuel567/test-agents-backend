@@ -125,6 +125,9 @@ test('several steps on one line are not a line that does nothing', async () => {
 test('the name of a column is not a password, and a setting in a comment is not used', async () => {
   assert.ok(!rulesOf(await run({ 'a.js': "export const hidden = { password: 'password_digest' };\n" })).includes('hardcoded-secret'));
   assert.ok(rulesOf(await run({ 'a.js': "export const login = { password: 'corner-shop-9-secret' };\n" })).includes('hardcoded-secret'));
+  // An explanation is no secret, but a few words can be one.
+  assert.ok(!rulesOf(await run({ 'a.js': "export const kinds = { secret: 'a key, password or code that opens the door, kept away from everyone else' };\n" })).includes('hardcoded-secret'));
+  assert.ok(rulesOf(await run({ 'a.js': "export const app = { secret: 'the cat sat on my keyboard' };\n" })).includes('hardcoded-secret'));
   const settings = async (text) => rulesOf(await runCheck(docs, makeProject({ 'a.js': text }))).includes('settings-not-documented');
   assert.equal(await settings('// Before: process.env.SHOP_KEY\nexport const a = 1;\n'), false);
   assert.equal(await settings('export const a = process.env.SHOP_KEY;\n'), true);

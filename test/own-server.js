@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { strToU8, zipSync } from 'fflate';
+import { createAi } from '../src/ai/service.js';
 import { createApp } from '../src/app.js';
 import { readConfig } from '../src/config.js';
 import { openDatabase } from '../src/db.js';
@@ -47,9 +48,10 @@ export async function startServer({ env = {}, workerFile, ...more } = {}) {
   const dataDir = await mkdtemp(path.join(dir, 'data-'));
   const config = { ...readConfig({ DATA_DIR: dataDir, FRONTEND_DIR: path.join(dir, 'none'), ...env }, []), databaseUrl: await newDatabase(), ...more };
   const db = await openDatabase(config);
-  const queue = await createQueue({ db, config, ...(workerFile && { workerFile }) });
+  const ai = config.ai && createAi(config.ai);
+  const queue = await createQueue({ db, config, ai, ...(workerFile && { workerFile }) });
   const server = await new Promise((resolve) => {
-    const s = createApp({ config, db, queue }).listen(0, '127.0.0.1', () => resolve(s));
+    const s = createApp({ config, db, queue, ai }).listen(0, '127.0.0.1', () => resolve(s));
   });
   const base = `http://127.0.0.1:${server.address().port}`;
   return {

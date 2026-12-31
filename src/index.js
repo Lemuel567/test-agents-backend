@@ -1,4 +1,5 @@
 // Starts the server.
+import { createAi } from './ai/service.js';
 import { createApp } from './app.js';
 import { isLoopback, loadEnvFile, readConfig } from './config.js';
 import { openDatabase } from './db.js';
@@ -11,8 +12,9 @@ async function start() {
     throw new Error('Checking local sites lets everyone who can open SENTINEL look into your network. Remove ALLOW_LOCAL_SITES, or set HOST=127.0.0.1.');
   }
   const db = await openDatabase(config);
-  const queue = await createQueue({ db, config });
-  const app = createApp({ config, db, queue });
+  const ai = config.ai && createAi(config.ai);
+  const queue = await createQueue({ db, config, ai });
+  const app = createApp({ config, db, queue, ai });
   const hasOwner = !config.ownerEmail || (await db.userByEmail(config.ownerEmail));
   const server = app.listen(config.port, config.host, (err) => {
     if (err) {
@@ -24,6 +26,8 @@ async function start() {
     if (!config.frontendDir) console.log('The frontend has not been built yet, so only the API answers. See the README.');
     if (!hasOwner) console.warn('Warning: OWNER_EMAIL is set, but nobody has an account with this address yet. Make it now, before someone else does.');
     if (!config.isPrivate) console.log(`Checks: ${config.maxRunning} at a time, with ${config.checkMemory} MB of memory each. Uploads: up to ${config.maxUpload / 1024 / 1024} MB.`);
+    if (config.ai) console.log(`Apps can be read by ${config.ai.place === 'internet' ? `an AI model of ${config.ai.name}` : config.ai.name} (${config.ai.models[0]}), if the person who hands them in allows it.`);
+    if (config.ai && !config.ai.everyone && !config.ownerEmail) console.warn('Warning: only the owner may use the AI model, and there is no owner yet. Set OWNER_EMAIL.');
     if (config.allowLocalSites) console.log('Sites on this computer and in the local network can be checked.');
     if (!isLoopback(config.host) && !config.isSecure) console.warn('Warning: people reach this server without HTTPS, so passwords travel unprotected. Put it behind a proxy with HTTPS and set PUBLIC_URL.');
   });

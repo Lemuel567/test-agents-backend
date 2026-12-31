@@ -4,6 +4,8 @@ import { mkdirSync, readdirSync, rmSync, writeFile } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { AI_CHECK } from './ai/answers.js';
+import { answerQuestions } from './ai/line.js';
 import { lessonsInUse, study } from './engine/learn.js';
 import { judge } from './engine/report.js';
 
@@ -21,7 +23,8 @@ const PASS_ON = /^(PATH|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|TEMP|TMP|TMPDIR|SY
 const RESTARTED = 'The server was restarted during this check. Please start it again.';
 const sleep = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
 
-export async function createQueue({ db, config, workerFile = new URL('./worker.js', import.meta.url) }) {
+// ai: from ai/service.js, or null. It only reads apps whose entry says so.
+export async function createQueue({ db, config, ai = null, workerFile = new URL('./worker.js', import.meta.url) }) {
   const uploads = config.uploadDir;
   mkdirSync(uploads, { recursive: true, mode: 0o700 });
   // Left over from an earlier run.
@@ -77,6 +80,11 @@ export async function createQueue({ db, config, workerFile = new URL('./worker.j
     let took = 0; // How long that took, in milliseconds
     // After three quarters of the time no new part begins, so that the rest is enough to finish and to write the report.
     const time = { pace: Math.max(1, config.maxMinutes / 6), end: Date.now() + config.maxMinutes * 45_000 };
+    const withAi = Boolean(ai && entry.withAi);
+    const minutes = config.maxMinutes + (withAi ? config.ai.minutes : 0);
+    const forAi = withAi ? { room: config.ai.room, most: config.ai.most, isBrief: config.ai.isBrief, end: Date.now() + minutes * 60_000 - 40_000 } : null;
+    const over = new AbortController(); // Ends a question to the AI model that nobody waits for any more
+    const answer = withAi && answerQuestions(ai, { isOwner: entry.isOwner, signal: over.signal });
     let lessons = [];
     let silence = null;
     running.set(entry.id, run);
@@ -94,6 +102,7 @@ export async function createQueue({ db, config, workerFile = new URL('./worker.j
       run.isDone = true;
       clearTimeout(timer);
       clearTimeout(silence);
+      over.abort();
       removeUpload();
       if (run.child) letGo(run.child);
       run.end = save(entry.id, write).then(() => {
@@ -102,7 +111,7 @@ export async function createQueue({ db, config, workerFile = new URL('./worker.j
       });
       return run.end;
     };
-    const timer = setTimeout(() => finish(() => db.fail(entry.id, `This check took longer than ${config.maxMinutes} minutes and was stopped. Try sending only the part you want checked.`)), config.maxMinutes * 60_000);
+    const timer = setTimeout(() => finish(() => db.fail(entry.id, `This check took longer than ${minutes} minutes and was stopped. Try sending only the part you want checked.`)), minutes * 60_000);
     run.stop = (error) => finish(() => error && db.fail(entry.id, error));
 
     // One check that gets stuck or crashes should not cost the whole report: a new attempt goes on without it.
@@ -140,7 +149,8 @@ export async function createQueue({ db, config, workerFile = new URL('./worker.j
         else if (message.type === 'part') {
           parts.set(message.id, message.packed);
           took = Date.now() - launchedAt;
-        } else if (message.type === 'done') finish(async () => db.finish(entry.id, message.report.app.name, summaryOf(judge(message.report, await db.answers(entry.id))), message.report));
+        } else if (answer && /^(ask|never-mind)$/.test(message.type)) answer(message, (reply) => !isOver() && child.connected && child.send(reply, () => {}));
+        else if (message.type === 'done') finish(async () => db.finish(entry.id, message.report.app.name, summaryOf(judge(message.report, await db.answers(entry.id))), message.report));
         else if (message.type === 'failed') finish(() => db.fail(entry.id, message.error));
       });
       child.on('error', (err) => {
@@ -153,7 +163,7 @@ export async function createQueue({ db, config, workerFile = new URL('./worker.j
         if (isOver() || goOnWithout(`${isOutOfMemory ? 'It needed more memory for this app than this server gives a check' : 'It crashed on this app'}, so what it looks for was not checked.`)) return;
         finish(() => db.fail(entry.id, 'The check stopped because the app is too large for this server. Try sending a smaller part of it.'));
       });
-      child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites, skip, earlier: { parts: [...parts.values()], took }, lessons, time, maxZip: config.maxUpload } }, (err) => err && child.emit('error', err));
+      child.send({ job: entry.job, options: { allowLocal: config.allowLocalSites, skip, earlier: { parts: [...parts.values()], took }, lessons, time, ai: forAi, maxZip: config.maxUpload } }, (err) => err && child.emit('error', err));
     }
     try {
       await db.setRunning(entry.id);
@@ -168,7 +178,7 @@ export async function createQueue({ db, config, workerFile = new URL('./worker.j
 
   return {
     uploads,
-    // entry: { id, userId, job }
+    // entry: { id, userId, job, withAi, isOwner }
     add(entry) {
       waiting.push(entry);
       next();
@@ -200,5 +210,5 @@ export async function createQueue({ db, config, workerFile = new URL('./worker.j
 
 // The part of a report that the list of reports shows.
 export function summaryOf(report) {
-  return { verdict: report.verdict, counts: report.counts, fields: report.fields.map(({ id, score, total }) => ({ id, score, total })), files: report.app.files, site: report.app.site?.url ?? null };
+  return { verdict: report.verdict, counts: report.counts, fields: report.fields.map(({ id, score, total }) => ({ id, score, total })), files: report.app.files, site: report.app.site?.url ?? null, withAi: report.coverage.some((c) => c.id === AI_CHECK) };
 }

@@ -1,4 +1,5 @@
 import ai from './ai.js';
+import byAi from './by-ai.js';
 import cloud from './cloud.js';
 import phone from './phone.js';
 import security from './security.js';
@@ -11,7 +12,7 @@ import everyday from './everyday.js';
 import upkeep from './upkeep.js';
 import site from './site.js';
 
-export const RULES = { ...security, ...decisions, ...cloud, ...phone, ...ai, ...completeness, ...reliability, ...slips, ...everyday, ...experience, ...upkeep, ...site };
+export const RULES = { ...security, ...decisions, ...cloud, ...phone, ...ai, ...completeness, ...reliability, ...slips, ...everyday, ...experience, ...upkeep, ...site, ...byAi };
 
 // OWASP Top 10:2025 category for each weakness type used above, from the lists in its official text.
 // Not on those lists, and placed with their closest relatives: 134, 184, 204, 208, 250, 697, 698, 770, 943, 1188, 1236, 1284, 1321, 1336, 1385 and 1427.

@@ -1,6 +1,9 @@
 // The report as a Markdown file. Everything that comes from the checked app is escaped, so it can never change the report itself.
+import { AI_CHECK } from '../ai/answers.js';
+
 const SEVERITY = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
 const CERTAINTY = { confirmed: 'Confirmed (seen directly)', likely: 'Likely (strong evidence)', potential: 'Potential (please check by hand)' };
+const BY_AI = { confirmed: 'Found by an AI model', likely: 'Likely (found by an AI model, which agreed when it looked a second time)', potential: 'Potential (found by an AI model, which could not confirm it, so please check by hand)' };
 const STATUS = { checked: 'Checked', partial: 'Partly checked', failed: 'Could not run', 'not-applicable': 'Does not apply' };
 const SHOWN = 10;
 
@@ -20,7 +23,7 @@ const day = (iso) => (iso ? `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC` : 'un
 
 function placeLine(p) {
   const where = p.file ? `${code(p.file)}${p.line ? `, line ${p.line}` : ''}` : p.url ? `${code(p.url)}${p.line > 1 ? `, line ${p.line}` : ''}` : 'The whole project';
-  return `${where}${p.note ? `: ${text(p.note)}` : ''}`;
+  return `${where}${p.note ? `: ${text(p.note)}` : ''}${p.second ? `. An AI model looked at this too and ${p.second.agrees ? 'agrees' : 'has doubts'}: ${text(p.second.reason)}` : ''}`;
 }
 
 const said = (learned) => `SENTINEL learned this from people's answers: this kind of finding was ${learned.from === 'potential' ? `right in ${learned.right}` : `wrong in ${learned.all - learned.right}`} of ${plural(learned.all, 'app')}.`;
@@ -28,7 +31,7 @@ const said = (learned) => `SENTINEL learned this from people's answers: this kin
 function finding(f, isLive, answer) {
   const lines = [`### ${f.id}: ${text(f.title)}`, ''];
   lines.push(`- **Severity:** ${SEVERITY[f.severity]}${f.cvss ? ` (CVSS ${f.cvss.score.toFixed(1)}, ${code(f.cvss.vector)})` : ''}`);
-  lines.push(`- **Confidence:** ${answer === 'right' ? 'Confirmed by a person' : CERTAINTY[f.certainty]}${f.learned ? `. ${said(f.learned)}` : ''}`);
+  lines.push(`- **Confidence:** ${answer === 'right' ? 'Confirmed by a person' : (f.check === AI_CHECK ? BY_AI : CERTAINTY)[f.certainty]}${f.learned ? `. ${said(f.learned)}` : ''}`);
   const category = [f.owasp && `OWASP ${f.owasp}`, f.cwe, f.wcag && `WCAG ${f.wcag}`].filter(Boolean).join(', ');
   if (category) lines.push(`- **Category:** ${category}`);
   lines.push(`- **Affected:** ${plural(f.total, 'place')}`, '');
@@ -101,6 +104,7 @@ export function toMarkdown(report) {
   out.push('');
 
   out.push('## How it was checked', '', 'SENTINEL reads the code and looks at live pages like a visitor would. It never runs the app, never attacks it and never sends forms. Package names and versions were compared with public databases of known problems. Secrets are masked in this report.', '');
+  if (coverage.some((c) => c.id === AI_CHECK && c.status !== 'not-applicable')) out.push('With permission, an AI model read the code as well. Passwords, keys and addresses of people were hidden from it first. Every line that it points to was looked up in the app, but its conclusions can be wrong.', '');
   if (app.leftOut?.folders.length || app.leftOut?.files.length) {
     out.push('Left out, because it is not code written for this app:', '');
     for (const f of app.leftOut.folders) out.push(`- ${code(`${f.path}/`)} (${plural(f.files, 'file')})`);

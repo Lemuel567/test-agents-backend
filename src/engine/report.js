@@ -39,7 +39,7 @@ const byList = (list, key) => (a, b) => list.indexOf(a[key]) - list.indexOf(b[ke
 
 // outside: what a live site hands to its visitors, as a project of its own
 export function buildFindings(hits, project, lessons = [], outside = null) {
-  const homeOf = (hit) => (hit.check === 'site-code' ? outside : project);
+  const homeOf = (hit) => (hit.check === 'site-code' || hit.isOutside ? outside : project);
   const groups = new Map();
   for (const hit of hits) {
     const key = hit.group ? `${hit.rule}#${hit.group}` : hit.rule;
@@ -77,6 +77,7 @@ function placeOf(hit, project, withCode) {
   if (hit.line && !isChanged) place.line = file ? file.shownLine(hit.line) : hit.line;
   if (hit.note) place.note = maskSecrets(hit.note, hit.secrets);
   if (hit.element) place.element = maskSecrets(hit.element, hit.secrets);
+  if (hit.second) place.second = hit.second;
   if (withCode && file && hit.line > 0 && !/^(keys|lock)$/.test(file.lang) && !/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(file.path)) {
     const from = Math.max(1, hit.line - 1);
     // Mask the lines as one text first, so that a secret spread over lines is hidden too. A secret that is cut in half would not be recognised.

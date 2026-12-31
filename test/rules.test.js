@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { KINDS } from '../src/ai/questions.js';
 import js from '../src/checks/js/index.js';
 import { FIELD_IDS } from '../src/engine/fields.js';
 import { cvssScore } from '../src/engine/cvss.js';
@@ -32,8 +33,10 @@ test('the CVSS score of a rule agrees with its severity', () => {
   assert.deepEqual(wrong, []);
 });
 
-test('every rule is used by a check', () => {
-  assert.deepEqual(Object.keys(RULES).filter((id) => !code.includes(`'${id}'`)), []);
+test('every rule is used by a check, or by the AI reader', () => {
+  const byAi = Object.keys(KINDS).map((kind) => `by-ai-${kind}`);
+  assert.deepEqual(byAi.filter((id) => !RULES[id]), []);
+  assert.deepEqual(Object.keys(RULES).filter((id) => !code.includes(`'${id}'`) && !byAi.includes(id)), []);
 });
 
 test('scripts that PHP puts together are not called broken', async () => {

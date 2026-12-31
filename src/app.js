@@ -6,6 +6,7 @@ import express from 'express';
 import { createSessions } from './auth.js';
 import { FIELDS } from './engine/fields.js';
 import { HttpError } from './http-error.js';
+import { aiRoutes } from './routes/ai.js';
 import { authRoutes } from './routes/auth.js';
 import { learningRoutes } from './routes/learning.js';
 import { scanRoutes } from './routes/scans.js';
@@ -14,7 +15,8 @@ import { addressKind } from './engine/net.js';
 const PAGES = /^\/(sign-in|sign-up|account|about|example|privacy|learning|reports\/[\w-]+)?\/?$/;
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
-export function createApp({ config, db, queue }) {
+// ai: from ai/service.js, or null when no AI model is set up
+export function createApp({ config, db, queue, ai = null }) {
   const app = express();
   const { isSecure } = config;
   app.disable('x-powered-by');
@@ -49,6 +51,7 @@ export function createApp({ config, db, queue }) {
   };
   api.use('/scans', mustBeSignedIn, scanRoutes({ config, db, queue }));
   api.use('/learning', mustBeSignedIn, learningRoutes({ config, db }));
+  api.use('/ai', mustBeSignedIn, aiRoutes({ config, ai }));
   api.use((req, res, next) => next(new HttpError(404, 'There is nothing at this address.')));
   app.use('/api', api);
 

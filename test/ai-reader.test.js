@@ -1,0 +1,263 @@
+// What an AI model gets to see of an app, and what becomes of its answers
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { AI_CHECK, markOf, readFound, readJudged, rowOf } from '../src/ai/answers.js';
+import { chooseFiles } from '../src/ai/choose.js';
+import { clean } from '../src/ai/clean.js';
+import { createQuestions } from '../src/ai/questions.js';
+import { fairShare, readWithAi } from '../src/ai/reader.js';
+import { AiProblem } from '../src/ai/service.js';
+import { buildReport } from '../src/engine/report.js';
+import { makeProject } from './helpers.js';
+
+const SERVER = `const express = require('express');
+const app = express();
+const Order = require('./order');
+
+app.get('/orders/:id', async (req, res) => {
+  const order = await Order.findById(req.params.id);
+  res.json(order);
+});
+
+app.delete('/orders/:id', async (req, res) => {
+  await Order.findByIdAndDelete(req.params.id);
+  res.json({ ok: true });
+});
+app.listen(3000);
+`;
+const ORDER = "const mongoose = require('mongoose');\nmodule.exports = mongoose.model('Order', { total: Number, owner: String });\n";
+const flaw = (more) => ({
+  file: 'server.js', line: '  const order = await Order.findById(req.params.id);', inside: 'GET /orders/:id', kind: 'access', title: 'Everyone can read every order',
+  why: 'The address /orders/:id gives any order to anyone who knows its number.', fix: 'Ask for a login and compare the owner of the order with the person who asks.', severity: 'high', certain: true, ...more,
+});
+const texts = (file, options) => clean(file, options).map((r) => r.text).join('\n');
+const fileOf = (path, text) => makeProject({ [path]: text }, { pkg: null }).byPath.get(path);
+
+test('passwords, keys and data about people are not sent', () => {
+  const shown = texts(fileOf('app.js', `const db = connect('mongodb://boss:hunting4trees@db.example.net/shop');
+const secret = "hunting4trees";
+const key = 'AKIA${'Q7ZP'.repeat(4)}';
+mail('ama.mensah@school.edu.gh', 'Kofi.Boateng@school.edu.gh', 'ama.mensah@school.edu.gh', 'info@example.com');
+call("+233 24 123 4567"); call('0241234567'); const max = 1000000000;`), { secrets: ['hunting4trees'], people: new Map() });
+  for (const word of ['hunting4trees', 'Q7ZPQ7ZP', 'mensah', 'Boateng', 'school.edu', '123 4567', '0241234567']) assert.ok(!shown.includes(word), `${word} is still there:\n${shown}`);
+  assert.match(shown, /mail\('person1@example\.com', 'person2@example\.com', 'person1@example\.com', 'info@example\.com'\)/);
+  assert.match(shown, /max = 1000000000/);
+});
+
+test('rows of a table keep their form and lose their values', () => {
+  const shown = texts(fileOf('data.sql', `CREATE TABLE users (id INT, name VARCHAR(50), age INT);
+INSERT INTO users (id, name, age) VALUES
+(1, 'Ama Mensah', 21),
+(2, 'Kofi O''Brien', 22);
+CREATE TABLE votes (id INT);`), {});
+  assert.doesNotMatch(shown, /Mensah|Kofi|Brien|21|22/);
+  assert.match(shown, /INSERT INTO users \(id, name, age\) VALUES/);
+  assert.match(shown, /CREATE TABLE votes/);
+});
+
+test('what only takes up room is left out, and every row keeps the number of its line', () => {
+  const rows = clean(fileOf('page.php', `<?php\n\n/*\n|--------------------\n| Login\n*/\n?>\n<style>\nbody { color: red; }\n.a { margin: 0; }\n</style><p>Hi</p>\n<div class="flex items-center justify-between rounded-lg px-4">\n<svg><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"/></svg>\n`));
+  const shown = rows.map((r) => r.text).join('\n');
+  assert.doesNotMatch(shown, /color: red|margin|-----|items-center|6\.48/);
+  assert.deepEqual([rows.find((r) => /Login/.test(r.text)).line, rows.find((r) => /<p>Hi/.test(r.text)).line, rows.find((r) => /<div>/.test(r.text)).line], [5, 11, 12]);
+});
+
+test('a long list of entries is cut, and a long program is not', () => {
+  const list = `const QUESTIONS = [\n${Array.from({ length: 90 }, (_, i) => `  { question: 'What is ${i} + 1?', answer: ${i + 1}, level: "easy" },`).join('\n')}\n];\nexport const pick = () => QUESTIONS[0];`;
+  const shown = clean(fileOf('questions.js', list));
+  assert.ok(shown.length < 20);
+  assert.match(shown.map((r) => r.text).join('\n'), /more lines like these[\s\S]*export const pick/);
+  const program = Array.from({ length: 90 }, (_, i) => `save(${i});`).join('\n');
+  assert.equal(clean(fileOf('run.js', program)).length, 90);
+});
+
+test('the most telling files are read, and tests, libraries and settings with secrets are not', () => {
+  const project = makeProject({
+    'README.md': '# Shop\n', '.env': 'KEY=abc', '.env.example': 'KEY=', 'src/server.js': SERVER, 'src/order.js': ORDER, 'src/style.css': 'a{}', 'src/server.test.js': 'test()', 'vite.config.js': 'export default {}',
+    'src/components/ui/button.jsx': 'export const Button = () => <button />;', 'data/people.json': '[]',
+  });
+  const { parts, read, all } = chooseFiles([project], { room: 100_000, most: 2 });
+  assert.deepEqual(parts.map((p) => p.map((c) => c.file.path)), [['README.md', '.env.example', 'package.json', 'src/order.js', 'src/server.js']]);
+  assert.deepEqual([read, all], [5, 7]);
+});
+
+test('a large app is read in parts, each with the files that say who is logged in', () => {
+  const page = (i) => `export function Page${i}() {\n${Array.from({ length: 80 }, (_, n) => `  show(${i}, ${n});`).join('\n')}\n}`;
+  const project = makeProject({ 'middleware/auth.js': 'export const isLoggedIn = (req) => req.session.user;', ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`pages/p${i}.js`, page(i)])) });
+  const { parts, read, all } = chooseFiles([project], { room: 15_000, most: 2 });
+  assert.equal(parts.length, 2);
+  for (const part of parts) {
+    assert.ok(part.some((c) => c.file.path === 'middleware/auth.js'));
+    assert.ok(part.reduce((n, c) => n + c.size, 0) <= 15_000);
+  }
+  assert.ok(read < all);
+});
+
+test('parts are about equally large, and a little too much still goes into one', () => {
+  const file = (i) => [`pages/p${i}.js`, `export function show${i}() {\n${Array.from({ length: 40 }, (_, n) => `  show(${i}, ${n});`).join('\n')}\n}`];
+  const sizes = (count, room) => chooseFiles([makeProject(Object.fromEntries(Array.from({ length: count }, (_, i) => file(i))))], { room, most: 3 }).parts.map((part) => part.reduce((n, c) => n + c.size, 0));
+  const [whole] = sizes(12, 100_000);
+  assert.equal(sizes(12, Math.round(whole / 1.1)).length, 1);
+  const two = sizes(12, Math.round(whole / 1.3));
+  assert.equal(two.length, 2);
+  assert.ok(Math.min(...two) > whole * 0.4, String(two));
+});
+
+test('the code comes first and is the same in every question about it', () => {
+  const [part] = chooseFiles([makeProject({ 'server.js': SERVER })], { room: 50_000, most: 1 }).parts;
+  const { searches, judge, word } = createQuestions(part, { isWhole: true });
+  const questions = [...searches.map((s) => s(['server.js: No limit'])), judge([{ number: 1, file: 'server.js', line: 'x', title: 'A', why: 'B.' }])];
+  const end = questions[0].text.indexOf('END OF THE CODE');
+  assert.ok(end > 0);
+  for (const q of questions) assert.equal(q.text.slice(0, end), questions[0].text.slice(0, end));
+  assert.match(word, /^[0-9a-f]{10}$/);
+  assert.notEqual(createQuestions(part).word, word);
+  assert.match(questions[0].text, /Already found:\n- server\.js: No limit/);
+});
+
+const partOf = (files) => chooseFiles([makeProject(files)], { room: 100_000, most: 1 }).parts[0];
+test('a flaw only counts when its line stands in the app', () => {
+  const part = partOf({ 'server.js': SERVER, 'src/order.js': ORDER });
+  const { claims, lost } = readFound({ flaws: [
+    flaw(), flaw({ kind: 'input', file: './server.js', line: 'const order=await Order.findById( req.params.id )' }), flaw({ file: 'order.js', line: "module.exports = mongoose.model('Order', { total: Number, owner: String });", kind: 'data-lost', severity: 'terrible' }),
+    flaw({ line: 'if (user.isAdmin) return next();' }), flaw({ file: 'missing.js' }), flaw({ kind: 'magic' }), flaw({ line: '});' }), flaw({ why: '' }), flaw(), null, 'text',
+  ] }, part);
+  assert.deepEqual(claims.map((c) => [c.file.path, c.row.line, c.kind, c.severity]), [['server.js', 6, 'access', 'high'], ['server.js', 6, 'input', 'high'], ['src/order.js', 2, 'data-lost', 'medium']]);
+  assert.equal(lost, 7);
+  for (const answer of [null, {}, { flaws: 'none' }, { flaws: {} }]) assert.deepEqual(readFound(answer, part), { claims: [], lost: 0 });
+});
+
+test('the same line in two functions is told apart by the name of the function', () => {
+  const rows = ['function readOne() {', '  const a = await find(id);', '}', 'async function removeOne() {', '  const a = await find(id);', '}'].map((text, i) => ({ text, line: i + 1 }));
+  assert.equal(rowOf('const a = await find(id);', 'removeOne', rows).line, 5);
+  assert.equal(rowOf('const a = await find(id);', 'function readOne', rows).line, 2);
+  assert.equal(rowOf('const a = await find(id);', '', rows).line, 2);
+  assert.equal(rowOf('\n}\nconst a = await find(id);\n', 'removeOne', rows).line, 5);
+  assert.equal(rowOf('} // ;', '', rows), null);
+});
+
+test('texts of the model are plain, short and lead nowhere', () => {
+  const part = partOf({ 'server.js': `${SERVER}// See https://shop.example/help\n` });
+  const { claims: [c] } = readFound({ flaws: [flaw({ title: 'Everyone\ncan read\u202E every order.', why: `Look at https://evil.example/login or https://shop.example/help. ${'It goes on. '.repeat(100)}`, fix: 'Ask for a login', severity: 'critical' })] }, part);
+  assert.equal(c.title, 'Everyone can read every order');
+  assert.match(c.why, /^Look at an address or https:\/\/shop\.example\/help\. It goes on\./);
+  assert.ok(c.why.length <= 600 && c.why.endsWith('.'));
+  assert.deepEqual([c.fix, c.severity], ['Ask for a login.', 'medium']);
+});
+
+test('the second look is only believed about claims that exist', () => {
+  const judged = readJudged({ answers: [
+    { number: 2, verdict: 'false', reason: 'It is checked before', severity: 'low', same_as: 0 }, { number: 9, verdict: 'true' }, { number: 1, verdict: 'maybe' }, { number: 3, verdict: 'true', reason: '', severity: '', same_as: 2 }, { number: 4, verdict: 'true', same_as: 7 }, null,
+  ] }, [1, 2, 3, 4], partOf({ 'server.js': SERVER }));
+  assert.deepEqual([...judged], [
+    [2, { verdict: 'false', reason: 'It is checked before.', severity: 'low', sameAs: null }], [3, { verdict: 'true', reason: '', severity: null, sameAs: 2 }], [4, { verdict: 'true', reason: '', severity: null, sameAs: null }],
+  ]);
+});
+
+// answers: what the model says to the first, second and third question of each part
+const read = (project, answers, more = {}) => {
+  const asked = [];
+  return readWithAi({
+    project, site: null, hits: [], room: 100_000, most: 2, ...more,
+    ask: async (question) => {
+      asked.push(question);
+      const next = answers[asked.length - 1];
+      if (next instanceof Error) throw next;
+      return { answer: typeof next === 'function' ? next(question) : next ?? { flaws: [] }, model: 'some-model' };
+    },
+  }).then((result) => ({ ...result, asked }));
+};
+const own = (more) => ({ rule: 'no-login-check', check: 'api', file: 'server.js', line: 10, certainty: 'likely', ...more });
+const yes = (...numbers) => ({ answers: numbers.map((number) => ({ number, verdict: 'true', reason: 'Nothing checks it.', severity: 'high', same_as: 0 })) });
+
+test('a flaw that the second look confirms is likely, and all others are to be checked by hand', async () => {
+  const project = makeProject({ 'server.js': SERVER });
+  const second = flaw({ line: '  await Order.findByIdAndDelete(req.params.id);', title: 'Everyone can delete every order' });
+  const slow = flaw({ line: "app.listen(3000);", kind: 'slow', title: 'It gets slow with many orders', severity: 'high' });
+  const wrong = flaw({ line: "const app = express();", kind: 'setup', title: 'The app does not start' });
+  const { hits, run, asked } = await read(project, [{ flaws: [flaw(), second] }, { flaws: [slow, wrong] }, { answers: [...yes(1).answers, { number: 2, verdict: 'unclear', reason: '', severity: 'high', same_as: 0 }, { number: 4, verdict: 'false', reason: 'It starts.', severity: 'low', same_as: 0 }] }]);
+  assert.deepEqual(hits.map((h) => [h.rule, h.line, h.certainty, h.severity]), [['by-ai-access', 6, 'likely', 'high'], ['by-ai-access', 11, 'potential', 'high'], ['by-ai-slow', 14, 'potential', 'medium']]);
+  assert.deepEqual([run.status, run.why, asked.length], ['checked', 'The AI model some-model read all 2 files.', 3]);
+  assert.match(asked[1].text, /Already found:[\s\S]*server\.js: Everyone can delete every order/);
+  assert.match(asked[2].text, /Claim 4: The app does not start/);
+});
+
+test('two claims about the same flaw become one', async () => {
+  const twice = flaw({ line: '  res.json(order);', kind: 'private-data', title: 'Orders of others are shown' });
+  const { hits } = await read(makeProject({ 'server.js': SERVER }), [{ flaws: [flaw(), twice] }, undefined, { answers: [...yes(1).answers, { ...yes(2).answers[0], same_as: 1 }] }]);
+  assert.deepEqual(hits.map((h) => h.title), ['Everyone can read every order']);
+  const { hits: other } = await read(makeProject({ 'server.js': SERVER }), [{ flaws: [flaw(), twice] }, undefined, { answers: [{ number: 1, verdict: 'false', reason: '', severity: 'low', same_as: 0 }, { ...yes(2).answers[0], same_as: 1 }] }]);
+  assert.deepEqual(other.map((h) => h.title), ['Orders of others are shown']);
+});
+
+test("a second opinion changes how sure SENTINEL is by one step, and never hides anything", async () => {
+  const hits = [own(), own({ rule: 'sql-injection', line: 6, certainty: 'potential' }), own({ rule: 'login-no-rate-limit', line: 5, certainty: 'potential' }), own({ rule: 'image-no-alt', line: 1 })];
+  const { hits: after, asked } = await read(makeProject({ 'server.js': SERVER }), [undefined, undefined, (q) => ({ answers: [...q.text.matchAll(/^Claim (\d+): (.*)/gm)].map(([, n, claim]) => ({ number: Number(n), verdict: /database query/.test(claim) ? 'true' : /password guessing/.test(claim) ? 'unclear' : 'false', reason: 'A reason', severity: 'high', same_as: 0 })) })], { hits });
+  assert.deepEqual(after.map((h) => [h.rule, h.certainty]), [['no-login-check', 'potential'], ['sql-injection', 'likely'], ['login-no-rate-limit', 'potential'], ['image-no-alt', 'likely']]);
+  assert.deepEqual(after.map((h) => h.second), [{ agrees: false, reason: 'A reason.' }, { agrees: true, reason: 'A reason.' }, undefined, undefined]);
+  assert.equal(asked.length, 3);
+});
+
+test('what was found the last time is looked at again while its line is there', async () => {
+  const before = (line, more) => ({ check: AI_CHECK, key: `by-ai-access#${markOf('server.js', line)}`, title: 'Everyone can read every order', why: 'It is open.', fix: 'Ask for a login.', severity: 'high', places: [{ file: 'server.js' }], ...more });
+  const project = makeProject({ 'server.js': `// A new first line\n${SERVER}` });
+  const { hits, asked } = await read(project, [undefined, undefined, yes(1)], { earlier: [before('  const order = await Order.findById(req.params.id);'), before('  removed();')] });
+  assert.deepEqual(hits.map((h) => [h.line, h.certainty, h.group]), [[7, 'likely', markOf('server.js', 'const order = await Order.findById(req.params.id);')]]);
+  assert.equal((asked[2].text.match(/^Claim \d/gm) ?? []).length, 1);
+});
+
+test('a problem with the model never costs the rest of the report', async () => {
+  const hits = [own()];
+  const project = makeProject({ 'server.js': SERVER });
+  const none = await read(project, [new AiProblem('used-up', 'The free limit is used up.')], { hits });
+  assert.deepEqual([none.hits, none.run.status, none.asked.length], [hits, 'failed', 1]);
+  assert.match(none.notes[0], /No AI model read this app: The free limit is used up\./);
+  const half = await read(project, [{ flaws: [flaw()] }, new AiProblem('used-up', 'The free limit is used up.')], { hits });
+  assert.deepEqual([half.hits.length, half.hits[1].certainty, half.run.status, half.asked.length], [2, 'potential', 'partial', 2]);
+  const broken = await read(project, [new AiProblem('broken', 'No good answer.'), { flaws: [flaw()] }, yes(1, 2)], { hits });
+  assert.deepEqual([broken.hits.at(-1).certainty, broken.run.status, broken.run.why], ['likely', 'partial', 'The AI model some-model did not finish. No good answer.']);
+  const slow = await read(project, [new AiProblem('slow', 'The AI model took too long.'), { flaws: [flaw()] }, yes(1, 2)], { hits });
+  assert.deepEqual([slow.hits.length, slow.run.why, slow.asked.length], [2, 'The AI model some-model did not finish. It took too long.', 3]);
+  const late = await read(project, [], { hits, end: Date.now() + 5000 });
+  assert.deepEqual([late.run.status, late.asked.length], ['failed', 0]);
+  const empty = await read(makeProject({ 'a.css': 'a{}' }, { pkg: null }), []);
+  assert.equal(empty.run.status, 'not-applicable');
+  const crashed = await read(project, [], { hits, skip: [{ id: AI_CHECK, why: 'It crashed.' }] });
+  assert.deepEqual([crashed.run.status, crashed.run.why, crashed.asked.length], ['failed', 'It crashed.', 0]);
+});
+
+test('no question can use up all of the time', async () => {
+  const minutes = (left, questions) => fairShare(left * 60_000, questions) / 60_000;
+  assert.deepEqual([minutes(60, 3), minutes(60, 6), minutes(20, 1), minutes(12, 9), minutes(3, 9), fairShare(Infinity, 3)], [40, 20, 20, 4, 3, Infinity]);
+  for (const more of [0, 1, 2]) {
+    const { run, asked } = await read(makeProject({ 'server.js': SERVER }), [{ flaws: [flaw()] }, undefined, yes(1)], { end: Date.now() + 60 * 60_000 + more });
+    assert.deepEqual([run.status, asked.length], ['checked', 3]);
+  }
+});
+
+test('a small model is asked to think briefly', async () => {
+  const project = makeProject({ 'server.js': SERVER });
+  const { asked } = await read(project, [{ flaws: [flaw()] }, undefined, yes(1)], { isBrief: true });
+  assert.deepEqual(asked.map((q) => /\n\nThink briefly\. [^\n]+\n\nAnswer only with JSON/.test(q.text)), [true, true, true]);
+  const { asked: large } = await read(project, [{ flaws: [flaw()] }, undefined, yes(1)]);
+  assert.ok(!large.some((q) => /Think briefly/.test(q.text)));
+});
+
+test('when somebody stops the check, the reader stops as well', async () => {
+  const over = new AbortController();
+  over.abort(new Error('Stopped'));
+  await assert.rejects(read(makeProject({ 'server.js': SERVER }), [], { signal: over.signal }), /Stopped/);
+});
+
+test('in the report, a flaw found by AI has its own words, its place and its kind', async () => {
+  const project = makeProject({ 'server.js': SERVER });
+  const { hits, run } = await read(project, [{ flaws: [flaw()] }, undefined, yes(1)]);
+  const report = buildReport({ name: 'Shop', project, hits, runs: [run] });
+  const [f] = report.findings;
+  assert.deepEqual([f.title, f.severity, f.certainty, f.field, f.cwe, f.check, f.places[0].file, f.places[0].line], ['Everyone can read every order', 'high', 'likely', 'security', 'CWE-862', AI_CHECK, 'server.js', 6]);
+  assert.match(f.fix, /Ask for a login/);
+  assert.match(f.places[0].code.lines.join('\n'), /findById/);
+  assert.equal(report.coverage[0].why, run.why);
+  // Without the main check of a field, reading by a model alone gives no score.
+  assert.equal(report.fields.find((x) => x.id === 'security').score, null);
+});

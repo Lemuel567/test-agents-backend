@@ -5,7 +5,8 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
-import { createRateLimit, newId } from '../auth.js';
+import { AI_CHECK } from '../ai/answers.js';
+import { createRateLimit, isOwner, newId } from '../auth.js';
 import { ANSWERS, kindOf } from '../engine/learn.js';
 import { maskSecrets } from '../engine/mask.js';
 import { inTodaysWords, judge } from '../engine/report.js';
@@ -14,6 +15,7 @@ import { parseGithubLink } from '../engine/source.js';
 import { HttpError } from '../http-error.js';
 import { summaryOf } from '../queue.js';
 import { toMarkdown } from '../report/markdown.js';
+import { mayUseAi } from './ai.js';
 
 const MOST_OPEN = 3;
 const MOST_MISSED = 200;
@@ -21,6 +23,7 @@ const MOST_MISSED = 200;
 export function scanRoutes({ config, db, queue }) {
   const router = express.Router();
   const perHour = createRateLimit({ max: 60, minutes: 60 });
+  const withAiToday = createRateLimit({ max: config.ai?.perDay ?? 0, minutes: 24 * 60 });
   const arriving = new Set(); // Checks on their way into the queue, as { userId }. They count as well, or many uploads at once could fill the disk.
 
   // Only ever returns scans of the person who asks. Someone else's scan looks like one that does not exist.
@@ -41,10 +44,12 @@ export function scanRoutes({ config, db, queue }) {
   }
 
   // What every new check needs, however the app is handed in. "work" then has to bring it into the queue.
-  async function enter(req, { mayTest, previousId }, work) {
+  async function enter(req, { mayTest, previousId, withAi }, work) {
     const place = { userId: req.user.id };
     if (mayTest !== true) throw new HttpError(400, 'Please confirm that this app is yours or that you have permission to check it.');
     if (queue.openFor(req.user.id) + [...arriving].filter((p) => p.userId === req.user.id).length >= MOST_OPEN) throw new HttpError(429, `You already have ${MOST_OPEN} checks waiting or running. Wait until one is finished.`);
+    if (withAi && !mayUseAi(config, req.user)) throw new HttpError(403, 'You cannot use an AI model on this server.');
+    if (withAi && !isOwner(config, req.user) && withAiToday.isOver(req.user.id)) throw new HttpError(429, `An AI model has read ${config.ai.perDay} of your apps today, and more is not possible. Hand this one in without it, or try again tomorrow.`);
     if (perHour.isOver(req.user.id)) throw new HttpError(429, 'You started a lot of checks in the last hour. Take a short break and try again.');
     // It counts from here on, before anything is awaited. So many requests at once do not slip through.
     arriving.add(place);
@@ -62,22 +67,24 @@ export function scanRoutes({ config, db, queue }) {
     }
   }
 
-  async function start(req, scan, job, addToQueue) {
+  async function start(req, { withAi, ...scan }, job, addToQueue) {
     perHour.add(req.user.id);
+    if (withAi) withAiToday.add(req.user.id);
     const previousId = scan.previousId ?? (scan.target ? await db.lastLike(req.user.id, scan.kind, scan.target) : null);
     const previous = previousId ? await db.report(previousId, req.user.id) : null;
     // When an app is checked again, the box shows the earlier choice. So an empty one then takes the permission back.
     const mayLearn = scan.mayLearn || scan.previousId ? scan.mayLearn : null;
     await db.addScan({ ...scan, previousId, userId: req.user.id, mayLearn });
-    // Only what the comparison needs is handed over.
-    addToQueue({ id: scan.id, userId: req.user.id, job: { ...job, previous: previous && { verdict: previous.verdict, findings: previous.findings.map(({ id, key, check, title, severity, field, total }) => ({ id, key, check, title, severity, field, total })) } } });
+    // Only what the comparison needs is handed over. An AI model gets its earlier findings back, to look at them again.
+    const brief = ({ id, key, check, title, severity, field, total, why, fix, places }) => ({ id, key, check, title, severity, field, total, ...(withAi && check === AI_CHECK && { why, fix, places: places.map(({ file, url }) => ({ file, url })) }) });
+    addToQueue({ id: scan.id, userId: req.user.id, withAi, isOwner: isOwner(config, req.user), job: { ...job, previous: previous && { verdict: previous.verdict, findings: previous.findings.map(brief) } } });
   }
   const answerWith = async (req, res, id) => res.status(201).json({ scan: brief(await db.scan(id, req.user.id)) });
 
   router.get('/', async (req, res) => res.json({ scans: (await db.scans(req.user.id)).map(brief) }));
 
   router.post('/', express.json({ limit: '10kb' }), async (req, res) => {
-    const { github, site, mayTest, mayLearn, previousId } = req.body ?? {};
+    const { github, site, mayTest, mayLearn, withAi, previousId } = req.body ?? {};
     const address = checkSite(site);
     const repo = github ? parseGithubLink(github) : null;
     if (github && !repo) throw new HttpError(400, 'That does not look like a GitHub link. Example: https://github.com/owner/project');
@@ -85,20 +92,20 @@ export function scanRoutes({ config, db, queue }) {
     const id = newId();
     const name = repo ? repo.repo : new URL(address).host;
     const target = repo ? `https://github.com/${repo.owner}/${repo.repo}${repo.ref ? `/tree/${repo.ref}` : ''}` : address;
-    await enter(req, { mayTest, previousId }, (addToQueue) => start(req, { id, name, kind: repo ? 'github' : 'site', target, site: repo ? address : null, previousId, mayLearn: mayLearn === true }, { ...(repo && { github: repo }), site: address, name }, addToQueue));
+    await enter(req, { mayTest, previousId, withAi: withAi === true }, (addToQueue) => start(req, { id, name, kind: repo ? 'github' : 'site', target, site: repo ? address : null, previousId, mayLearn: mayLearn === true, withAi: withAi === true }, { ...(repo && { github: repo }), site: address, name }, addToQueue));
     await answerWith(req, res, id);
   });
 
   router.post('/upload', async (req, res) => {
-    const { name: given = '', site, mayTest, mayLearn, previousId } = req.query;
+    const { name: given = '', site, mayTest, mayLearn, withAi, previousId } = req.query;
     const address = checkSite(site);
     const id = newId();
     const zip = path.join(queue.uploads, `${id}.zip`);
     const name = String(given).replace(/\.zip$/i, '').replace(/[^\p{L}\p{N} ._()-]+/gu, ' ').trim().slice(0, 80) || 'Your app';
-    await enter(req, { mayTest: mayTest === '1', previousId }, async (addToQueue) => {
+    await enter(req, { mayTest: mayTest === '1', previousId, withAi: withAi === '1' }, async (addToQueue) => {
       try {
         await receive(req, zip, config.maxUpload);
-        await start(req, { id, name, kind: 'zip', site: address, previousId, mayLearn: mayLearn === '1' }, { zip, site: address, name }, addToQueue);
+        await start(req, { id, name, kind: 'zip', site: address, previousId, mayLearn: mayLearn === '1', withAi: withAi === '1' }, { zip, site: address, name }, addToQueue);
       } catch (err) {
         await rm(zip, { force: true });
         res.set('Connection', 'close');

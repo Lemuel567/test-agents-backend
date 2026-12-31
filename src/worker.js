@@ -1,5 +1,6 @@
 // Runs one check in its own process, so that a difficult app can never slow down or stop the server.
 import { deserialize, serialize } from 'node:v8';
+import { askTheServer } from './ai/line.js';
 import { UserError } from './engine/source.js';
 import { setTime } from './engine/time.js';
 import { runJob } from './job.js';
@@ -7,7 +8,7 @@ import { runJob } from './job.js';
 const MOST_PER_PART = 2 * 1024 * 1024; // Bytes. The server keeps these, and an app made to have millions of flaws should not fill its memory.
 const send = (message) => new Promise((resolve) => process.send(message, resolve));
 
-process.once('message', async ({ job, options: { time, earlier, ...options } }) => {
+process.once('message', async ({ job, options: { time, earlier, ai, ...options } }) => {
   let shown = null;
   setTime(time);
   // As long as these arrive, the check that is running is not stuck.
@@ -15,6 +16,7 @@ process.once('message', async ({ job, options: { time, earlier, ...options } }) 
   try {
     const report = await runJob(job, {
       ...options,
+      ai: ai && { ...ai, ask: askTheServer((message) => process.send(message)) },
       earlier: earlier && { ...earlier, parts: earlier.parts.map((packed) => deserialize(packed)) },
       onProgress: async (percent, step, check = null) => {
         if (shown === `${percent} ${check}`) return;

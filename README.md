@@ -149,6 +149,54 @@ A lesson turns "Confirmed" or "Likely" into "Check by hand", or "Check by hand" 
 
 **Did it miss a flaw?** Write it down at the end of the report. SENTINEL cannot make new rules by itself, but the page "What it learned" keeps the list, and turns each note into a task for a developer or an AI coding helper.
 
+## Let an AI model read the code
+
+SENTINEL works with fixed rules. An AI model can also read an app the way a person does, and find flaws for which there is no rule. It is an extra: there is none until you set it up, and then it only reads an app when the person who hands it in ticks the box for it.
+
+### With Google, for free
+
+1. Open [Google AI Studio](https://aistudio.google.com/apikey), sign in and accept the terms. Often a key is already there. If not, click **Create API key**. You do not need a bank card.
+2. Copy the key and keep it to yourself. Put it into the settings as `GEMINI_API_KEY`: at Render under **Environment**, on your own computer in the file `.env`.
+3. Start SENTINEL again. Open the page "Account" and click **See if it works**.
+
+Know this before you start:
+
+- **On the free plan, Google may use the code to improve its products, and people there may read it.** So it is not for code that has to stay secret. [Google's terms](https://ai.google.dev/gemini-api/terms) say this.
+- You have to be 18 or older. In the European Economic Area, Switzerland and the United Kingdom, Google does not allow the free plan for a server that other people use.
+- At first, only the owner of the server can use it. With `AI_FOR=everyone`, everybody with an account can, for 3 apps a day each.
+- The free plan only allows a few questions a day. When the limit of one model is used up, SENTINEL goes on with the next free one. When all of them are used up, the report says so, and everything else in it still works.
+
+### With a model on your own computer
+
+Then the code stays on your computer. It needs a strong one: at least 16 GB of memory, better a graphics card with that much. Without such a card, reading a small app takes about half an hour.
+
+1. Install [Ollama](https://ollama.com) and get a model: `ollama pull gpt-oss:20b`
+2. Open the settings of Ollama and set the context length to at least 32k. Otherwise the model only sees the beginning of an app.
+3. Put this into the file `.env` and start SENTINEL again:
+
+```bash
+AI_URL=http://localhost:11434/v1
+AI_MODEL=gpt-oss:20b
+```
+
+Other programs and services work too, as long as they understand the common format for chats (`/v1/chat/completions`). A service on the internet also needs `AI_KEY`.
+
+### What it gets to see
+
+- The files that say most about how the app works: at most 450,000 characters for a service on the internet, and 120,000 for a model nearby. The report says how many files that were.
+- Passwords, keys, email addresses, phone numbers and the rows of tables are hidden or left out first. Names or other private things that stand somewhere else in the code are not recognised.
+- Files such as `.env`, tests, installed packages and pictures are not sent.
+
+### How its answers are checked
+
+An AI model can be wrong and can make things up. So:
+
+- Each flaw has to point to a line that is really in the app. Otherwise it is left out.
+- The model gets everything a second time and has to say what holds. What it agrees with is marked "Likely", what it is not sure about "Check by hand", and the rest is left out. Nothing that only an AI model found is called "Confirmed" or "Critical".
+- It also looks at the serious findings of the rules. Its opinion stands next to them and can make SENTINEL a little more or less sure. It never hides one.
+
+On the command line, add `--ai`.
+
 ## How well it finds flaws
 
 In December 2026, the rules were improved with public examples whose right answers are known. SENTINEL learned from one half of them. The other half stayed closed until the end and was the exam:
@@ -207,7 +255,7 @@ So in a small app, almost 9 of 10 serious warnings are right. Two of the apps ga
 - **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.
 - **It looks at live sites and never attacks them.** It opens up to 30 pages, 5 a second at most, and reads the scripts and styles that they load. All in all it sends at most 400 requests. It sends no forms, guesses no passwords and follows no links that could change something. People have to confirm that a site is theirs or that they may check it.
 - **It only learns when you allow it.** It then uses your answers, the kind of flaw, how sure it was and the programming language. No code and no names of files. The answers are deleted together with the report.
-- **It sends out very little.** Names and versions of packages and libraries go to the npm registry, PyPI and the OSV database, to look up known security problems. For a Spring Boot app, its version goes to Maven Central (or to Google's copy of it), to find out which packages it brings in. Code never leaves the computer that SENTINEL runs on.
+- **It sends out very little.** Names and versions of packages and libraries go to the npm registry, PyPI and the OSV database, to look up known security problems. For a Spring Boot app, its version goes to Maven Central (or to Google's copy of it), to find out which packages it brings in. Code never leaves the computer that SENTINEL runs on, unless you [let an AI model read it](#let-an-ai-model-read-the-code).
 
 ## What it cannot do
 
@@ -269,6 +317,10 @@ All settings are optional. Copy `.env.example` to `.env` to change one. The file
 | `UPLOAD_DIR` | Where uploads wait for their check | in `DATA_DIR` |
 | `LOCK_CHECKS` | `1` locks each check in, so that it can only read the app and SENTINEL's own program. Browser checks do not work then | off, in the container `1` |
 | `SENTINEL_BROWSER` | The browser for live sites | the one it finds |
+| `GEMINI_API_KEY` | A key for Google's AI models, which can then read apps too. It is as secret as a password | |
+| `AI_URL`, `AI_MODEL`, `AI_KEY` | Another AI model: the address of its service, its name and the key | |
+| `AI_FOR` | Who may use the AI model: `owner` or `everyone` | `owner`, on your own computer everyone |
+| `AI_MINUTES` | How many minutes it gets for an app, on top of `MAX_MINUTES` | `6`, for a model on your own computer `60`, on Render `0` |
 
 ## Put it online
 
@@ -282,6 +334,7 @@ The `Dockerfile` puts the engine and the web pages in one container. It runs at 
 
 1. Click this button and sign in with your GitHub account. Render reads the file `render.yaml` and only asks for a name, which can be anything. Then click **Deploy Blueprint**. After some minutes SENTINEL is online, at an address that ends in `.onrender.com`.
 2. Open this address and make your own account before you tell others. Then open the service `sentinel` at Render, go to **Environment** and add `OWNER_EMAIL` with the email address of this account. This account decides which lessons are used, and reads the notes about missed flaws. Its page "Account" then says that you are the owner.
+3. If you want an AI model to read apps too, add `GEMINI_API_KEY` in the same place. [This is how you get one for free](#with-google-for-free), and what Google may do with the code.
 
 Render gives each account only one free database. If you already use yours for something else, this needs another account.
 
@@ -356,6 +409,7 @@ TEST_DATABASE_URL=postgresql://postgres:password@localhost:5432/postgres npm tes
 | `src/rules` | What the report says about each kind of flaw: severity, reason, fix and example. The examples for each language and framework are in `src/rules/examples` |
 | `src/engine` | Reading apps, visiting sites, scoring and building the report |
 | `src/engine/learn.js` | How answers become lessons, and the exam |
+| `src/ai` | The AI model: which files it gets, what is hidden, the questions, and how its answers are checked |
 | `src/routes`, `src/app.js` | The server and its addresses |
 | `src/db.js`, `src/storage` | Accounts, reports and answers, in a file or in Postgres |
 | `Dockerfile`, `container`, `render.yaml` | The container for a server on the internet, and the setup for Render |

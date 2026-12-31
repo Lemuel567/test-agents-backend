@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readAiSettings } from './ai/settings.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const MB = 1024 * 1024;
@@ -55,6 +56,7 @@ export function readConfig(env = process.env, flags = process.argv.slice(2)) {
   const memory = wholeNumber(env, 'MEMORY_MB', memoryHere(isOnRender), 256, 1024 * 1024);
   const isSmall = memory < 1500;
   const maxRunning = wholeNumber(env, 'MAX_RUNNING', isSmall ? 1 : 2, 1, 16);
+  const ai = readAiSettings({ url: webAddress(env, 'AI_URL'), key: env.AI_KEY, googleKey: env.GEMINI_API_KEY, model: env.AI_MODEL, forWhom: env.AI_FOR, isPrivate });
   return {
     port: wholeNumber(env, 'PORT', 4000, 0, 65_535),
     host, publicUrl, isPrivate,
@@ -87,6 +89,9 @@ export function readConfig(env = process.env, flags = process.argv.slice(2)) {
     // A free server of Render goes to sleep 15 minutes after the last visit, also in the middle of a check.
     maxMinutes: wholeNumber(env, 'MAX_MINUTES', isOnRender ? 14 : 6, 1, 120),
     maxSilence: isOnRender ? 240 : 90, // Seconds without a sign of life from a check
+    // An AI model gets this many minutes on top. Where the server would fall asleep, it has to do with what the other checks leave.
+    // A model on a normal computer reads slowly.
+    ai: ai && { ...ai, minutes: wholeNumber(env, 'AI_MINUTES', isOnRender ? 0 : ai.place === 'internet' ? 6 : 60, 0, 600), perDay: 3 }, // perDay: apps of each person who is not the owner
     savePauses: [2, 10, 30], // Seconds between the tries to save a result when the database is away
   };
 }
