@@ -73,7 +73,8 @@ export function createAi(settings, { fetcher = settings.place === 'internet' ? f
 
   const owner = (text) => new AiProblem('setup', text, { isForOwner: true });
   const PROBLEMS = {
-    key: () => owner(`${name} does not accept the key of this server.`),
+    // Google needs up to a minute before it knows a new key.
+    key: () => owner(`${name} does not accept the key of this server. A new key can take a minute until it works. If it still fails then, copy it once more.`),
     verify: () => owner(`${name} first wants to check the account behind the key. Open aistudio.google.com with that account and follow the steps there.`),
     'no-money': () => owner(`The account at ${name} has no money left.`),
     forbidden: (said) => owner(`${name} does not let this server use the AI model.${said ? ` It said: "${said.slice(0, 200)}"` : ''}`),

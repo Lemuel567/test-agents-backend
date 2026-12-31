@@ -1,17 +1,17 @@
 // Prepares files for an AI model: hides passwords, keys and data about people, and leaves out what only takes up room, such as styling.
 // Every row keeps the number of its line, so that an answer about it can be found again in the real file.
-import { maskConfigLine, maskSecrets } from '../engine/mask.js';
+import { maskFor } from '../engine/mask.js';
 
-const SETTINGS = /^(env|yaml|config|json|docker|terraform|xml)$/;
 const EMAIL = /(?<![\w.+-])[\w.+-]{1,64}@((?:[a-z\d-]{1,63}\.){1,4}[a-z]{2,12})\b/gi;
 const MADE_UP = /^(?:example\.(?:com|org|net)|test\.com|email\.com|domain\.com)$/i;
 const PHONE = /(?<![\w.+])\+\d{1,3}[ ().-]{0,2}(?:\d[ ().-]{0,2}){7,11}\d(?!\w)|(?<=["'`>])0\d{9,10}(?=["'`<])/g;
 const LONGEST_ROW = 700;
+const ONLY_A_LINE = /^[\s/*#|=_~-]+$/;
 
 // Colours, distances and drawings. They fill up to half of a page and say nothing about how the app works.
 const STYLING = [
-  [/\s+(?:className|class)="[^"{}<>]{24,}"/g, ''], [/\s+className=\{(?:"[^"]*"|'[^']*'|`[^`$]*`)\}/g, ''], [/(\sclassName=\{`)[^`]{60,}?(\$\{)/g, '$1… $2'],
-  [/\s+style="[^"{}<>]{30,}"/g, ''], [/\s+style=\{\{[^{}]{30,}\}\}/g, ''],
+  [/\s(?:className|class)="[^"{}<>]{24,}"/g, ''], [/\sclassName=\{(?:"[^"]*"|'[^']*'|`[^`$]*`)\}/g, ''], [/(\sclassName=\{`)[^`]{60,}?(\$\{)/g, '$1… $2'],
+  [/\sstyle="[^"{}<>]{30,}"/g, ''], [/\sstyle=\{\{[^{}]{30,}\}\}/g, ''],
   [/(\s(?:d|points|transform|viewBox)=")[^"]{40,}"/g, '$1…"'],
   [/\bdata:[\w/+.-]+;base64,[\w+/=]{40,}/g, 'data:…'],
 ];
@@ -72,16 +72,15 @@ function withoutStyles(rows) {
 
 // people: email address → the made-up one that stands for it everywhere in this app
 export function clean(file, { secrets = [], people = new Map() } = {}) {
-  const mask = SETTINGS.test(file.lang) ? maskConfigLine : maskSecrets;
   const standIn = (address, domain) => {
     if (MADE_UP.test(domain)) return address;
     const key = address.toLowerCase();
     return people.get(key) ?? people.set(key, `person${people.size + 1}@example.com`).get(key);
   };
-  const text = mask(file.text, secrets).replace(EMAIL, standIn).replace(PHONE, '+000000000');
+  const text = maskFor(file.lang)(file.text, secrets).replace(EMAIL, standIn).replace(PHONE, '+000000000');
   const lines = text.split('\n');
   // Lines that are empty or only draw a line, such as //======, are left out.
-  let rows = lines.map((line, i) => ({ line: i + 1, text: line.trimEnd() })).filter((row) => row.text && !/^[\s/*#|=_~-]*[=*_~#-]{5,}[\s/*#|=_~-]*$/.test(row.text));
+  let rows = lines.map((line, i) => ({ line: i + 1, text: line.trimEnd() })).filter((row) => row.text && !(ONLY_A_LINE.test(row.text) && /[=*_~#-]{5}/.test(row.text)));
   if (file.lang === 'sql') rows = withoutTableRows(rows);
   if (/^(html|template|php|vue|svelte|astro)$/.test(file.lang)) rows = withoutStyles(rows);
   if (file.isCode) rows = withoutLongLists(rows);

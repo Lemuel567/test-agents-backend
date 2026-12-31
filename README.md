@@ -184,7 +184,7 @@ Other programs and services work too, as long as they understand the common form
 ### What it gets to see
 
 - The files that say most about how the app works: at most 450,000 characters for a service on the internet, and 120,000 for a model nearby. The report says how many files that were.
-- Passwords, keys, email addresses, phone numbers and the rows of tables are hidden or left out first. Names or other private things that stand somewhere else in the code are not recognised.
+- SENTINEL first hides the passwords, keys, email addresses and phone numbers that it recognises, and leaves out the rows of tables. It can miss an unusual one, and it does not recognise names or other private things in the code.
 - Files such as `.env`, tests, installed packages and pictures are not sent.
 
 ### How its answers are checked
@@ -252,7 +252,7 @@ So in a small app, almost 9 of 10 serious warnings are right. Two of the apps ga
 
 ## What it does with an app
 
-- **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys in them are blanked out.
+- **It reads code and never runs it.** Nothing from an app is installed or started. The upload is deleted as soon as its check ends. Only the report is kept, with a few lines of code around each flaw. Passwords and keys that SENTINEL recognises in them are blanked out.
 - **It looks at live sites and never attacks them.** It opens up to 30 pages, 5 a second at most, and reads the scripts and styles that they load. All in all it sends at most 400 requests. It sends no forms, guesses no passwords and follows no links that could change something. People have to confirm that a site is theirs or that they may check it.
 - **It only learns when you allow it.** It then uses your answers, the kind of flaw, how sure it was and the programming language. No code and no names of files. The answers are deleted together with the report.
 - **It sends out very little.** Names and versions of packages and libraries go to the npm registry, PyPI and the OSV database, to look up known security problems. For a Spring Boot app, its version goes to Maven Central (or to Google's copy of it), to find out which packages it brings in. Code never leaves the computer that SENTINEL runs on, unless you [let an AI model read it](#let-an-ai-model-read-the-code).

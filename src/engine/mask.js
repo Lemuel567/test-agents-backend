@@ -1,4 +1,5 @@
-// Hides secret values before anything is stored or shown. Reports must never repeat a password or key.
+// Hides secret values before anything is stored, shown or sent to an AI model. Reports must never repeat a password or key.
+import { besideNames, inCalls, inProse } from './secret-places.js';
 
 // Shapes of well-known keys. Shared with the secrets check, so everything it can find is also masked.
 export const KEY_PATTERNS = [
@@ -21,12 +22,19 @@ export const KEY_PATTERNS = [
   { name: 'Google API key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g, level: 'public' },
 ];
 
-const URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^\s:/@'"`]+:)([^\s@'"`/]+)(@)/gi;
-const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
-const NAMED_VALUE = /((?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret)[\w-]*["'`]?\s*(?:[:=]>?|,|\|\||\?\?|===?|!==?)\s*)(["'`])([^"'`\s]{4,})\2/gi;
-const ENV_VALUE = /^(\s*(?:export\s+)?[\w.-]*(?:password|passwd|pwd|secret|token|key)[\w.-]*\s*[=:]\s*)([^\s"'#]{4,})/gim;
+// Every repeat below has a limit. Without one, a long line of the same words would take minutes.
+const URL_PASSWORD = /\b([a-z][a-z0-9+.-]{0,30}:\/\/[^\s:/@'"`]{1,200}:)([^\s@'"`/]{1,300})(@)/gi;
+const JWT = /(?<![\w-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+// password: "…", 'password' => '…', config["password"] = "…"
+const NAMED_VALUE = /((?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret)[\w-]{0,60}["'`]?[\])]?\s{0,20}(?:\?:|[:=]>?|,|\|\||\?\?|or\b|===?|!==?)\s{0,20})(["'`])([^"'`\s]{4,2000})\2/gi;
+// A secret can also be a whole sentence. Next to "password", a sentence is a text for people, such as "Enter your password".
+const SECRET_SENTENCE = /((?:secret|private[_-]?key|signing[_-]?key)(?:[_-]?key|[_-]?base)?["'`]?\]?\s{0,20}[:=]>?\s{0,20})(["'`])((?:(?!\2)[^\n]){8,200})\2/gi;
+const ENV_VALUE = /^([ \t]*(?:export[ \t]{1,9})?[\w.-]{0,80}(?:password|passwd|pwd|secret|token|key)[\w.-]{0,80}[ \t]{0,20}[=:]\s{0,60})([^\s"'#]{4,})/gim;
 // - DB_PASSWORD=… in a list for Docker, and ENV DB_PASSWORD=… or ENV DB_PASSWORD … in a Dockerfile
-const LISTED_VALUE = /^(\s*(?:-\s+["']?|(?:ENV|ARG)\s+)\w*(?:password|passwd|pwd|secret|token|key)\w*(?:=|(?<=ENV\s+\w{1,80})[ \t]+)["']?)([^\s"'#]{4,})/gim;
+const LISTED_VALUE = /^([ \t]*(?:-[ \t]{1,9}["']?|(?:ENV|ARG)[ \t]{1,9})\w{0,80}(?:password|passwd|pwd|secret|token|key)\w{0,80}(?:=|(?<=ENV[ \t]{1,9}\w{1,80})[ \t]{1,9})["']?)([^\s"'#]{4,})/gim;
+
+// What can stand beside such a name without being a secret: the rules for a field, how it is kept, and places that are filled in later
+const HARMLESS = /^(?:(?:required|nullable|sometimes|confirmed|bail|string|min:\d+|max:\d+)(?:\|\S*)?|hashed|encrypted|varchar(?:\(\d+\))?|\$?\{[^{}]*\}|\{\{[^{}]*\}\}|<[%?].*|%\(?\w+\)?s?|\$\w+|true|false|null|none|undefined)$/i;
 
 export function hide(value) {
   const s = String(value);
@@ -50,7 +58,14 @@ export function maskSecrets(text, extra = []) {
   for (const { re } of KEY_PATTERNS) out = out.replace(re, (m) => (m.startsWith('-----') ? m : hide(m)));
   out = out.replace(JWT, hide);
   out = out.replace(URL_PASSWORD, (_, before, secret, at) => `${before}${/^\$?\{|^</.test(secret) ? secret : '••••'}${at}`);
-  return out.replace(NAMED_VALUE, (_, before, quote, secret) => `${before}${quote}${secret.includes('••••') ? secret : hide(secret)}${quote}`);
+  const cover = (value) => (value.includes('••••') || HARMLESS.test(value) ? value : hide(value));
+  const between = (_, before, quote, secret) => before + quote + cover(secret) + quote;
+  return besideNames(inCalls(out.replace(NAMED_VALUE, between).replace(SECRET_SENTENCE, between), cover), cover);
+}
+
+// For README files, where people write down how to log in
+export function maskProse(text, extra = []) {
+  return inProse(maskSecrets(text, extra), (value) => (value.includes('•') || /^\(?hidden\)?$/.test(value) ? value : hide(value)));
 }
 
 // For .env, YAML and properties files, where values have no quotes around them.
@@ -58,3 +73,5 @@ export function maskConfigLine(text, extra = []) {
   const cover = (_, before, secret) => `${before}${secret.includes('••••') ? secret : hide(secret)}`;
   return maskSecrets(text, extra).replace(ENV_VALUE, cover).replace(LISTED_VALUE, cover);
 }
+
+export const maskFor = (lang) => (/^(env|yaml|config|json|docker|terraform|xml)$/.test(lang) ? maskConfigLine : lang === 'docs' ? maskProse : maskSecrets);

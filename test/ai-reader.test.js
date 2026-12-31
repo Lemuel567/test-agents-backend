@@ -133,6 +133,12 @@ test('the same line in two functions is told apart by the name of the function',
   assert.equal(rowOf('const a = await find(id);', 'function readOne', rows).line, 2);
   assert.equal(rowOf('const a = await find(id);', '', rows).line, 2);
   assert.equal(rowOf('\n}\nconst a = await find(id);\n', 'removeOne', rows).line, 5);
+  // Several lines at once: the one that the answer talks about
+  const php = ["<?php", "session_start();", "$db = new mysqli('localhost', 'app', $password, 'school');", "function check_csrf(){ if (!hash_equals($_SESSION['csrf'], $_POST['csrf'])) die('No.'); }"].map((text, i) => ({ line: i + 1, text }));
+  const all = php.map((r) => r.text).join('\n');
+  assert.equal(rowOf(all, '', php, 'The session cookie can be read by scripts. The session starts without its protections.').line, 2);
+  assert.equal(rowOf(all, '', php, 'When the database cannot be reached, the page stays empty. Nobody checks the new mysqli connection.').line, 3);
+  assert.equal(rowOf(all, '', php).line, 4);
   assert.equal(rowOf('} // ;', '', rows), null);
 });
 

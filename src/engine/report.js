@@ -2,7 +2,7 @@
 import { FIELDS } from './fields.js';
 import { cvssScore } from './cvss.js';
 import { applyLessons, isOut } from './learn.js';
-import { maskConfigLine, maskSecrets } from './mask.js';
+import { maskFor, maskSecrets } from './mask.js';
 import { exampleFor } from '../rules/examples.js';
 import { owaspFor, RULES } from '../rules/index.js';
 import { combine } from './together.js';
@@ -68,7 +68,6 @@ export function buildFindings(hits, project, lessons = [], outside = null) {
 
 function placeOf(hit, project, withCode) {
   const file = hit.file ? project?.fileAt(hit.file) : null;
-  const mask = file && /^(env|yaml|config|json|docker|terraform)$/.test(file.lang) ? maskConfigLine : maskSecrets;
   const place = { certainty: hit.certainty };
   // What a site hands out has an address instead of a file, and no lines that people could find again when a tool packed it.
   const isChanged = Boolean(file?.isBuilt || file?.isPacked);
@@ -81,8 +80,11 @@ function placeOf(hit, project, withCode) {
   if (withCode && file && hit.line > 0 && !/^(keys|lock)$/.test(file.lang) && !/(^|\/)(package-lock|npm-shrinkwrap)\.json$|pnpm-lock\.yaml$/.test(file.path)) {
     const from = Math.max(1, hit.line - 1);
     // Mask the lines as one text first, so that a secret spread over lines is hidden too. A secret that is cut in half would not be recognised.
+    // The lines above them help as well: "How to log in" says what the names and words below it are.
+    const above = Math.min(4, from - 1);
     const secrets = [...(hit.secrets ?? []), ...project.hiddenNear(hit.file, hit.line)];
-    const lines = mask(file.lines.slice(from - 1, hit.line + 1).map((l) => l.slice(0, 2000)).join('\n'), secrets).split('\n').map((l) => (l.length > 220 ? `${l.slice(0, 220)}…` : l));
+    const shown = maskFor(file.lang)(file.lines.slice(from - 1 - above, hit.line + 1).map((l) => l.slice(0, 2000)).join('\n'), secrets).split('\n').slice(above);
+    const lines = shown.map((l) => (l.length > 220 ? `${l.slice(0, 220)}…` : l));
     if (!(file.isPacked && lines.some((l) => l.length > 200))) place.code = { from: isChanged ? 1 : place.line - (hit.line - from), lines };
   }
   return place;

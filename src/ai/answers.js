@@ -33,11 +33,21 @@ function fileFor(path, part) {
   return ending.length === 1 ? ending[0] : null;
 }
 
+// The words in a text or in a line of code: "session_start" and "sessionStart" are both "session" and "start".
+const wordsIn = (text) => new Set(text.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z]{4,}/g) ?? []);
+
 // The row that a quote was copied from. Several rows can read the same, so the one inside of the named function wins.
-export function rowOf(quote, inside, rows) {
-  const lines = String(quote ?? '').split('\n').map(squeeze).filter((l) => l.length >= 4);
+// about: what the answer says about the flaw. Small models copy several lines, and then the one that it talks about most counts.
+export function rowOf(quote, inside, rows, about = '') {
+  const talk = wordsIn(about);
+  const fits = (line) => {
+    const words = [...wordsIn(line)];
+    const shared = words.filter((w) => talk.has(w)).length;
+    return shared + shared / (words.length + 1);
+  };
   // Lines such as "});" stand everywhere and show nothing.
-  const telling = lines.filter((l) => /\w{2}/.test(l)).sort((a, b) => b.length - a.length);
+  const telling = String(quote ?? '').split('\n').map((raw) => ({ line: squeeze(raw), fit: fits(raw) })).filter((l) => l.line.length >= 4 && /\w{2}/.test(l.line))
+    .sort((a, b) => b.fit - a.fit || b.line.length - a.line.length).map((l) => l.line);
   const squeezed = rows.map((r) => squeeze(r.text));
   for (const line of telling) {
     let found = squeezed.flatMap((r, i) => (r === line ? [i] : []));
@@ -61,7 +71,7 @@ export function readFound(answer, part) {
   const known = part.map((p) => p.file.text).join('\n');
   for (const f of given) {
     const chosen = f && typeof f === 'object' && Object.hasOwn(KINDS, f.kind) ? fileFor(f.file, part) : null;
-    const row = chosen && rowOf(f.line, f.inside, chosen.rows);
+    const row = chosen && rowOf(f.line, f.inside, chosen.rows, `${f.title} ${f.why} ${f.fix}`);
     const [title, why, fix] = row ? [plain(f.title, 110, known).replace(/[.:]+$/, ''), asSentence(plain(f.why, 600, known)), asSentence(plain(f.fix, 600, known))] : [];
     if (!row || title.length < 5 || why.length < 10 || fix.length < 5) {
       lost++;
