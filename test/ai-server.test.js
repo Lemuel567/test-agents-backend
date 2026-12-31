@@ -129,7 +129,7 @@ test('when the key is wrong, the report is still made, and only the owner hears 
   const [boss, guest] = [server.person(), server.person()];
   await boss.signUp('boss@example.com');
   await guest.signUp();
-  assert.deepEqual([(await say(boss)).status, (await say(boss)).why], ['failed', 'The AI model on this computer does not accept the key of this server. A new key can take a minute until it works. If it still fails then, copy it once more.']);
+  assert.deepEqual([(await say(boss)).status, (await say(boss)).why], ['failed', 'The AI model on this computer does not accept the key of this server. A new key can take a minute until it works. If it still fails then, copy it once more or make a new one.']);
   assert.match((await say(guest)).why, /not set up right/);
   const tried = (await boss.post('/ai/test')).body;
   assert.deepEqual([tried.ok, /does not accept the key/.test(tried.problem), tried.ai.last.ok], [false, true, false]);

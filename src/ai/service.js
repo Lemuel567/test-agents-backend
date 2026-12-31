@@ -53,7 +53,7 @@ export function readProblem(status, text, headers = new Headers()) {
     return { kind: isForToday || /limit: 0\b/.test(all) ? 'used-up' : 'too-fast', wait, said };
   }
   if (/FREE_TIER_VERIFICATION_REQUIRED/.test(all)) return { kind: 'verify', said };
-  if (status === 401 || /API[ _]key not valid|API_KEY_INVALID|valid API key|invalid[ _]api[ _]key/i.test(all)) return { kind: 'key', said };
+  if (status === 401 || /API[ _]key not valid|API_KEY_INVALID|valid API key|invalid[ _](?:api|auth)[ _]key/i.test(all)) return { kind: 'key', said };
   if (/location is not supported|not (?:available|supported) in your (?:country|region)|unsupported[ _]country/i.test(all)) return { kind: 'place', said };
   if (status === 402) return { kind: 'no-money', said };
   if (status === 403) return { kind: 'forbidden', said };
@@ -75,8 +75,12 @@ export function createAi(settings, { fetcher = settings.place === 'internet' ? f
 
   const owner = (text) => new AiProblem('setup', text, { isForOwner: true });
   const PROBLEMS = {
-    // Google needs up to a minute before it knows a new key.
-    key: () => owner(`${name} does not accept the key of this server. A new key can take a minute until it works. If it still fails then, copy it once more.`),
+    key: (said) => {
+      // It is easy to copy only a part of a key. Google's own answer does not say so.
+      if (settings.isGoogle && !/^(?:AQ\.|AIza).{25,}$/.test(key)) return owner('The key on this server is not a whole key from Google. New ones begin with "AQ." and are about 50 characters long. Copy it once more with the copy button in Google AI Studio.');
+      // Google needs up to a minute before it knows a new key.
+      return owner(`${name} does not accept the key of this server. A new key can take a minute until it works. If it still fails then, copy it once more or make a new one.${settings.isGoogle && said ? ` ${name} said: "${said.replaceAll(key, '(the key)').slice(0, 200)}"` : ''}`);
+    },
     verify: () => owner(`${name} first wants to check the account behind the key. Open aistudio.google.com with that account and follow the steps there.`),
     // Google looks at the address of the server, not at where its owner lives.
     place: () => owner(`${name} does not answer servers in this country or network, so the key cannot help. Another AI service may: the README of SENTINEL says how, under "Let an AI model read the code".`),

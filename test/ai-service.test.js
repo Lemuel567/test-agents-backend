@@ -147,6 +147,16 @@ test('a wrong key is told to the owner and not tried with other models', async (
   }
 });
 
+test('a key from Google that was only copied in part is told apart from one that Google does not know', async () => {
+  const whole = `AQ.${'made-up-'.repeat(6)}`;
+  const said = async (key, answer) => createAi({ url: new URL('https://ai.example/v1'), key, models: ['small'], name: 'Google', isGoogle: true }, { fetcher: async () => answer }).ask(QUESTION).then(() => null, (err) => (err.isForOwner ? err.message : null));
+  const invalid = () => failed(400, [{ error: { code: 400, message: 'Please pass a valid API key', status: 'INVALID_ARGUMENT' } }]);
+  for (const part of [whole.slice(3), whole.slice(0, 12), '...made']) assert.match(await said(part, invalid()), /not a whole key/);
+  const unknown = await said(whole, failed(400, [{ error: { code: 400, message: 'Invalid Auth key.', status: 'INVALID_ARGUMENT' } }]));
+  assert.match(unknown, /does not accept the key .* Google said: "Invalid Auth key\."/);
+  assert.ok(!(await said(whole, failed(401, { error: { message: `Unknown: ${whole}` } }))).includes(whole));
+});
+
 test('what the service asks of the owner is passed on', async () => {
   const problem = async (answer) => {
     const { ai } = pretend([answer]);
