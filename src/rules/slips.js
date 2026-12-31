@@ -245,6 +245,13 @@ export default {
     fix: 'Make the file, or write its name the way it is really called. Capital letters count, too.',
     example: 'templates/about.html\n\n@app.route("/about")\ndef about():\n    return render_template("about.html")',
   },
+  'value-not-handed': {
+    field: 'reliability', severity: 'medium',
+    title: 'A page uses a value that it does not get',
+    why: 'The template waits for this value, but the code that shows the page does not hand it over. The place stays empty, and nobody sees an error.',
+    fix: 'Hand the value over in this call, under the same name that the template uses.',
+    example: 'return render_template("edit.html", note=note, error="The title is missing")',
+  },
   'unknown-page-name': {
     field: 'reliability', severity: 'high',
     title: 'A link asks for an address by a name that does not exist',

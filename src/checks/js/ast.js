@@ -19,6 +19,15 @@ export function staticString(node) {
   return null;
 }
 
+/** What a plain value stands for: { value }, or null when only the running app knows it */
+export function constantOf(node) {
+  if (node?.type === 'Literal' && !node.regex) return { value: node.value };
+  if (node?.type === 'Identifier' && node.name === 'undefined') return { value: undefined };
+  if (node?.type === 'ArrayExpression' && node.elements.every((e) => e && e.type !== 'SpreadElement')) return { value: node.elements.map(() => null) };
+  if (node?.type === 'ObjectExpression') return { value: {} };
+  return null;
+}
+
 export function propName(member) {
   if (!member) return null;
   if (!member.computed) return member.property?.name ?? null;

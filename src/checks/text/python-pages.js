@@ -3,6 +3,7 @@ import { text } from './python-about.js';
 import { plain } from './python-code.js';
 import { wrongDjangoLink, wrongFlaskLink } from './python-lookups.js';
 import { addressesOf, isFlask } from './python-names.js';
+import { checkPageValues } from './python-page-values.js';
 import { brief, callsIn } from './reading.js';
 
 const SHOWS = /(?:^|\.)(?:render_template|stream_template|render|render_to_string|render_to_response|TemplateResponse|get_template)$/;
@@ -15,6 +16,7 @@ export function checkPages(own) {
   const shown = pagesShown(own);
   const templates = project.files.filter((f) => /^(?:html|template)$/.test(f.lang) && !f.isTest && !f.isExample && !f.isLive && /(?:^|\/)templates?\//i.test(f.path)).map((file) => ({ file, text: withoutNotes(file.text) }));
   checkFiles(own, shown, templates);
+  checkPageValues(own, shown, templates);
   for (const t of templates) {
     checkNames(own, t);
     checkForms(own, t, shown);
@@ -32,8 +34,8 @@ function pagesShown({ files }) {
     const fnAt = (i) => info.functions.findLast((f) => f.start <= i && i < f.end) ?? null;
     info.lines.forEach((l, i) => {
       if (!/render|template/i.test(l.code) || /^\s*(?:@|from\b|import\b)/.test(l.code)) return;
-      const add = (name) => { if (name && IS_PAGE.test(name) && !name.startsWith('.')) out.push({ info, line: l.line, fn: fnAt(i), name }); };
-      for (const c of callsIn(l.code, SHOWS)) add(c.args.map((a) => text(a.replace(/^(?:template_name|name)\s*=\s*/, ''))).find((n) => n && IS_PAGE.test(n)));
+      const add = (name, call = null) => { if (name && IS_PAGE.test(name) && !name.startsWith('.')) out.push({ info, line: l.line, fn: fnAt(i), name, call }); };
+      for (const c of callsIn(l.code, SHOWS)) add(c.args.map((a) => text(a.replace(/^(?:template_name|name)\s*=\s*/, ''))).find((n) => n && IS_PAGE.test(n)), c);
       add(/^\s*template_name\s*=\s*["']([^"']+)["']\s*$/.exec(l.code)?.[1] ?? /\bas_view\([^()]*\btemplate_name\s*=\s*["']([^"']+)["']/.exec(l.code)?.[1]);
     });
   }

@@ -23,5 +23,11 @@ export const LOGIN_PART = /log-?in|sign-?in|authenticate|forg[eo]t|reset|recover
 export const NAME_PARAM = /\b(e-?mail\w*|user_?name|login|identifier|phone\w*)\b/i;
 // Small tables that are meant to be read whole: categories, roles, countries, settings
 export const SMALL_LIST = /categor|\btag|tags?$|role|countr|currenc|status|type|setting|config|language|locale|permission|option|level|plan|region|cit(?:y|ies)|state|faq|menu|feature|semester|department|facult|subject|course|class(?:es)?$|section|slider|banner|service|social/i;
+// WHERE title LIKE ? OR author LIKE ?: as long as the search box is empty, this is the whole table. rest: what follows the name of the table
+const LIKE = String.raw`\(?\s*(?:(?:lower|upper)\s*\(\s*)?[\w.\`]+(?:\s*\))?\s+i?like\s+(?:(?:lower|upper)\s*\(\s*)?(?:\?|%s|:\w+|["']%?\u0000%?["']|concat\([^()]*\))(?:\s*\)){0,2}`;
+const ONLY_SEARCHES = new RegExp(String.raw`^\s*(?:(?:as\s+)?\w+\s+)?where\s+${LIKE}(?:\s+(?:or|and)\s+${LIKE})*(?:\s+order\s+by\b[\w\s,.\`]*)?;?\s*$`, 'i');
+// if ($search !== ''), if not q: somebody has thought about it. isset() is not enough, because an empty box is sent, too.
+const SEARCHED = /\$\w*(?:search|keyword|term|filter)|\$q\b|\[["'](?:q|query|search|keyword|term|filter)|(?<![\w$.'"])(?:q|query|\w*(?:search|keyword|term|filter)\w*)\b(?!\s*\()/i;
+export const isOpenSearch = (rest, code) => ONLY_SEARCHES.test(rest) && !code.split('\n').some((l) => /\bif\b/.test(l) && SEARCHED.test(l.replace(/\bisset\s*\([^()]*\)/g, '')));
 // Answers that tell whether an account exists: "User not found".
 export const REVEALS = /^\W*(?:(?:the|this|that|your|given|provided|entered|sorry)\W+){0,2}(?:(?:no such|unknown|invalid|incorrect|wrong)\s+(?:login\s+)?(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b(?!.*(?:\bor\b|\band\b|\/|password|credential))|(?:user(?:\s?name)?|e-?mail(?:\s+address)?|account)\b[^.]{0,30}?\b(?:not (?:found|registered|exist)|does(?:n.?t| not) exist|is not registered)|no (?:user|account) (?:found|with|exists|registered)|(?:invalid|incorrect|wrong) password\W*$|password (?:is )?(?:incorrect|wrong|invalid)\W*$)/i;

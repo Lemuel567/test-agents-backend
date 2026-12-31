@@ -1,5 +1,5 @@
 // Flaws in Python that show in one line: passwords kept as plain text, what an answer gives away, and calls that make everybody wait.
-import { SMALL_LIST } from '../names.js';
+import { isOpenSearch, SMALL_LIST } from '../names.js';
 import { choiceInPython } from './choices.js';
 import { fixedLogins } from './fixed-login.js';
 import { brief, callsIn, inOrder } from './reading.js';
@@ -36,7 +36,7 @@ export function checkLine(l, { hit, code: around, fn, isWeb, project, route }) {
 
   // db.execute("SELECT * FROM books ORDER BY title").fetchall()
   const read = route && isWeb && /\bexecute\s*\(/.test(code) ? /\bexecute\s*\(\s*(["']{1,3})\s*select\b([^"']*?)\bfrom\s+[`"[]?(\w+)([^"']*)\1\s*[),]/i.exec(code) : null;
-  if (read && !SMALL_LIST.test(read[3]) && !/\b(?:count|sum|max|min|avg)\s*\(|\bdistinct\b/i.test(read[2]) && !/\b(?:where|limit|group\s+by|having|union)\b/i.test(read[4]) && /\.fetchall\(|\bfor\s+\w+\s+in\b/.test(around) && !/\bcsv\b|text\/csv|send_file|\blimit\b/i.test(around)) hit('load-everything', line, 'likely', `This query reads the whole table "${read[3]}"`);
+  if (read && !SMALL_LIST.test(read[3]) && !/\b(?:count|sum|max|min|avg)\s*\(|\bdistinct\b/i.test(read[2]) && !/\b(?:limit|group\s+by|having|union)\b/i.test(read[4]) && (!/\bwhere\b/i.test(read[4]) || isOpenSearch(read[4], around)) && /\.fetchall\(|\bfor\s+\w+\s+in\b/.test(around) && !/\bcsv\b|text\/csv|send_file|\blimit\b/i.test(around)) hit('load-everything', line, 'likely', `${/\bwhere\b/i.test(read[4]) ? 'As long as nobody searches, this' : 'This'} query reads the whole table "${read[3]}"`);
 
   // The text of an error, sent to the visitor.
   const answers = Boolean(route || fn.answers);

@@ -122,10 +122,12 @@ cases([
       { 'app.py': 'import json\nimport os\nprint(json.dumps(dict(os.environ)))\n' },
       { 'app.py': 'from flask import Flask\napp = Flask(__name__)\n', 'pyproject.toml': '[project]\nname = "shop"\ndependencies = ["flask>=3"]\n' },
       { 'app.py': 'from helpers import greet\ngreet()\n', 'helpers.py': 'def greet():\n    print("Hello")\n' },
+      { 'app.py': 'from flask import Flask\napp = Flask(__name__)\n', 'README.md': '# Shop\n\n    pip install flask==3.1.0\n    python app.py\n' },
+      { 'app.py': 'from flask import Flask\napp = Flask(__name__)\n', Dockerfile: 'FROM python:3.13\nRUN pip install flask\nCOPY . .\nCMD ["python", "app.py"]\n' },
       // A small helper of an app in another language
       { 'package.json': '{ "name": "shop", "dependencies": { "react": "19.0.0" } }\n', 'src/App.jsx': 'export default () => <p>Hello</p>;\n', 'src/Menu.jsx': 'export const Menu = () => <p>Menu</p>;\n', 'src/Cart.jsx': 'export const Cart = () => <p>Cart</p>;\n', 'assets/fonts/convert.py': 'from fontTools.ttLib import TTFont\nTTFont("a.ttf").save("a.woff2")\n' },
     ],
-    flawed: [{ 'app.py': 'from flask import Flask\napp = Flask(__name__)\n' }, { 'manage.py': 'import django\n', 'shop/settings.py': 'DEBUG = False\n' }],
+    flawed: [{ 'app.py': 'from flask import Flask\napp = Flask(__name__)\n' }, { 'manage.py': 'import django\n', 'shop/settings.py': 'DEBUG = False\n' }, { 'app.py': 'from flask import Flask\napp = Flask(__name__)\n', 'README.md': '# Shop\n\n    pip install flask\n    python app.py\n' }],
   },
   {
     rule: 'works-only-in-folder', about: 'addresses that begin with the folder on one computer',

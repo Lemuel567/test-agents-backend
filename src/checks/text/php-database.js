@@ -1,5 +1,5 @@
 // PHP code that talks to its database in a way that cannot work: PDO and MySQLi mixed up, too few values, one row read like a list.
-import { SMALL_LIST } from '../names.js';
+import { isOpenSearch, SMALL_LIST } from '../names.js';
 import { closest } from './python-lookups.js';
 import { isVariable, lineOf } from './php-tree.js';
 import { createTypes, lastSet, valueOf } from './php-values.js';
@@ -76,8 +76,10 @@ export function checkPhpDatabase({ info, facts, world }, hit) {
   if (!MEANS_ALL.test(info.file.path) && !GIVES_FILE.test(info.file.text) && /\b(?:while|foreach)\s*\(|fetch_?all\b/i.test(info.file.text)) {
     for (const c of facts.calls) {
       const m = /^\s*select\b([^]+?)\bfrom\s+[`"[]?(\w+)([^]*)$/i.exec(textAt(c)?.text ?? '');
-      if (!m || SMALL_LIST.test(m[2]) || /\b(?:count|sum|max|min|avg)\s*\(|\bdistinct\b|\btop\b/i.test(m[1]) || /\b(?:where|limit|group\s+by|having|fetch\s+(?:first|next)|union)\b|\u0000/i.test(m[3])) continue;
-      hit('load-everything', c.line, 'likely', `This query reads the whole table "${m[2]}"`);
+      if (!m || SMALL_LIST.test(m[2]) || /\b(?:count|sum|max|min|avg)\s*\(|\bdistinct\b|\btop\b/i.test(m[1]) || /\b(?:limit|group\s+by|having|fetch\s+(?:first|next)|union)\b/i.test(m[3])) continue;
+      const searches = /\bwhere\b|\u0000/i.test(m[3]);
+      if (searches && !isOpenSearch(m[3], info.file.text)) continue;
+      hit('load-everything', c.line, 'likely', `${searches ? 'As long as nobody searches, this' : 'This'} query reads the whole table "${m[2]}"`);
       break;
     }
   }

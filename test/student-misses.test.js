@@ -171,11 +171,13 @@ cases([
     fine: [
       { 'app.py': flask("@app.route('/books')", 'def books():', '    rows = db().execute("SELECT * FROM books ORDER BY title LIMIT 50").fetchall()', "    return render_template('books.html', rows=rows)") },
       { 'app.py': flask("@app.route('/books/<int:shelf>')", 'def books(shelf):', '    rows = db().execute("SELECT * FROM books WHERE shelf = ?", (shelf,)).fetchall()', "    return render_template('books.html', rows=rows)") },
+      { 'app.py': flask("@app.route('/books')", 'def books():', "    q = request.args.get('q', '')", '    if len(q) < 2:', "        return render_template('books.html', rows=[])", "    rows = db().execute('SELECT * FROM books WHERE title LIKE ?', (f'%{q}%',)).fetchall()", "    return render_template('books.html', rows=rows)") },
       { 'app.py': flask("@app.route('/numbers')", 'def numbers():', '    row = db().execute("SELECT COUNT(*) FROM books").fetchone()', "    return render_template('numbers.html', row=row)") },
     ],
     flawed: [
       { 'app.py': flask("@app.route('/books')", 'def books():', '    rows = db().execute("SELECT * FROM books ORDER BY title").fetchall()', "    return render_template('books.html', rows=rows)") },
       { 'app.py': flask("@app.route('/books')", 'def books():', '    cursor = db().cursor()', '    cursor.execute(', '        """', '        SELECT id, title', '        FROM books', '        """', '    )', "    return render_template('books.html', rows=cursor.fetchall())") },
+      { 'app.py': flask("@app.route('/books')", 'def books():', "    q = request.args.get('q', '')", "    rows = db().execute('SELECT * FROM books WHERE title LIKE ? OR author LIKE ? ORDER BY title', (f'%{q}%', f'%{q}%')).fetchall()", "    return render_template('books.html', rows=rows)") },
     ],
   },
   {
@@ -183,11 +185,16 @@ cases([
     fine: [
       { 'students.php': php("require 'db.php';", '$rows = $conn->query("SELECT id, name FROM students ORDER BY name LIMIT 50");', 'while ($s = $rows->fetch_assoc()) echo htmlspecialchars($s[\'name\']);'), 'db.php': db },
       { 'students.php': php("require 'db.php';", '$rows = $conn->query("SELECT id, name FROM categories");', 'while ($s = $rows->fetch_assoc()) echo htmlspecialchars($s[\'name\']);'), 'db.php': db },
+      { 'students.php': php("require 'db.php';", '$search = trim($_GET[\'search\'] ?? \'\');', '$sql = "SELECT * FROM students WHERE name LIKE ? OR email LIKE ? ORDER BY id DESC";', "if ($search === '') exit('Type a name');", '$stmt = mysqli_prepare($conn, $sql);', '$like = "%" . $search . "%";', "mysqli_stmt_bind_param($stmt, 'ss', $like, $like);", 'mysqli_stmt_execute($stmt);', '$rows = mysqli_stmt_get_result($stmt);', 'while ($s = mysqli_fetch_assoc($rows)) echo htmlspecialchars($s[\'name\']);'), 'db.php': db },
+      { 'students.php': php("require 'db.php';", '$search = trim($_GET[\'search\'] ?? \'\');', '$sql = "SELECT * FROM students WHERE name LIKE ? OR email LIKE ? ORDER BY id DESC LIMIT 50";', '$stmt = mysqli_prepare($conn, $sql);', '$like = "%" . $search . "%";', "mysqli_stmt_bind_param($stmt, 'ss', $like, $like);", 'mysqli_stmt_execute($stmt);', '$rows = mysqli_stmt_get_result($stmt);', 'while ($s = mysqli_fetch_assoc($rows)) echo htmlspecialchars($s[\'name\']);'), 'db.php': db },
+      { 'students.php': php("require 'db.php';", '$search = trim($_GET[\'search\'] ?? \'\');', '$sql = "SELECT * FROM students WHERE class_id = 4 AND name LIKE ? AND email LIKE ? ORDER BY id DESC";', '$stmt = mysqli_prepare($conn, $sql);', '$like = "%" . $search . "%";', "mysqli_stmt_bind_param($stmt, 'ss', $like, $like);", 'mysqli_stmt_execute($stmt);', '$rows = mysqli_stmt_get_result($stmt);', 'while ($s = mysqli_fetch_assoc($rows)) echo htmlspecialchars($s[\'name\']);'), 'db.php': db },
       { 'students.php': php("require 'db.php';", '$rows = $conn->query("SELECT COUNT(*) AS n FROM students");', "echo (int) $rows->fetch_assoc()['n'];"), 'db.php': db },
       { 'students.php': php("require 'db.php';", '$sql = "SELECT * FROM students";', '$page = max(1, (int) ($_GET[\'page\'] ?? 1));', '$sql .= " LIMIT 20 OFFSET " . ($page - 1) * 20;', '$rows = $conn->query($sql);', 'while ($s = $rows->fetch_assoc()) echo htmlspecialchars($s[\'name\']);'), 'db.php': db },
     ],
     flawed: [
       { 'students.php': php("require 'db.php';", '$rows = $conn->query("SELECT * FROM students ORDER BY id DESC");', 'while ($s = $rows->fetch_assoc()) echo htmlspecialchars($s[\'name\']);'), 'db.php': db },
+      { 'students.php': php("require 'db.php';", '$search = trim($_GET[\'search\'] ?? \'\');', '$sql = "SELECT * FROM students WHERE name LIKE ? OR email LIKE ? ORDER BY id DESC";', '$stmt = mysqli_prepare($conn, $sql);', '$like = "%" . $search . "%";', "mysqli_stmt_bind_param($stmt, 'ss', $like, $like);", 'mysqli_stmt_execute($stmt);', '$rows = mysqli_stmt_get_result($stmt);', 'while ($s = mysqli_fetch_assoc($rows)) echo htmlspecialchars($s[\'name\']);'), 'db.php': db },
+      { 'students.php': php("require 'db.php';", "$search = isset($_GET['search']) ? $_GET['search'] : '';", "$search = mysqli_real_escape_string($conn, $search);", '$rows = mysqli_query($conn, "SELECT * FROM students WHERE name LIKE \'%$search%\' OR email LIKE \'%$search%\'");', "while ($s = mysqli_fetch_assoc($rows)) echo htmlspecialchars($s['name']);"), 'db.php': db },
       { 'students.php': php("require 'db.php';", '$sql = "SELECT * FROM orders";', '$result = mysqli_query($conn, $sql);', 'while ($s = mysqli_fetch_assoc($result)) echo htmlspecialchars($s[\'name\']);'), 'db.php': db },
     ],
   },
