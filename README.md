@@ -155,7 +155,7 @@ SENTINEL works with fixed rules. An AI model can also read an app the way a pers
 
 ### With Google, for free
 
-1. Open [Google AI Studio](https://aistudio.google.com/apikey), sign in and accept the terms. Often a key is already there. If not, click **Create API key**. You do not need a bank card.
+1. Open [Google AI Studio](https://aistudio.google.com/apikey), sign in and accept the terms. Often a key is already there. If not, click **Create API key**. If you use your key for something else too, make a new one in a new project, because Google counts the free limit for each project. You do not need a bank card.
 2. Copy the key and keep it to yourself. Put it into the settings as `GEMINI_API_KEY`: at Render under **Environment**, on your own computer in the file `.env`.
 3. Start SENTINEL again. Open the page "Account" and click **See if it works**.
 
@@ -168,7 +168,7 @@ Know this before you start:
 
 ### With a model on your own computer
 
-Then the code stays on your computer. It needs a strong one: at least 16 GB of memory, better a graphics card with that much. Without such a card, reading a small app takes about half an hour.
+Then the code stays on your computer. It needs a strong one: at least 16 GB of memory, better a graphics card with that much. Without such a card, reading a small app takes between half an hour and two hours.
 
 1. Install [Ollama](https://ollama.com) and get a model: `ollama pull gpt-oss:20b`
 2. Open the settings of Ollama and set the context length to at least 32k. Otherwise the model only sees the beginning of an app.
@@ -193,6 +193,7 @@ An AI model can be wrong and can make things up. So:
 
 - Each flaw has to point to a line that is really in the app. Otherwise it is left out.
 - The model gets everything a second time and has to say what holds. What it agrees with is marked "Likely", what it is not sure about "Check by hand", and the rest is left out. Nothing that only an AI model found is called "Confirmed" or "Critical".
+- Sometimes the second look is not possible, for example because the free limit is used up. Then only the flaws count about which the model was sure, and the report says at each of them that the second look is missing.
 - It also looks at the serious findings of the rules. Its opinion stands next to them and can make SENTINEL a little more or less sure. It never hides one.
 
 On the command line, add `--ai`.

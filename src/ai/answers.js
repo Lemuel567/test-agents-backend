@@ -9,6 +9,7 @@ const LEVELS = ['high', 'medium', 'low'];
 // The worst that a kind can be. A page that is slow or not finished harms nobody as much as an open door does.
 const AT_MOST = { unfinished: 'medium', slow: 'medium', setup: 'medium' };
 const milder = (a, b) => LEVELS[Math.max(LEVELS.indexOf(a), LEVELS.indexOf(b))];
+export const atMost = (kind, severity) => milder(severity, AT_MOST[kind] ?? 'high');
 
 const squeeze = (text) => text.replace(/\s+/g, '');
 
@@ -60,6 +61,43 @@ export function rowOf(quote, inside, rows, about = '') {
   return null;
 }
 
+// Words that say nothing about which flaw it is
+const EMPTY = new Set('and any all are can for from get has have into its may not only that the this via when while who with without missing lack lacks lacking check checks checked checking everyone anyone everybody every each user users person people page pages app application potential possible never still'.split(' '));
+// "cookies" and "cookie", or "limiting" and "limits", count as one word.
+const stem = (word) => word.replace(/ies?$/, 'y').replace(/(?<=[a-z]{2}[a-rt-z])s$/, '').replace(/(?<=[a-z]{3})(?:ing|ed)$/, '').replace(/(?<=[a-z]{3})e$/, '');
+const tellingWords = (name, line) => {
+  const place = new Set([...wordsIn(line)].map(stem));
+  const words = name.replace(/([a-z\d])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z]{3,}/g) ?? [];
+  return new Set(words.filter((w) => !EMPTY.has(w)).map(stem).filter((w) => !place.has(w)));
+};
+
+// How many telling words two names share, and how many each of them has. Null: one of them says too little.
+function compare(a, b, line = '') {
+  const [one, other] = [tellingWords(a, line), tellingWords(b, line)];
+  return one.size && other.size ? { shared: [...one].filter((w) => other.has(w)).length, fewer: Math.min(one.size, other.size), more: Math.max(one.size, other.size) } : null;
+}
+
+// Whether two names mean the same flaw. A login without a limit and a login without a way to get a new password are two, although both
+// point to the first line of the login. The words of that line only name the place. Null: the names say too little.
+export function isAlike(a, b, line) {
+  const words = compare(a, b, line);
+  return words && words.shared > words.fewer / 2;
+}
+// reach: how many lines may lie between them
+export const isSameFlaw = (a, b, reach = 0) => a.file === b.file && Math.abs(a.row.line - b.row.line) <= reach && (isAlike(a.title, b.title, a.row.text) ?? a.kind === b.kind);
+
+// SENTINEL names its own finding at the same line in other words, so two that are the same are enough.
+export function isNamed(title, name) {
+  const words = compare(title, name);
+  return Boolean(words && words.shared > 1 && words.shared >= words.fewer / 2);
+}
+
+// Small models report a flaw again that they were told about, at another line of the file. Then nearly all words are the same.
+export function isRepeat(a, b) {
+  const words = a.file === b.file ? compare(a.title, b.title) : null;
+  return Boolean(words && words.shared > 1 && words.shared >= words.more * 0.7);
+}
+
 // A name for the flaw that stays the same when the app is checked again, however the model puts it then.
 export const markOf = (file, text) => `${file}:${createHash('sha256').update(squeeze(text)).digest('hex').slice(0, 10)}`;
 
@@ -77,9 +115,8 @@ export function readFound(answer, part) {
       lost++;
       continue;
     }
-    if (claims.some((c) => c.file === chosen.file && c.row.line === row.line && c.kind === f.kind)) continue;
-    const severity = LEVELS.includes(f.severity) ? f.severity : 'medium';
-    claims.push({ file: chosen.file, row, kind: f.kind, title, why, fix, severity: milder(severity, AT_MOST[f.kind] ?? 'high'), certain: f.certain === true });
+    const claim = { file: chosen.file, row, kind: f.kind, title, why, fix, severity: atMost(f.kind, LEVELS.includes(f.severity) ? f.severity : 'medium'), certain: f.certain === true };
+    if (!claims.some((c) => isSameFlaw(c, claim))) claims.push(claim);
   }
   return { claims, lost };
 }

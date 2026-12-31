@@ -1,6 +1,6 @@
 // Lets an AI model read the app the way a person would: first it looks for flaws, then it goes through all of them once more and tries to prove them wrong.
 import { RULES } from '../rules/index.js';
-import { AI_CHECK, asHit, markOf, milder, readFound, readJudged } from './answers.js';
+import { AI_CHECK, asHit, atMost, isNamed, isRepeat, isSameFlaw, markOf, milder, readFound, readJudged } from './answers.js';
 import { chooseFiles } from './choose.js';
 import { createQuestions } from './questions.js';
 
@@ -37,7 +37,7 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
   }
 
   const inApp = (hit) => hit.file && Boolean(outside) === (hit.check === 'site-code') && app.fileAt(hit.file);
-  const found = new Map(); // key → hit. A file that is in several parts can lead to the same flaw twice.
+  const found = []; // { claim, hit }
   const opinions = new Map(); // hit of SENTINEL → what the AI model says about it
   const problems = [];
   const models = new Set();
@@ -86,16 +86,21 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
     const claims = [];
     for (const search of questions.searches) {
       const answer = await put(search([...known, ...claims.map((c) => `${c.file.path}: ${c.title}`)]));
-      if (answer) claims.push(...readFound(answer, part).claims.filter((c) => !claims.some((d) => d.file === c.file && d.row.line === c.row.line && d.kind === c.kind)));
+      const isKnown = (c) => claims.some((d) => isSameFlaw(d, c) || isRepeat(d, c)) || own.some((h) => h.file === c.file.path && h.line === c.row.line && isNamed(c.title, nameOf(h)));
+      if (answer) claims.push(...readFound(answer, part).claims.filter((c) => !isKnown(c)));
     }
     // What was found the last time is looked at again as long as its line is still there. So a flaw does not disappear by chance.
     for (const f of earlier.filter((x) => x.check === AI_CHECK)) {
-      const [, kind, mark] = /^by-ai-([\w-]+)#(.*)$/s.exec(f.key) ?? [];
+      const [, kind, mark, nth] = /^by-ai-([\w-]+)#(.*?)(?:~(\d+))?$/s.exec(f.key) ?? [];
       for (const place of f.places) {
         const p = here.get(place.file) ?? part.find((x) => x.file.url && x.file.url === place.url);
         const row = p?.rows.find((r) => mark === markOf(p.file.path, p.file.lines[r.line - 1] ?? ''));
-        if (!row || !RULES[`by-ai-${kind}`] || claims.some((c) => c.file === p.file && c.kind === kind && Math.abs(c.row.line - row.line) < 4)) continue;
-        claims.push({ file: p.file, row, kind, title: f.title, why: f.why, fix: f.fix, severity: milder(f.severity, 'high'), certain: true });
+        if (!row || !RULES[`by-ai-${kind}`]) continue;
+        const last = { file: p.file, row, kind, nth: Number(nth ?? 1), title: f.title, why: f.why, fix: f.fix, severity: milder(f.severity, 'high'), certain: true };
+        // Found again: then it keeps its name and its place, and gets the new words.
+        const again = claims.find((c) => !c.nth && isSameFlaw(c, last, 3));
+        if (again) Object.assign(again, { row, kind, nth: last.nth, severity: atMost(kind, again.severity) });
+        else claims.push(last);
       }
     }
     await judge({ part, claims, own, known, questions });
@@ -118,13 +123,20 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
         continue;
       }
       if (isGone(number) || (said?.sameAs && !isGone(said.sameAs))) continue;
+      // Without the second look, many claims are wrong. Then only the ones count about which the model was sure, and those from the last report.
+      if (!said && !claim.nth && (!claim.certain || claim.severity === 'low')) continue;
       const isAgreed = said?.verdict === 'true';
       const made = asHit({ ...claim, severity: said?.severity ? milder(claim.severity, said.severity) : claim.severity }, isAgreed ? 'likely' : 'potential');
+      if (!said) made.note = 'The AI model did not check this a second time';
       if (outside) Object.assign(made, { isOutside: true, url: claim.file.url, ...(claim.file.isLive && { element: claim.row.text.trim().slice(0, 300) }) });
-      const key = `${made.rule}#${made.group}`;
-      if (!found.has(key) || (isAgreed && found.get(key).certainty === 'potential')) found.set(key, made);
+      // A file that is in several parts can lead to the same flaw twice.
+      const twin = found.find((f) => isSameFlaw(f.claim, claim));
+      if (!twin) found.push({ claim, hit: made });
+      else if (isAgreed && twin.hit.certainty === 'potential') Object.assign(twin, { claim: { ...claim, nth: twin.claim.nth ?? claim.nth }, hit: made });
     }
   }
+
+  nameApart(found);
 
   // The second opinion moves a finding by one step at most, and never hides it.
   const looked = hits.map((hit) => {
@@ -136,8 +148,20 @@ export async function readWithAi({ project, site, hits, earlier = [], skip = [],
   const by = models.size ? `The AI model ${[...models].join(' and ')}` : 'The AI model';
   const how = `${by} read ${chosen.read === chosen.all ? (chosen.all === 1 ? 'the only file' : `all ${files(chosen.all)}`) : `the ${files(chosen.read)} that say most about the app, of ${chosen.all}`}.`;
   if (!answered) return { hits, run: { ...run, status: 'failed', why: problems[0].message }, notes: [`No AI model read this app: ${problems[0].message}`] };
-  if (problems.length) return { hits: [...looked, ...found.values()], run: { ...run, status: 'partial', why: `${by} did not finish. ${problems[0].message.replace(/^The AI model\b/, 'It')}` }, notes: [] };
-  return { hits: [...looked, ...found.values()], run: { ...run, why: how }, notes: [] };
+  if (problems.length) return { hits: [...looked, ...found.map((f) => f.hit)], run: { ...run, status: 'partial', why: `${by} did not finish. ${problems[0].message.replace(/^The AI model\b/, 'It')}` }, notes: [] };
+  return { hits: [...looked, ...found.map((f) => f.hit)], run: { ...run, why: how }, notes: [] };
+}
+
+// Two flaws of one kind on the same line need two names. A flaw that was there the last time keeps the one it had.
+function nameApart(found) {
+  const taken = new Set();
+  for (const { claim, hit } of found.toSorted((a, b) => Boolean(b.claim.nth) - Boolean(a.claim.nth))) {
+    const name = (nth) => `${hit.rule}#${hit.group}${nth > 1 ? `~${nth}` : ''}`;
+    let nth = claim.nth ?? 1;
+    while (taken.has(name(nth))) nth++;
+    taken.add(name(nth));
+    if (nth > 1) hit.group += `~${nth}`;
+  }
 }
 
 // Findings of SENTINEL that are serious or that it is not sure about, at most three of a kind

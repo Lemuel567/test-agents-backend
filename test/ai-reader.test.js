@@ -1,13 +1,14 @@
 // What an AI model gets to see of an app, and what becomes of its answers
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AI_CHECK, markOf, readFound, readJudged, rowOf } from '../src/ai/answers.js';
+import { AI_CHECK, isAlike, isNamed, markOf, readFound, readJudged, rowOf } from '../src/ai/answers.js';
 import { chooseFiles } from '../src/ai/choose.js';
 import { clean } from '../src/ai/clean.js';
 import { createQuestions } from '../src/ai/questions.js';
 import { fairShare, readWithAi } from '../src/ai/reader.js';
 import { AiProblem } from '../src/ai/service.js';
 import { buildReport } from '../src/engine/report.js';
+import { RULES } from '../src/rules/index.js';
 import { makeProject } from './helpers.js';
 
 const SERVER = `const express = require('express');
@@ -119,7 +120,7 @@ const partOf = (files) => chooseFiles([makeProject(files)], { room: 100_000, mos
 test('a flaw only counts when its line stands in the app', () => {
   const part = partOf({ 'server.js': SERVER, 'src/order.js': ORDER });
   const { claims, lost } = readFound({ flaws: [
-    flaw(), flaw({ kind: 'input', file: './server.js', line: 'const order=await Order.findById( req.params.id )' }), flaw({ file: 'order.js', line: "module.exports = mongoose.model('Order', { total: Number, owner: String });", kind: 'data-lost', severity: 'terrible' }),
+    flaw(), flaw({ kind: 'input', file: './server.js', line: 'const order=await Order.findById( req.params.id )', title: 'The number of the order is not checked' }), flaw({ file: 'order.js', line: "module.exports = mongoose.model('Order', { total: Number, owner: String });", kind: 'data-lost', severity: 'terrible' }),
     flaw({ line: 'if (user.isAdmin) return next();' }), flaw({ file: 'missing.js' }), flaw({ kind: 'magic' }), flaw({ line: '});' }), flaw({ why: '' }), flaw(), null, 'text',
   ] }, part);
   assert.deepEqual(claims.map((c) => [c.file.path, c.row.line, c.kind, c.severity]), [['server.js', 6, 'access', 'high'], ['server.js', 6, 'input', 'high'], ['src/order.js', 2, 'data-lost', 'medium']]);
@@ -196,6 +197,70 @@ test('two claims about the same flaw become one', async () => {
   assert.deepEqual(other.map((h) => h.title), ['Orders of others are shown']);
 });
 
+test('two names mean the same flaw when they share most of what they say', () => {
+  const same = [
+    ['No password reset mechanism', 'Password reset functionality missing'], ['Session cookie lacks security flags', 'Session cookie not configured with security flags'],
+    ['No check for existing unfinished exam attempt', 'No check for unfinished exam attempts'], ['Hard‑coded secret key', 'Hard-coded secret key in app.py'],
+  ];
+  const different = [
+    ['No login attempt lockout', 'No password reset mechanism', 'def login():'], ['No server-side time limit on exam submit', 'No rate limiting on exam submission', 'def submit_exam():'],
+    ['Everyone can read every order', 'Everyone can delete every order'], ['The login has no limit', 'The login tells which names exist', 'def login():'], ['No CSRF protection on the login', 'No account deletion', 'def login():'],
+  ];
+  for (const [a, b, line] of same) assert.equal(isAlike(a, b, line), true, a);
+  for (const [a, b, line] of different) assert.equal(isAlike(a, b, line), false, a);
+  assert.equal(isAlike('Cookies of the session are open to scripts', 'The session cookie is open to every script'), true);
+  assert.deepEqual([isNamed('Debug mode enabled in production', RULES['debug-mode-on'].title), isNamed('Hard‑coded secret key', RULES['hardcoded-secret'].title), isNamed('No way to get a new password', RULES['login-no-rate-limit'].title)], [true, true, false]);
+  assert.deepEqual([isAlike('', 'No limit'), isAlike('Missing check', 'No limit'), isAlike('login', 'No limit', 'def login():')], [null, null, null]);
+});
+
+const LOGIN = `${SERVER}app.post('/login', async (req, res) => {
+  const user = await User.findOne({ name: req.body.name });
+  if (user && user.password === req.body.password) return res.json({ token: sign(user) });
+  res.status(401).json({ error: 'Wrong name or password' });
+});
+`;
+const atLogin = (more) => flaw({ line: "app.post('/login', async (req, res) => {", inside: 'POST /login', kind: 'login', title: 'Passwords can be guessed without a limit', ...more });
+const noReset = atLogin({ title: 'There is no way to get a new password', severity: 'medium' });
+
+test('two different flaws at the same line both count, and each has its own name', async () => {
+  const project = makeProject({ 'server.js': LOGIN });
+  const again = atLogin({ kind: 'access', title: 'Password guessing without any limit' });
+  const { hits, asked } = await read(project, [{ flaws: [atLogin(), noReset] }, { flaws: [again] }, yes(1, 2)]);
+  const mark = markOf('server.js', "app.post('/login', async (req, res) => {");
+  assert.deepEqual(hits.map((h) => [h.title, h.rule, h.line, h.certainty, h.group]), [
+    ['Passwords can be guessed without a limit', 'by-ai-login', 15, 'likely', mark], ['There is no way to get a new password', 'by-ai-login', 15, 'likely', `${mark}~2`],
+  ]);
+  assert.equal(asked[2].text.match(/^Claim \d/gm).length, 2);
+  const report = buildReport({ project, site: null, hits, runs: [], notes: [], target: 'shop.zip', durationMs: 1 });
+  assert.deepEqual(report.findings.filter((f) => f.check === AI_CHECK).map((f) => [f.title, f.places.length]), [['Passwords can be guessed without a limit', 1], ['There is no way to get a new password', 1]]);
+
+  // In the next check, each keeps its name, also when they come in another order or one of them is not noticed again.
+  const earlier = report.findings.filter((f) => f.check === AI_CHECK);
+  const names = (found) => Object.fromEntries(found.map((h) => [h.title, h.group]));
+  const { hits: turned } = await read(project, [{ flaws: [noReset, atLogin()] }, undefined, yes(1, 2)], { earlier });
+  assert.deepEqual(names(turned), names(hits));
+  const { hits: half } = await read(project, [{ flaws: [noReset] }, undefined, yes(1, 2)], { earlier });
+  assert.deepEqual(names(half), names(hits));
+  const { hits: more } = await read(project, [{ flaws: [atLogin({ title: 'The token never ends' }), noReset] }, undefined, yes(1, 2, 3)], { earlier: earlier.slice(1) });
+  assert.deepEqual(names(more), { 'The token never ends': mark, 'There is no way to get a new password': `${mark}~2` });
+});
+
+test('what the first search found is not taken again from the second one, also at another line', async () => {
+  const at = (line, title) => flaw({ line, title, kind: 'data-lost' });
+  const { asked } = await read(makeProject({ 'server.js': SERVER }), [
+    { flaws: [at("const app = express();", 'Links between tables are not enforced'), at("app.listen(3000);", 'Links between tables are not enforced'), at("  res.json({ ok: true });", 'Everyone can delete every order')] },
+    { flaws: [at("const express = require('express');", 'Links between the tables are not enforced'), at("  res.json(order);", 'The delete button of an order does nothing')] }, yes(1),
+  ]);
+  assert.deepEqual([...asked[2].text.matchAll(/^Claim \d+: ([^.]+)/gm)].map((m) => m[1]), ['Links between tables are not enforced', 'Links between tables are not enforced', 'Everyone can delete every order', 'The delete button of an order does nothing']);
+});
+
+test('what SENTINEL already found at a line is not asked about twice', async () => {
+  const hits = [own({ rule: 'no-login-check', line: 6 })];
+  const title = 'No check of the login before the data is read';
+  const { asked } = await read(makeProject({ 'server.js': SERVER }), [{ flaws: [flaw(), flaw({ kind: 'login', title: RULES['no-login-check'].title }), flaw({ title, line: "app.listen(3000);" })] }, undefined, yes(1)], { hits });
+  assert.deepEqual([...asked[2].text.matchAll(/^Claim \d+: ([^.]+)/gm)].map((m) => m[1]), [RULES['no-login-check'].title, 'Everyone can read every order', title]);
+});
+
 test("a second opinion changes how sure SENTINEL is by one step, and never hides anything", async () => {
   const hits = [own(), own({ rule: 'sql-injection', line: 6, certainty: 'potential' }), own({ rule: 'login-no-rate-limit', line: 5, certainty: 'potential' }), own({ rule: 'image-no-alt', line: 1 })];
   const { hits: after, asked } = await read(makeProject({ 'server.js': SERVER }), [undefined, undefined, (q) => ({ answers: [...q.text.matchAll(/^Claim (\d+): (.*)/gm)].map(([, n, claim]) => ({ number: Number(n), verdict: /database query/.test(claim) ? 'true' : /password guessing/.test(claim) ? 'unclear' : 'false', reason: 'A reason', severity: 'high', same_as: 0 })) })], { hits });
@@ -220,6 +285,10 @@ test('a problem with the model never costs the rest of the report', async () => 
   assert.match(none.notes[0], /No AI model read this app: The free limit is used up\./);
   const half = await read(project, [{ flaws: [flaw()] }, new AiProblem('used-up', 'The free limit is used up.')], { hits });
   assert.deepEqual([half.hits.length, half.hits[1].certainty, half.run.status, half.asked.length], [2, 'potential', 'partial', 2]);
+  const found = [flaw(), flaw({ line: '  res.json(order);', title: 'The answer holds too much', severity: 'low' }), flaw({ line: 'app.listen(3000);', title: 'The port may be taken', certain: false })];
+  const unchecked = await read(project, [{ flaws: found }, undefined, new AiProblem('used-up', 'The free limit is used up.')]);
+  assert.deepEqual(unchecked.hits.map((h) => [h.title, h.certainty, h.note]), [['Everyone can read every order', 'potential', 'The AI model did not check this a second time']]);
+  assert.deepEqual((await read(project, [{ flaws: found }, undefined, yes(1, 2, 3)])).hits.map((h) => [h.certainty, h.note]), [['likely', undefined], ['likely', undefined], ['likely', undefined]]);
   const broken = await read(project, [new AiProblem('broken', 'No good answer.'), { flaws: [flaw()] }, yes(1, 2)], { hits });
   assert.deepEqual([broken.hits.at(-1).certainty, broken.run.status, broken.run.why], ['likely', 'partial', 'The AI model some-model did not finish. No good answer.']);
   const slow = await read(project, [new AiProblem('slow', 'The AI model took too long.'), { flaws: [flaw()] }, yes(1, 2)], { hits });
