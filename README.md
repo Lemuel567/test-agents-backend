@@ -163,6 +163,7 @@ Know this before you start:
 
 - **On the free plan, Google may use the code to improve its products, and people there may read it.** So it is not for code that has to stay secret. [Google's terms](https://ai.google.dev/gemini-api/terms) say this.
 - You have to be 18 or older. In the European Economic Area, Switzerland and the United Kingdom, Google does not allow the free plan for a server that other people use.
+- Google looks at where the server stands, and it does not answer everywhere. **See if it works** on your account page tells you. If it does not answer, use [another service](#with-another-service).
 - At first, only the owner of the server can use it. With `AI_FOR=everyone`, everybody with an account can, for 3 apps a day each.
 - The free plan only allows a few questions a day. When the limit of one model is used up, SENTINEL goes on with the next free one. When all of them are used up, the report says so, and everything else in it still works.
 
@@ -179,7 +180,9 @@ AI_URL=http://localhost:11434/v1
 AI_MODEL=gpt-oss:20b
 ```
 
-Other programs and services work too, as long as they understand the common format for chats (`/v1/chat/completions`). A service on the internet also needs `AI_KEY`.
+### With another service
+
+Other programs and services work too, as long as they understand the common format for chats (`/v1/chat/completions`). They need the same two settings with their own address and model. A service on the internet also needs its key in `AI_KEY`. Take a model with a context length of at least 128k, and read what the service may do with the code.
 
 ### What it gets to see
 

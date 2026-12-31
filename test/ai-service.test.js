@@ -154,9 +154,28 @@ test('what the service asks of the owner is passed on', async () => {
   };
   assert.match((await problem(failed(403, { error: { message: 'Denied', details: [{ reason: 'FREE_TIER_VERIFICATION_REQUIRED' }] } }))).message, /check the account/);
   assert.match((await problem(failed(402, { error: { message: 'Pay' } }))).message, /no money/);
+  // Google looks at the place of the server. No other question and no other key would change that.
+  for (const answer of [failed(400, [{ error: { code: 400, message: 'User location is not supported for the API use.', status: 'FAILED_PRECONDITION' } }]), failed(400, { error: { message: 'Gemini API free tier is not available in your country. Please enable billing.' } }), failed(403, { error: { code: 'unsupported_country_region_territory', message: 'Country, region, or territory not supported' } })]) {
+    const { ai, seen } = pretend([answer]);
+    await assert.rejects(ai.ask(QUESTION), (err) => err.isForOwner && /does not answer servers in this country or network/.test(err.message));
+    assert.equal(seen.length, 1);
+  }
   assert.match((await problem(failed(403, { error: { message: 'Not in your country' } }))).message, /Not in your country/);
   assert.equal((await problem(failed(400, { error: { message: 'The input exceeds the maximum context length' } }))).reason, 'too-long');
   assert.equal((await problem(failed(400, { error: { message: 'Unknown field' } }))).reason, 'refused');
+});
+
+test('a service that does not know the extra settings is asked without them, and the next time at once', async () => {
+  const isExtra = ({ body }) => Boolean(body.response_format || body.reasoning_effort);
+  const picky = (options) => (/response_format|reasoning_effort/.test(options.body) ? failed(400, { error: { message: 'Unknown name "response_format"' } }) : said({ ok: 1 }));
+  const { ai, seen } = pretend([picky]);
+  assert.deepEqual([(await ai.ask({ ...QUESTION, effort: 'high' })).answer, (await ai.ask(QUESTION)).answer], [{ ok: 1 }, { ok: 1 }]);
+  assert.deepEqual(seen.map(isExtra), [true, false, false]);
+  // When the question itself is the problem, the next question is asked with them again.
+  const never = pretend([failed(400, { error: { message: 'Bad text' } })]);
+  await assert.rejects(never.ai.ask(QUESTION), { reason: 'refused' });
+  await assert.rejects(never.ai.ask(QUESTION), { reason: 'refused' });
+  assert.deepEqual(never.seen.map(isExtra), [true, false, true, false]);
 });
 
 test('an answer that is cut off or broken gets one more try, and then the next model', async () => {

@@ -54,12 +54,13 @@ export function readProblem(status, text, headers = new Headers()) {
   }
   if (/FREE_TIER_VERIFICATION_REQUIRED/.test(all)) return { kind: 'verify', said };
   if (status === 401 || /API[ _]key not valid|API_KEY_INVALID|valid API key|invalid[ _]api[ _]key/i.test(all)) return { kind: 'key', said };
+  if (/location is not supported|not (?:available|supported) in your (?:country|region)|unsupported[ _]country/i.test(all)) return { kind: 'place', said };
   if (status === 402) return { kind: 'no-money', said };
   if (status === 403) return { kind: 'forbidden', said };
   if (status === 404) return { kind: 'no-model', said };
   if (status === 413 || (status === 400 && /too (?:long|large|many tokens)|exceeds?.{0,40}(?:context|token|size)|context (?:length|size|window)/i.test(all))) return { kind: 'too-long', said };
   if (status === 408 || status >= 500) return { kind: 'away', wait, said };
-  return { kind: 'refused', said };
+  return { kind: 'refused', said, isForm: status === 400 || status === 422 };
 }
 
 // settings: see settings.js. fetcher, now and pause can be replaced in tests.
@@ -68,6 +69,7 @@ export function createAi(settings, { fetcher = settings.place === 'internet' ? f
   const name = settings.name[0].toUpperCase() + settings.name.slice(1);
   const restUntil = new Map(); // model → when it can be asked again
   const unknown = new Set(); // Models that the service does not have
+  const plain = new Set(); // Models that only answer without the extra settings
   let last = null; // How the last question went, for the owner: { ok, at, model, problem }
   let line = Promise.resolve(); // One question after another, because free plans allow only a few a minute.
 
@@ -76,23 +78,34 @@ export function createAi(settings, { fetcher = settings.place === 'internet' ? f
     // Google needs up to a minute before it knows a new key.
     key: () => owner(`${name} does not accept the key of this server. A new key can take a minute until it works. If it still fails then, copy it once more.`),
     verify: () => owner(`${name} first wants to check the account behind the key. Open aistudio.google.com with that account and follow the steps there.`),
+    // Google looks at the address of the server, not at where its owner lives.
+    place: () => owner(`${name} does not answer servers in this country or network, so the key cannot help. Another AI service may: the README of SENTINEL says how, under "Let an AI model read the code".`),
     'no-money': () => owner(`The account at ${name} has no money left.`),
     forbidden: (said) => owner(`${name} does not let this server use the AI model.${said ? ` It said: "${said.slice(0, 200)}"` : ''}`),
     refused: (said) => new AiProblem('refused', `${name} did not accept the question.${said ? ` It said: "${said.slice(0, 200)}"` : ''}`),
     'too-long': () => new AiProblem('too-long', 'This part of the app is too long for the AI model.'),
   };
 
+  // Not every service knows the settings for the form of an answer and for the thinking. The question itself says too how the answer has to look.
   async function askOnce(model, question, signal) {
-    const { system, text, schema, effort } = question;
+    const isPlain = plain.has(model);
+    const first = await send(model, question, signal, isPlain);
+    if (isPlain || !first.problem?.isForm) return first;
+    const second = await send(model, question, signal, true);
+    if (second.answer) plain.add(model);
+    return second;
+  }
+
+  async function send(model, { system, text, schema, effort }, signal, isPlain) {
     let response;
     try {
       response = await fetcher(`${url.href.replace(/\/$/, '')}/chat/completions`, {
         method: 'POST', signal, redirect: 'error',
         headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...(key && { authorization: `Bearer ${key}` }) },
         body: JSON.stringify({
-          model, stream: true, ...(effort && { reasoning_effort: effort }),
+          model, stream: true, ...(effort && !isPlain && { reasoning_effort: effort }),
           messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
-          response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema } },
+          ...(!isPlain && { response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema } } }),
         }),
       });
     } catch (err) {
