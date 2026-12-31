@@ -27,7 +27,7 @@ const UNFINISHED = {
   'dead-button': [1, 'button does nothing', 'buttons do nothing'],
   'dead-link': [1, 'link leads nowhere', 'links lead nowhere'],
   'broken-link': [1, 'link leads to a missing page', 'links lead to missing pages'],
-  'looks-clickable': [1, 'part looks clickable, but is not', 'parts look clickable, but are not'],
+  'looks-clickable': [1, 'part only looks clickable', 'parts only look clickable'],
   'field-not-sent': [1, 'field is never sent', 'fields are never sent'],
   'placeholder-text': [1, 'place has filler text', 'places have filler text'],
 };
